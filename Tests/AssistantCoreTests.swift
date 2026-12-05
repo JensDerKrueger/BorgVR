@@ -353,7 +353,7 @@ struct AssistantCoreTests {
     try await testLanguageIndependentGuidance(knowledge, data: data)
     try await testGuidanceBeforeDirectChange(knowledge)
     try await testSparseThresholdTransitions(knowledge)
-    try await testSettledThresholdCandidates(knowledge)
+    try await testSweepUsesLastSelectedReference(knowledge)
     let available: Set<String> = ["inspect.intensity_bands", "set_transfer_function_component"]
     let sweepRules = knowledge.guidancePlan(for: "inspect.intensity_bands")
     let opacityRules = knowledge.guidance(sweepRules.after, for: available).map(\.text)
@@ -426,12 +426,13 @@ struct AssistantCoreTests {
           let transitions = report?["transitions"] as? [[String: Any]] ?? []
           try check(report?["mode"] as? String == "smoothstep" && transitions.count == 2,
                     "the sweep missed a color-only transition or kept unchanged frames")
-          guard let first = transitions.first, let below = first["below"] as? Double, let above = first["above"] as? Double,
+          guard let first = transitions.first, let reference = first["reference_threshold"] as? Double,
+                let crossed = first["crossed_threshold"] as? Double,
                 let candidate = first["candidate_threshold"] as? Double else {
-            throw Failure.unexpected("missing transition bounds")
+            throw Failure.unexpected("missing sweep reference or threshold")
           }
-          try check(below < 0.23 && above >= 0.23 && abs(above - below - 0.01) < 1e-9 &&
-                    abs(candidate - above - 0.04) < 1e-9 &&
+          try check(reference == 0 && (0.23...0.24).contains(crossed) &&
+                    abs(candidate - crossed - 0.04) < 1e-9 &&
                     input.images.map(\.id) == transitions.compactMap { $0["candidate_id"] as? String },
                     "Only one settled frame should amass per significant transition, four steps after it ends")
           chosen = input.images[0].id
@@ -1075,19 +1076,20 @@ struct AssistantCoreTests {
     }
   }
 
-  private static func testSettledThresholdCandidates(_ knowledge: AssistantKnowledge) async throws {
+  private static func testSweepUsesLastSelectedReference(_ knowledge: AssistantKnowledge) async throws {
     let workspace = Workspace()
     func frame(_ step: Int) throws -> Data {
-      let stripes: [CGFloat] = switch step {
-        case 0..<20: [0, 0, 0, 0]
-        case 20: [0.4, 0, 0, 0]
-        case 21: [0, 0.4, 0.4, 0]
-        case 22..<25: [0.4, 0.4, 0.4, 0]
-        case 25..<99: [0.4, 0.4, 0.4, 0.4]
-        case 99: [0, 0, 0.4, 0.4]
-        default: [0, 0, 0, 0]
+      let lit: Int = switch step {
+        case 0..<20: 0
+        case 20: 12 // Transient, gone before it can be selected.
+        case 21...23: step - 20
+        case 24..<50: 4
+        case 50...52: step - 45
+        case 53..<99: 8
+        case 99: 9
+        default: 12
       }
-      return try Workspace.image(visible: true, stripes: stripes)
+      return try Workspace.image(visible: true, stripes: (0..<12).map { $0 < lit ? 0.4 : 0 })
     }
     workspace.sweepImage = frame
     let model = Model { step, input in
@@ -1097,18 +1099,18 @@ struct AssistantCoreTests {
       let report = events.first { $0["operation"] as? String == "inspect.intensity_bands" }?["result"] as? [String: Any]
       let transitions = report?["transitions"] as? [[String: Any]] ?? []
       try check(transitions.count == 3 &&
-                transitions.compactMap { $0["below"] as? Double } == [0.19, 0.98, 0.24] &&
-                transitions.compactMap { $0["above"] as? Double } == [0.22, 1, 0.25] &&
-                transitions.first?["peak_to"] as? Double == 0.21 &&
-                transitions.compactMap { $0["candidate_threshold"] as? Double } == [0.24, 1, 0.29] &&
-                transitions.compactMap { $0["delay_steps"] as? Int } == [2, 0, 4],
-                "consecutive changes were not grouped, ranked by their peak, or capped at the next transition or sweep end")
+                transitions.compactMap { $0["reference_threshold"] as? Double } == [0, 0.27, 0.56] &&
+                transitions.compactMap { $0["crossed_threshold"] as? Double } == [0.23, 0.52, 1] &&
+                transitions.compactMap { $0["candidate_threshold"] as? Double } == [0.27, 0.56, 1] &&
+                transitions.compactMap { $0["delay_steps"] as? Int } == [4, 4, 0] &&
+                transitions.compactMap { $0["changed_fraction"] as? Double } == Array(repeating: 1.0 / 3, count: 3),
+                "The reference did not accumulate small changes, reset at selected frames, or handle the sweep endpoint")
       if step == 1 {
-        try check(input.images.map(\.png) == [try frame(24), try frame(100)],
-                  "the first two images must be the delayed candidates of the strongest transitions")
+        try check(input.images.map(\.png) == [try frame(27), try frame(56)],
+                  "the first two images must be the first accepted candidates in sweep order")
         return try Model.decision(.investigate, "inspect.previews")
       }
-      try check(input.images.map(\.png) == [try frame(29)], "the remaining settled frame was not delivered")
+      try check(input.images.map(\.png) == [try frame(100)], "the final candidate was not delivered")
       return try Model.decision(.finish, text: "Reviewed the settled frames.")
     }
     let result = try await BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge,
@@ -1118,7 +1120,7 @@ struct AssistantCoreTests {
 
   private static func testNoProgress(_ knowledge: AssistantKnowledge) async throws {
     let workspace = Workspace()
-    workspace.sweepImage = { step in try Workspace.image(visible: true, gray: (step / 15).isMultiple(of: 2) ? 0.2 : 0.7) }
+    workspace.sweepImage = { step in try Workspace.image(visible: true, gray: (step / 8).isMultiple(of: 2) ? 0.2 : 0.7) }
     var seen: Set<String> = []
     var requested: [String] = []
     var expectedCount = 0
@@ -1150,7 +1152,8 @@ struct AssistantCoreTests {
     }
     let result = try await BorgVRAssistantCore(workspace: workspace, model: revisits, knowledge: knowledge,
                                                imagesAllowed: true).run("Inspect the intensity bands")
-    try check(result.applied == 0 && expectedCount == 4 && seen.count == expectedCount && workspace.transferFunction == Workspace.originalTF,
+    try check(result.applied == 0 && expectedCount == 10 && seen.count == expectedCount &&
+              workspace.scans.count == 85 && workspace.transferFunction == Workspace.originalTF,
               "repeated requests must consume all evidence at most once without inventing a change")
 
     let noOpWorkspace = Workspace()

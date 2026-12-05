@@ -644,28 +644,6 @@ final class BorgVRAssistantCore {
     case applied, observed, notApplied = "not_applied", failed, uncertain
   }
 
-  private struct SweepTransition {
-    let start: Int
-    var end: Int
-    var peak: Int
-    var strength: Double
-
-    init(step: Int, change: Double) {
-      start = step - 1
-      end = step
-      peak = step
-      strength = change
-    }
-
-    mutating func extend(to step: Int, change: Double) {
-      end = step
-      if change > strength {
-        peak = step
-        strength = change
-      }
-    }
-  }
-
   private unowned let workspace: any AssistantWorkspace
   private let model: any AssistantDecisionModel
   private let knowledge: AssistantKnowledge
@@ -1800,85 +1778,62 @@ final class BorgVRAssistantCore {
                               render: (Double) async throws -> SweepPoint) async throws -> AssistantSweepCache.Evidence {
     let steps = 100
     let delay = 4
-    let reference = try await render(0)
-    var before = reference
-    var active: SweepTransition?
-    var waiting: SweepTransition?
-    var strongestWeak: SweepTransition?
-    var weakPreview: SweepPoint?
-    var detected: [(transition: SweepTransition, candidateStep: Int)] = []
-    typealias Selection = (transition: SweepTransition, candidateStep: Int, preview: SweepPoint)
-    var ranked: [Selection] = []
-    func keep(_ transition: SweepTransition, at index: Int, preview: SweepPoint) {
-      detected.append((transition, index))
-      ranked.append((transition, index, preview))
-      ranked.sort {
-        let (left, right) = ($0.transition, $1.transition)
-        return left.strength == right.strength ? left.start < right.start : left.strength > right.strength
-      }
-      if ranked.count > 4 { ranked.removeLast() }
-    }
+    let maxCandidates = 10
+    let start = try await render(0)
+    var reference = start
+    var referenceStep = 0
+    var firstSignificantStep: Int?
+    var bestFallback: (preview: SweepPoint, step: Int, change: Double)?
+    var previews: [SweepPoint] = []
+    var candidateSteps: [Int] = []
+    var transitions: [[String: Any]] = []
+    var lastStep = 0
 
-    // Keep only the current comparison and a few selected frames, not the 101-image sweep.
+    // Keep the reference fixed until a new preview is selected so small changes can accumulate.
     for index in 1...steps {
-      let after = try await render(Double(index) / Double(steps))
-      let change = before.pixels.difference(from: after.pixels, color: true)
-      if change >= scan.differenceThreshold {
-        if let pending = waiting {
-          // Stop the wait at the last frame before a new significant transition.
-          keep(pending, at: index - 1, preview: before)
-          waiting = nil
+      let frame = try await render(Double(index) / Double(steps))
+      lastStep = index
+      let change = reference.pixels.difference(from: frame.pixels, color: true)
+      guard change >= scan.differenceThreshold else {
+        firstSignificantStep = nil
+        if previews.isEmpty, change > (bestFallback?.change ?? 0) {
+          bestFallback = (frame, index, change)
         }
-        if active == nil { active = SweepTransition(step: index, change: change) }
-        else { active?.extend(to: index, change: change) }
-        strongestWeak = nil
-        weakPreview = nil
-      } else {
-        if let transition = active {
-          waiting = transition
-          active = nil
-        }
-        if let pending = waiting, index == pending.end + delay {
-          keep(pending, at: index, preview: after)
-          waiting = nil
-        }
-        if waiting == nil, detected.isEmpty {
-          if change > (strongestWeak?.strength ?? 0) {
-            strongestWeak = SweepTransition(step: index, change: change)
-            weakPreview = nil
-          }
-          if let strongestWeak, index == strongestWeak.end + delay { weakPreview = after }
-        }
+        continue
       }
-      before = after
+      let firstStep = firstSignificantStep ?? index
+      firstSignificantStep = firstStep
+      guard index >= firstStep + delay || index == steps else { continue }
+
+      transitions.append(["reference_threshold": reference.value.opacity.low, "crossed_threshold": Double(firstStep) / Double(steps),
+                          "changed_fraction": change, "candidate_id": frame.id,
+                          "candidate_threshold": frame.value.opacity.low, "delay_steps": index - firstStep])
+      Self.log.notice("Assistant sweep transition: reference_step=\(referenceStep, privacy: .public) crossed_step=\(firstStep, privacy: .public) changed_fraction=\(change, privacy: .public) candidate_step=\(index, privacy: .public) selected=true")
+      previews.append(frame)
+      candidateSteps.append(index)
+      reference = frame
+      referenceStep = index
+      firstSignificantStep = nil
+      bestFallback = nil
+      if previews.count == maxCandidates { break }
     }
     try Task.checkCancellation()
     guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
-    if let unfinished = active ?? waiting { keep(unfinished, at: steps, preview: before) }
-    let selectedStarts = Set(ranked.map { $0.transition.start })
-    Self.log.notice("Assistant sweep: significant_transitions=\(detected.count, privacy: .public) cutoff=\(scan.differenceThreshold, privacy: .public)")
-    for (transition, candidateStep) in detected {
-      Self.log.notice("Assistant sweep transition: start_step=\(transition.start, privacy: .public) end_step=\(transition.end, privacy: .public) peak_after_step=\(transition.peak, privacy: .public) changed_fraction=\(transition.strength, privacy: .public) candidate_step=\(candidateStep, privacy: .public) selected=\(selectedStarts.contains(transition.start), privacy: .public)")
+    Self.log.notice("Assistant sweep: significant_transitions=\(transitions.count, privacy: .public) cutoff=\(scan.differenceThreshold, privacy: .public)")
+    if previews.isEmpty {
+      previews = [bestFallback?.preview ?? start]
+      candidateSteps = [bestFallback?.step ?? 0]
+      if let bestFallback {
+        Self.log.notice("Assistant sweep fallback: reference_step=0 changed_fraction=\(bestFallback.change, privacy: .public) candidate_step=\(bestFallback.step, privacy: .public)")
+      }
     }
-    if ranked.isEmpty, let strongestWeak {
-      let index = min(strongestWeak.end + delay, steps)
-      ranked.append((strongestWeak, index, weakPreview ?? before))
-      Self.log.notice("Assistant sweep fallback: peak_after_step=\(strongestWeak.peak, privacy: .public) changed_fraction=\(strongestWeak.strength, privacy: .public) candidate_step=\(index, privacy: .public)")
-    }
-    let transitions = ranked.map { entry -> [String: Any] in
-      let transition = entry.transition
-      return ["below": Double(transition.start) / Double(steps), "above": Double(transition.end) / Double(steps),
-              "peak_from": Double(transition.peak - 1) / Double(steps), "peak_to": Double(transition.peak) / Double(steps),
-              "changed_fraction": transition.strength, "candidate_id": entry.preview.id,
-              "candidate_threshold": entry.preview.value.opacity.low, "delay_steps": entry.candidateStep - transition.end]
-    }
-    let previews = ranked.isEmpty ? [reference] : ranked.map(\.preview)
-    let report: [String: Any] = ["previews_rendered": steps + 1, "mode": "smoothstep",
-      "significant_change": !detected.isEmpty, "transitions": transitions, "previews": previews.map { entry in
+    Self.log.notice("Assistant sweep previews: collected_through_step=\(lastStep, privacy: .public) candidate_steps=\(candidateSteps.map(String.init).joined(separator: ","), privacy: .public) initial_steps=\(candidateSteps.prefix(2).map(String.init).joined(separator: ","), privacy: .public)")
+    let report: [String: Any] = ["previews_rendered": lastStep + 1, "mode": "smoothstep",
+      "significant_change": !transitions.isEmpty, "transitions": transitions, "previews": previews.map { entry in
         ["id": entry.id, "channel": entry.value.channel, "threshold": entry.value.opacity.low,
          "opaque_from": entry.value.opacity.high] as [String: Any]
       },
-      "note": "The live renderer used a temporary smooth RGBA ramp. Each candidate shows a later frame after the measured transition, up to four steps after it ended. changed_fraction measures the peak adjacent-image change relative to visible content. It is not a material label or a segmentation."]
+      "note": "The live renderer used a temporary smooth RGBA ramp. Each changed_fraction compares the selected frame with the previous selected frame (or the start frame), relative to visible content. The candidate is up to four steps after the change first crossed the cutoff. This is not a material label or a segmentation."]
     return .init(candidates: Dictionary(uniqueKeysWithValues: previews.map { ($0.id, $0.value) }), order: previews.map(\.id),
                  initialIDs: previews.prefix(2).map(\.id), report: report)
   }
