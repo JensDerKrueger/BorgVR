@@ -20737,6 +20737,46 @@
         }
       }
     },
+    "Automatic arc" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatischer Kreisbogen"
+          }
+        }
+      }
+    },
+    "Add arc" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kreisbogen übernehmen"
+          }
+        }
+      }
+    },
+    "No arc found" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Bogen gefunden"
+          }
+        }
+      }
+    },
+    "Thickness" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dicke"
+          }
+        }
+      }
+    },
     "Volume preview" : {
       "localizations" : {
         "de" : {

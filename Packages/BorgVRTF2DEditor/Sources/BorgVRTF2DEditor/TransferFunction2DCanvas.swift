@@ -81,7 +81,10 @@ struct TransferFunction2DCanvas: View {
   let panning: Bool
   let probeMode: TF2DProbe.Mode
   let probeRegion: TF2DPrimitive?
+  let probeArc: TF2DPrimitive?
   let preview: (SIMD2<Float>?, Bool) -> Void
+  let acceptArc: () -> Void
+  let adjustThickness: (Float) -> Void
   let change: (TF2DPrimitive) -> Void
 
   private enum Drag {
@@ -124,6 +127,13 @@ struct TransferFunction2DCanvas: View {
         if probeMode == .off, let selected = shapes.first(where: { $0.visible && $0.id == selection }) {
           outline(selected, in: plot, selected: true, context: &context)
         }
+        if let shape = probeArc, let arc = shape.arc {
+          var path = Path()
+          path.addLines(arc.outline().map { plot.screen(shape.world($0)) })
+          path.closeSubpath()
+          context.fill(path, with: .color(.cyan.opacity(0.35)))
+          context.stroke(path, with: .color(.cyan), lineWidth: 1.3)
+        }
         if let probeRegion {
           let p = plot.screen(probeRegion.center)
           let radiusX = CGFloat(probeRegion.size.x) * plot.width / 2
@@ -135,7 +145,7 @@ struct TransferFunction2DCanvas: View {
           target.move(to: CGPoint(x: p.x, y: p.y - 10))
           target.addLine(to: CGPoint(x: p.x, y: p.y + 10))
           context.stroke(target, with: .color(.black), lineWidth: 3.5)
-          context.stroke(target, with: .color(.cyan), lineWidth: 1.8)
+          context.stroke(target, with: .color(probeMode == .arc ? .yellow : .cyan), lineWidth: 1.8)
         }
         if let polygon {
           var line = Path()
@@ -147,8 +157,13 @@ struct TransferFunction2DCanvas: View {
       .clipShape(RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
 #if os(macOS)
+      .overlay {
+        if probeMode == .arc && !panning {
+          TF2DThicknessWheel(adjust: adjustThickness)
+        }
+      }
       .onContinuousHover { phase in
-        guard probeMode == .preview, !panning else { return }
+        guard probeMode == .preview || probeMode == .arc, !panning else { return }
         switch phase {
           case .active(let location): preview(plot.value(location), false)
           case .ended: preview(nil, false)
@@ -157,7 +172,7 @@ struct TransferFunction2DCanvas: View {
 #endif
       .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
         .onChanged { value in
-          if probeMode == .preview && !panning {
+          if (probeMode == .preview || probeMode == .arc) && !panning {
             preview(plot.value(value.location), true)
             return
           }
@@ -165,6 +180,12 @@ struct TransferFunction2DCanvas: View {
           update(value, plot: plot)
         }
         .onEnded { value in
+#if os(macOS)
+          if probeMode == .arc && !panning {
+            preview(plot.value(value.location), true)
+            acceptArc()
+          }
+#endif
           if case .draw = drag, (polygon?.count ?? 0) < TF2DPrimitive.vertexCount.upperBound {
             polygon?.append(simd_clamp(plot.value(value.location), .zero, SIMD2(repeating: 1)))
           }
@@ -189,10 +210,12 @@ struct TransferFunction2DCanvas: View {
       }
     case .rectangle: points = corners
     case .polygon: points = shape.vertices
+    case .arc: points = handles(for: shape)
     }
     func contour(_ scale: Float) -> Path {
       var path = Path()
-      path.addLines(points.map { plot.screen(shape.world(($0 - 0.5) * scale + 0.5)) })
+      let contour = shape.arc?.outline(scale: scale) ?? points.map { ($0 - 0.5) * scale + 0.5 }
+      path.addLines(contour.map { plot.screen(shape.world($0)) })
       path.closeSubpath()
       return path
     }
@@ -206,9 +229,17 @@ struct TransferFunction2DCanvas: View {
         context.stroke(contour(1 - shape.softness), with: .color(color.opacity(0.8)),
                        style: StrokeStyle(lineWidth: 1, dash: [3,3]))
       }
-      for p in shape.shape == .polygon ? shape.vertices : corners {
+      for p in handles(for: shape) {
         handle(plot.screen(shape.world(p)), context: &context)
       }
+    }
+  }
+
+  private func handles(for shape: TF2DPrimitive) -> [SIMD2<Float>] {
+    switch shape.shape {
+    case .arc: return [[0, 0], [0.5, 1], [1, 0]]
+    case .polygon: return shape.vertices
+    case .rectangle, .ellipse: return corners
     }
   }
 
@@ -219,7 +250,7 @@ struct TransferFunction2DCanvas: View {
     let point = plot.value(location)
     if let shape = shapes.first(where: { $0.id == selection && $0.visible }) {
       let vertex = shape.shape == .polygon
-      for (i,p) in (vertex ? shape.vertices : corners).enumerated() {
+      for (i,p) in handles(for: shape).enumerated() {
         let handle = plot.screen(shape.world(p))
         if hypot(handle.x-location.x, handle.y-location.y) < 14 {
           return vertex ? .vertex(shape, i) : .resize(shape, p)
@@ -243,9 +274,14 @@ struct TransferFunction2DCanvas: View {
       shape.center = simd_clamp(shape.center + delta, .zero, SIMD2(repeating: 1))
       change(shape)
     case .resize(var shape, let corner):
-      let direction = corner * 2 - 1
-      let size = simd_clamp(shape.size + direction * (shape.axes.transpose * delta),
+      var direction = corner * 2 - 1
+      if shape.shape == .arc && corner.y == 0 { direction.y = 0 }
+      var size = simd_clamp(shape.size + direction * (shape.axes.transpose * delta),
                             SIMD2(repeating: 0.004), SIMD2(repeating: 2))
+      if shape.shape == .arc {
+        if corner.y == 0 { size.x = max(2 * shape.size.y, size.x) }
+        else { size.y = min(shape.size.x / 2, size.y) }
+      }
       shape.center += shape.axes * (direction * (size - shape.size) / 2)
       shape.size = size
       change(shape)
@@ -261,3 +297,48 @@ struct TransferFunction2DCanvas: View {
     }
   }
 }
+
+#if os(macOS)
+/// Handle the wheel only over the plot. Leave hover, clicks and drags to SwiftUI.
+private struct TF2DThicknessWheel: NSViewRepresentable {
+  let adjust: (Float) -> Void
+
+  final class Wheel: NSView {
+    var adjust: ((Float) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      NSApp.currentEvent?.type == .scrollWheel ? super.hitTest(point) : nil
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+      let delta = event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 10 : 1)
+      adjust?(Float(delta) / 255)
+    }
+  }
+
+  func makeNSView(context: Context) -> Wheel { Wheel() }
+  func updateNSView(_ view: Wheel, context: Context) { view.adjust = adjust }
+}
+#endif
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of
+ Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ the Software, and to permit persons to whom the Software is furnished to do so,
+ subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */

@@ -131,8 +131,10 @@ public struct TransferFunction2DEditor: View {
       }
     }
     .onChange(of: probe.radius) { probe.refresh(in: function) }
+    .onChange(of: probe.thickness) { probe.refresh(in: function) }
     .onChange(of: probe.isolated) { probe.refresh(in: function) }
     .onChange(of: histogramCounts, initial: true) {
+      if probe.mode == .arc { probe.stop() }
       histogramImage = TF2DPreview.histogram(histogramCounts, channel: channel)
     }
     .onChange(of: function.revision, initial: true) {
@@ -211,8 +213,12 @@ public struct TransferFunction2DEditor: View {
         TransferFunction2DCanvas(shapes: primitives, colors: colors,
           histogram: histogramImage, intensity: intensity, viewport: $viewport,
           selection: $selection, polygon: $polygon, panning: panning,
-          probeMode: probe.mode, probeRegion: probe.ellipse,
-          preview: { probe.preview(at: $0, in: function, pin: $1) }, change: update)
+          probeMode: probe.mode, probeRegion: probe.ellipse, probeArc: probe.arc,
+          preview: { probe.preview(at: $0, in: function, pin: $1) }, acceptArc: acceptArc,
+          adjustThickness: { delta in
+            let range = TF2DArc.thicknessRange
+            probe.thickness = simd_clamp(probe.thickness + delta, range.lowerBound, range.upperBound)
+          }, change: update)
       }
       HStack {
         Text((viewport.center.x - 0.5 / viewport.zoom).formatted(.percent.precision(.fractionLength(1))))
@@ -229,7 +235,10 @@ public struct TransferFunction2DEditor: View {
   private var probeControls: some View {
     HStack(spacing: 8) {
       Group {
-        if let point = probe.point {
+        if probe.mode == .arc && probe.arc == nil {
+          if probe.point == nil { Text("Automatic arc") }
+          else { Text("No arc found") }
+        } else if let point = probe.point {
           let format = FloatingPointFormatStyle<Float>.Percent.percent.precision(.fractionLength(1))
           Text(verbatim: "\(point.x.formatted(format)) · \(point.y.formatted(format))")
             .monospacedDigit()
@@ -246,10 +255,18 @@ public struct TransferFunction2DEditor: View {
       }
       .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
       Spacer(minLength: 0)
-      Image(systemName: "circle.dotted").foregroundStyle(.secondary)
-      Slider(value: $probe.radius, in: (1 / 255)...0.2) { Text("Radius") }
-        .frame(minWidth: 60, maxWidth: 180)
-      if probe.mode == .preview {
+      if probe.mode == .arc {
+        Label("Thickness", systemImage: "arrow.up.and.down").labelStyle(.iconOnly).help("Thickness")
+        Slider(value: $probe.thickness, in: TF2DArc.thicknessRange) { Text("Thickness") }
+          .labelsHidden().frame(minWidth: 60, maxWidth: 180)
+        Text(probe.thickness.formatted(.percent.precision(.fractionLength(1))))
+          .font(.caption).monospacedDigit()
+      } else {
+        Image(systemName: "circle.dotted").foregroundStyle(.secondary)
+        Slider(value: $probe.radius, in: (1 / 255)...0.2) { Text("Radius") }
+          .frame(minWidth: 60, maxWidth: 180)
+      }
+      if probe.mode == .preview || probe.mode == .arc {
         Toggle(isOn: $probe.isolated) { Image(systemName: "circle.lefthalf.filled") }
           .toggleStyle(.button).accessibilityLabel("Isolate selection").help("Isolate selection")
       }
@@ -261,8 +278,16 @@ public struct TransferFunction2DEditor: View {
     panning = false
     if probe.mode == mode { probe.stop(); return }
     let point = probe.point
-    probe.activate(mode, channel: channel, sample: sample)
-    if mode == .preview, let point { probe.preview(at: point, in: function, pin: true) }
+    probe.activate(mode, channel: channel, histogram: histogramCounts, sample: sample)
+    if let point { probe.preview(at: point, in: function, pin: true) }
+  }
+
+  private func acceptArc() {
+    let revision = function.revision
+    probe.acceptArc { shape in
+      probe.stop()
+      if function.revision == revision { append(shape) }
+    }
   }
 
   private func tool(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -291,6 +316,10 @@ public struct TransferFunction2DEditor: View {
             tool("Volume eyedropper", probe.mode == .eyedropper ? "eyedropper.full" : "eyedropper") {
               toggleProbe(.eyedropper)
             }
+            if histogramImage != nil {
+              tool("Automatic arc", "rainbow") { toggleProbe(.arc) }
+                .disabled(full && probe.mode != .arc)
+            }
             Divider()
             if probe.mode == .off {
               Group {
@@ -298,6 +327,11 @@ public struct TransferFunction2DEditor: View {
                 tool("Add rectangle", "rectangle") { add(.rectangle) }
                 tool("Draw polygon", "pentagon") { polygon = []; selection = nil; panning = false }
               }.disabled(full)
+            } else if probe.mode == .arc {
+              tool("Add arc", "checkmark", action: acceptArc)
+                .disabled(full || probe.arc == nil)
+              tool("Clear preview", "pin.slash") { probe.preview(at: nil, in: function, pin: true) }
+              tool("Cancel", "xmark") { probe.stop() }
             } else {
               tool("Add ellipse", "plus.circle") {
                 guard let ellipse = probe.ellipse else { return }
@@ -412,6 +446,11 @@ public struct TransferFunction2DEditor: View {
           }
         }
         slider("Opacity", shape, \.opacity, stacked: stacked)
+        if let arc = shape.arc {
+          let range = TF2DArc.thicknessRange.lowerBound...arc.maxThickness
+          let value = Binding(get: { arc.thickness }, set: { v in modify(shape) { $0.thickness = v } })
+          slider("Thickness", value: value, range: range, stacked: stacked)
+        }
         slider("Soft edge", shape, \.softness, stacked: stacked)
         slider("Rotation", shape, \.rotation, stacked: stacked, angle: true)
         if shape.gradient && !shape.subtract {
@@ -426,11 +465,19 @@ public struct TransferFunction2DEditor: View {
   @ViewBuilder
   private func slider(_ label: LocalizedStringKey, _ shape: TF2DPrimitive,
                       _ key: WritableKeyPath<TF2DPrimitive, Float>, stacked: Bool, angle: Bool = false) -> some View {
-    let v = shape[keyPath: key]
-    let control = Slider(value: Binding(get: { v }, set: { newValue in
+    let value = Binding(get: { shape[keyPath: key] }, set: { newValue in
       modify(shape) { $0[keyPath: key] = newValue }
-    }), in: angle ? TF2DPrimitive.angleRange : 0...1) { Text(label) }.labelsHidden()
-    let readout = Text(angle ? "\(Int((v * 180 / .pi).rounded()))°" : v.formatted(.percent.precision(.fractionLength(0))))
+    })
+    slider(label, value: value, range: angle ? TF2DPrimitive.angleRange : 0...1, stacked: stacked, angle: angle)
+  }
+
+  @ViewBuilder
+  private func slider(_ label: LocalizedStringKey, value: Binding<Float>, range: ClosedRange<Float>,
+                      stacked: Bool, angle: Bool = false) -> some View {
+    let v = value.wrappedValue
+    let control = Slider(value: value, in: range) { Text(label) }.labelsHidden()
+    let digits = range.upperBound < 1 ? 1 : 0
+    let readout = Text(angle ? "\(Int((v * 180 / .pi).rounded()))°" : v.formatted(.percent.precision(.fractionLength(digits))))
       .monospacedDigit()
     if stacked {
       VStack(spacing: 4) {
@@ -518,6 +565,29 @@ private extension TF2DPrimitive {
     case .ellipse: "oval.fill"
     case .rectangle: "rectangle.fill"
     case .polygon: "pentagon.fill"
+    case .arc: "rainbow"
     }
   }
 }
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of
+ Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ the Software, and to permit persons to whom the Software is furnished to do so,
+ subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */

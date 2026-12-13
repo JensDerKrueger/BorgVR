@@ -5,7 +5,7 @@ import Foundation
 extension TransferFunction2D {
   public static var primitiveListDescription: String {
     let vertices = TF2DPrimitive.vertexCount
-    return "Replace a channel's complete 2D TF. Use normalized [value, gradient magnitude] from bottom left, full size, linear RGB and angles in radians. A polygon needs \(vertices.lowerBound)...\(vertices.upperBound) vertices local to its unit box. Omitted fields use editor defaults; omit id for new shapes. An empty list clears the TF."
+    return "Replace a channel's complete 2D TF. Use normalized [value, gradient magnitude] from bottom left, full size, linear RGB and angles in radians. A polygon needs \(vertices.lowerBound)...\(vertices.upperBound) vertices local to its unit box. For arc, size is [chord, rise] of the centerline (rise <= chord/2); specify full band thickness, less than the circle diameter. Omitted fields use editor defaults; omit id for new shapes. An empty list clears the TF."
   }
 
   public static var primitiveListSchema: [String: Any] {
@@ -21,6 +21,7 @@ extension TransferFunction2D {
       "shape": ["type": "string", "enum": TF2DPrimitive.Shape.allCases.map(\.rawValue)],
       "center": vector(2, TF2DPrimitive.centerRange), "size": vector(2, TF2DPrimitive.sizeRange),
       "rotation": angle,
+      "thickness": number(TF2DArc.thicknessRange),
       "vertices": ["type": "array", "maxItems": TF2DPrimitive.vertexCount.upperBound, "items": vector(2)],
       "color": vector(3), "endColor": vector(3), "gradient": ["type": "boolean"],
       "gradientAngle": angle, "opacity": number(0...1), "softness": number(0...1),
@@ -49,7 +50,8 @@ extension TransferFunction2D {
     }
     let reserved = Set(rows.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) })
     let completed = try rows.enumerated().map { index, input in
-      guard input["shape"] != nil, input.keys.allSatisfy({ defaults[$0] != nil }) else {
+      let arc = input["shape"] as? String == "arc"
+      guard input["shape"] != nil, input.keys.allSatisfy({ defaults[$0] != nil || (arc && $0 == "thickness") }) else {
         throw CocoaError(.fileReadCorruptFile)
       }
       var row = defaults.merging(input) { _, value in value }
@@ -65,3 +67,25 @@ extension TransferFunction2D {
     return try Self(validating: JSONDecoder().decode([TF2DPrimitive].self, from: data))
   }
 }
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of
+ Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ the Software, and to permit persons to whom the Software is furnished to do so,
+ subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */

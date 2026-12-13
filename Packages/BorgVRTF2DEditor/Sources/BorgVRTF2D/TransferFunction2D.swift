@@ -4,7 +4,7 @@ import simd
 /// Geometry is in normalized (scalar, gradient magnitude) space, bottom left = (0,0).
 /// Polygon vertices and the color ramp are local to the rotated bounding box.
 public struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
-  package enum Shape: String, Codable, CaseIterable, Sendable { case rectangle, ellipse, polygon }
+  package enum Shape: String, Codable, CaseIterable, Sendable { case rectangle, ellipse, polygon, arc }
   package static let vertexCount = 3...64
   static let centerRange: ClosedRange<Float> = -2...3
   static let sizeRange: ClosedRange<Float> = 0.001...4
@@ -16,6 +16,8 @@ public struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
   package var size = SIMD2<Float>(0.3, 0.3)
   package var rotation: Float = 0
   package var vertices: [SIMD2<Float>] = []
+  // Only for arcs. Size describes the centerline's chord and rise, not the brush.
+  package var thickness: Float?
   package var color = SIMD3<Float>(0.95, 0.38, 0.1)
   package var endColor = SIMD3<Float>(1, 0.95, 0.76)
   package var gradient = false
@@ -56,6 +58,7 @@ public struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
       && unit.contains(opacity) && unit.contains(softness)
       && [color, endColor].allSatisfy { unit.contains($0.x) && unit.contains($0.y) && unit.contains($0.z) }
       && (shape == .polygon ? Self.vertexCount.contains(vertices.count) : vertices.isEmpty)
+      && (shape == .arc ? arc?.valid == true : thickness == nil)
       && vertices.allSatisfy { unit.contains($0.x) && unit.contains($0.y) }
   }
 
@@ -65,6 +68,7 @@ public struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
     switch shape {
     case .rectangle: return 1 - d.max()
     case .ellipse: return 1 - length(d)
+    case .arc: return arc?.inset(p) ?? -1
     case .polygon:
       guard var a = vertices.last else { return -1 }
       var inside = false
@@ -173,55 +177,76 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
     }
   }
 
-  /// Render-only overlay. Touch just the disk, not all the primitives on every pointer event.
-  init(previewOf base: TransferFunction2D, center: SIMD2<Float>, radius: Float) {
+  /// Render-only overlay. Touch only the probed region, not all the primitives.
+  init(previewOf base: TransferFunction2D, region: TF2DPrimitive) {
     primitives = base.primitives
     revision = UInt64.random(in: (1 << 63)...UInt64.max)
     var lut = base.pixels
     var projected = base.projection
-    let n = Self.resolution
-    let p = center * Float(n - 1)
-    let r = max(1, radius * Float(n - 1))
-    for y in max(0, Int(p.y - r))...min(n - 1, Int(p.y + r)) {
-      for x in max(0, Int(p.x - r))...min(n - 1, Int(p.x + r)) {
-        let d = SIMD2(Float(x), Float(y)) - p
-        guard length_squared(d) <= r * r else { continue }
-        lut[y * n + x] = SIMD4(0, 230, 255, 255)
-        // Keep bilinear neighbours eligible for scalar and subbrick skipping.
-        for i in max(0, x-1)...min(n-1, x+1) { projected[i].w = 255 }
-      }
+    Self.rasterize(region) { i, _, _ in
+      lut[i] = SIMD4(0, 230, 255, 255)
+      let x = i % Self.resolution
+      // Keep bilinear neighbours eligible for scalar and subbrick skipping.
+      for j in max(0, x-1)...min(Self.resolution-1, x+1) { projected[j].w = 255 }
     }
     pixels = lut
     projection = projected
   }
 
-  private static func accumulate(_ s: TF2DPrimitive, colors: inout [SIMD4<Float>],
-                                 coverage: inout [SIMD2<Float>]) {
+  private static func rasterize(_ s: TF2DPrimitive, visit: (Int, SIMD2<Float>, Float) -> Void) {
     let n = resolution
     let scale = Float(n - 1)
     let axes = s.axes
     let radius = (abs(axes.columns.0 * s.size.x) + abs(axes.columns.1 * s.size.y)) * 0.5
+      + (s.thickness ?? 0) * 0.5
     let low = simd_clamp((s.center - radius) * scale, .zero, SIMD2(repeating: scale))
     let high = simd_clamp((s.center + radius) * scale, .zero, SIMD2(repeating: scale))
-    var direction = SIMD2(cos(s.gradientAngle), sin(s.gradientAngle))
-    direction /= abs(direction).sum()
     for y in Int(low.y)...Int(high.y.rounded(.up)) {
       for x in Int(low.x)...Int(high.x.rounded(.up)) {
         let p = (axes.transpose * (SIMD2(Float(x), Float(y)) / scale - s.center)) / s.size + 0.5
         let distance = s.inset(p)
-        guard distance >= 0 else { continue }
-        let t = s.softness > 0 ? min(1, distance / s.softness) : 1
-        let weight = s.opacity * t * t * (3 - 2 * t)
-        let i = y * n + x
-        if s.subtract {
-          coverage[i].y = max(coverage[i].y, weight)
-        } else {
-          let u = s.gradient ? simd_clamp(0.5 + dot(p - 0.5, direction), 0, 1) : 0
-          let rgb = s.color + (s.endColor - s.color) * u
-          colors[i] += SIMD4(rgb, 1) * weight
-          coverage[i].x = max(coverage[i].x, weight)
-        }
+        if distance >= 0 { visit(y * n + x, p, distance) }
+      }
+    }
+  }
+
+  private static func accumulate(_ s: TF2DPrimitive, colors: inout [SIMD4<Float>],
+                                 coverage: inout [SIMD2<Float>]) {
+    var direction = SIMD2(cos(s.gradientAngle), sin(s.gradientAngle))
+    direction /= abs(direction).sum()
+    rasterize(s) { i, p, distance in
+      let t = s.softness > 0 ? min(1, distance / s.softness) : 1
+      let weight = s.opacity * t * t * (3 - 2 * t)
+      if s.subtract {
+        coverage[i].y = max(coverage[i].y, weight)
+      } else {
+        let u = s.gradient ? simd_clamp(0.5 + dot(p - 0.5, direction), 0, 1) : 0
+        let rgb = s.color + (s.endColor - s.color) * u
+        colors[i] += SIMD4(rgb, 1) * weight
+        coverage[i].x = max(coverage[i].x, weight)
       }
     }
   }
 }
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of
+ Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ the Software, and to permit persons to whom the Software is furnished to do so,
+ subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */

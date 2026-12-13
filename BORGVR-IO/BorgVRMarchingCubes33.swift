@@ -1,41 +1,5 @@
 import Foundation
 
-/*
- This MC33 case resolver is a Swift port of the algorithm and lookup table from:
-
- David E. Vega M., Javier E. Abache R., and David Coll G.,
- "A Fast and Memory-Saving Marching Cubes 33 Implementation with the Correct
- Interior Test", Journal of Computer Graphics Techniques, 8(3), 2019.
-
- It incorporates the topological corrections discussed by Custodio et al. in
- "Practical considerations on Marching Cubes 33 topological correctness" and
- the later fixes documented by Vega et al.
-
- The reference implementation is distributed under the following license:
-
- MIT License
-
- Copyright (c) 2019 David E. Vega M. and Javier E. Abache R.
-
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
-
- The above copyright notice and this permission notice shall be included in all
- copies or substantial portions of the Software.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- SOFTWARE.
- */
-
 /// Resolves a sampled cube into the topologically correct MC33 triangulation.
 enum BorgVRMarchingCubes33 {
   struct Triangle: Sendable {
@@ -383,3 +347,39 @@ enum BorgVRMarchingCubes33 {
     }
   }()
 }
+
+/*
+ This MC33 case resolver is a Swift port of the algorithm and lookup table from:
+
+ David E. Vega M., Javier E. Abache R., and David Coll G.,
+ "A Fast and Memory-Saving Marching Cubes 33 Implementation with the Correct
+ Interior Test", Journal of Computer Graphics Techniques, 8(3), 2019.
+
+ It incorporates the topological corrections discussed by Custodio et al. in
+ "Practical considerations on Marching Cubes 33 topological correctness" and
+ the later fixes documented by Vega et al.
+
+ The reference implementation is distributed under the following license:
+
+ MIT License
+
+ Copyright (c) 2019 David E. Vega M. and Javier E. Abache R.
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+ */

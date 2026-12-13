@@ -414,6 +414,10 @@
 "Scalar value" = "Datenwert";
 "Gradient magnitude" = "Gradientenbetrag";
 "Volume preview" = "Volumenvorschau";
+"Automatic arc" = "Automatischer Kreisbogen";
+"Add arc" = "Kreisbogen übernehmen";
+"No arc found" = "Kein Bogen gefunden";
+"Thickness" = "Dicke";
 "Volume eyedropper" = "Volumenpipette";
 "Isolate selection" = "Auswahl isolieren";
 "Clear preview" = "Vorschau lösen";

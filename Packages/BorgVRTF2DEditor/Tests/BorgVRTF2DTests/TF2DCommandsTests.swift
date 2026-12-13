@@ -11,7 +11,7 @@ final class TF2DCommandsTests: XCTestCase {
     XCTAssertEqual(item["required"] as? [String], ["shape"])
     XCTAssertEqual(item["additionalProperties"] as? Bool, false)
     let fields = try XCTUnwrap(item["properties"] as? [String: [String: Any]])
-    let data = try JSONEncoder().encode(TF2DPrimitive(shape: .ellipse))
+    let data = try JSONEncoder().encode(TF2DPrimitive(shape: .arc, size: [0.5, 0.1], thickness: 0.02))
     let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     XCTAssertEqual(Set(fields.keys), Set(encoded.keys))
     XCTAssertEqual(fields["shape"]?["enum"] as? [String], TF2DPrimitive.Shape.allCases.map(\.rawValue))
@@ -60,3 +60,25 @@ final class TF2DCommandsTests: XCTestCase {
       Array(repeating: ["shape": "ellipse"], count: TransferFunction2D.maximumPrimitives + 1)))
   }
 }
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of
+ Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ the Software, and to permit persons to whom the Software is furnished to do so,
+ subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */

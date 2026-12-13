@@ -946,10 +946,19 @@ The horizontal axis is scalar value, the vertical axis is gradient magnitude (in
 upwards). Both use the histogram normalization above. The histogram is optional: opening
 the editor never scans the volume. The 1D editor displays the marginal over all gradient bins.
 
+With a histogram, **Automatic arc** fits a circular band through the cursor or a picked
+volume sample. The brush diameter controls thickness, not curvature. On macOS, hover
+to preview, scroll to adjust thickness and click to apply. On touch and visionOS, drag
+the anchor and confirm with the checkmark. The preview affects only the display.
+Drag the endpoints or the top handle of a committed arc to change its chord or rise.
+
 The UTF-8 JSON document has `version: 1` and an array of up to 64 `primitives`. Each has a
-unique UUID `id`, a `shape` (rectangle, ellipse or polygon), and a normalized `center` and
+unique UUID `id`, a `shape` (rectangle, ellipse, polygon or arc), and a normalized `center` and
 `size` in the plot. A polygon has 3 to 64 local `vertices` in the unit square. Other shapes
-use an empty array. Positive `rotation` is counterclockwise in radians. A linear ramp from
+use an empty array. For an arc the box bounds the centerline: `size` is [chord length,
+rise], with the rise at most half the chord. The arc-only field `thickness` is the full
+diameter of the brush in normalized coordinates (2/255 to 0.4, less than the circle
+diameter). Positive `rotation` is counterclockwise in radians. A linear ramp from
 `color` to `endColor` (linear RGB triples in [0,1]) runs along local X, rotated by
 `gradientAngle` radians; with `gradient: false`, only `color` is used.
 
