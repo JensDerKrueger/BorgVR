@@ -1,4 +1,4 @@
-import { BrickAtlas } from "./brick-atlas.js?v=20261102-astc";
+import { BrickAtlas } from "./brick-atlas.js?v=20261213-export-cache";
 import { colorInterpretation } from "./astc.js?v=20261102";
 import { buildMarkerRenderGeometry } from "./marker-tube-mesh.js?v=20260922-marker-direction";
 import { createDefaultTransferFunction } from "./transfer-function.js?v=20261101-filter-footprint";
@@ -994,6 +994,10 @@ export class CoordinateCubeRenderer {
   setPersistentBrickCacheEnabled(enabled) {
     this.persistentBrickCacheEnabled = enabled;
     this.brickAtlas?.setPersistentCacheEnabled(enabled);
+  }
+
+  getPersistentBrickCacheConfiguration() {
+    return this.brickAtlas?.persistentCacheConfiguration();
   }
 
   setRenderOptimizations({ subbrickSkipping = this.subbrickSkipping, opacityAdaptiveSampling = this.opacityAdaptiveSampling,

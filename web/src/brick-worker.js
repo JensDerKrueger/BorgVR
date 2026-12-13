@@ -7,6 +7,7 @@ const CACHE_STORE = "bricks";
 const CACHE_EVICTION_EXTRA_BYTES = 8 * 1024 * 1024;
 
 let config = null;
+let exportCacheDisabled = false;
 
 self.addEventListener("message", (event) => {
   const message = event.data;
@@ -31,8 +32,12 @@ self.addEventListener("message", (event) => {
       });
     return;
   }
+  if (message?.type === "disableExportCache") {
+    exportCacheDisabled = true;
+    return;
+  }
   if (message?.type === "exportNRRD") {
-    exportVolume(message.manifest, message.level).then((blob) => {
+    exportVolume(message.manifest, message.level, message.cache).then((blob) => {
       self.postMessage({ type: "exportComplete", blob });
     }).catch((error) => {
       self.postMessage({ type: "exportFailed", error: error.message ?? String(error) });
@@ -52,20 +57,22 @@ self.addEventListener("message", (event) => {
   }
 });
 
-async function exportVolume(manifest, level) {
+async function exportVolume(manifest, level, cache) {
   const { exportNRRD } = await import("./nrrd-export.js?v=2");
   const { brickSize, compression } = manifest.bricking;
   const { componentCount, bytesPerComponent, channelInterpretation } = manifest.volume;
   const block = astcBlockSize(channelInterpretation);
   const cfg = {
+    ...cache, persistentCacheReadOnly: true,
     baseURL: manifest.baseURL, bricks: [], brickSize, componentCount, astcBlockSize: block,
     datasetCompression: normalizeCompressionName(compression) ?? "none",
     uncompressedBrickByteLength: block ? (brickSize / block) ** 2 * brickSize * 16 : brickSize ** 3 * componentCount * bytesPerComponent
   };
-  // Reuse the wire format and decoders, without filling the renderer's persistent cache.
+  // Read existing cached bricks without filling or evicting the renderer's cache.
   const profile = createProfile();
   let lastPercent = -1;
   return exportNRRD(manifest, level, async (ids) => {
+    if (exportCacheDisabled) cfg.persistentCacheEnabled = false;
     for (const id of ids) cfg.bricks[id] = manifest.bricks?.[id] ?? { index: id };
     try {
       return await (ids.length === 1 ? fetchSingleBrick(cfg, ids[0], profile) : fetchBatchBricks(cfg, ids, profile));
@@ -350,7 +357,7 @@ async function readCachedBricks(cfg, brickIDs, profile) {
     return result;
   }
   try {
-    const db = await openPersistentCacheDB();
+    const db = await openPersistentCacheDB(cfg.persistentCacheDatabase);
     try {
       const records = await idbGetMany(db, brickIDs.map((brickID) => cacheKey(cfg, brickID)));
       for (let index = 0; index < brickIDs.length; index += 1) {
@@ -384,7 +391,7 @@ async function readCachedStoredBrick(cfg, brickID, profile) {
     return null;
   }
   try {
-    const db = await openPersistentCacheDB();
+    const db = await openPersistentCacheDB(cfg.persistentCacheDatabase);
     try {
       const record = await idbGet(db, cacheKey(cfg, brickID));
       if (!record?.data) {
@@ -402,8 +409,9 @@ async function readCachedStoredBrick(cfg, brickID, profile) {
 }
 
 async function removeCachedBrick(cfg, brickID) {
+  if (cfg.persistentCacheReadOnly) return;
   try {
-    const db = await openPersistentCacheDB();
+    const db = await openPersistentCacheDB(cfg.persistentCacheDatabase);
     try {
       await new Promise((resolve, reject) => {
         const transaction = db.transaction(CACHE_STORE, "readwrite");
@@ -422,7 +430,7 @@ async function writeCachedStoredBrick(cfg, brickID, data, profile) {
 }
 
 async function writeCachedStoredBricks(cfg, entries, profile) {
-  if (!persistentCacheEnabled(cfg) || cfg.cacheEpoch !== config?.cacheEpoch) {
+  if (cfg.persistentCacheReadOnly || !persistentCacheEnabled(cfg) || cfg.cacheEpoch !== config?.cacheEpoch) {
     return;
   }
   const validEntries = entries.filter((entry) => entry?.data?.byteLength > 0);
@@ -439,7 +447,7 @@ async function writeCachedStoredBricks(cfg, entries, profile) {
   }));
   const targetBytes = records.reduce((sum, record) => sum + record.byteLength, 0) + CACHE_EVICTION_EXTRA_BYTES;
   try {
-    const db = await openPersistentCacheDB();
+    const db = await openPersistentCacheDB(cfg.persistentCacheDatabase);
     try {
       try {
         await idbPutMany(db, records);

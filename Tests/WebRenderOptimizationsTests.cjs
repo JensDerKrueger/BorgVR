@@ -58,6 +58,8 @@ async function main() {
     ]
   };
   let brickReplyMode = "normal";
+  let overviewBrickRequests = 0;
+  let forbidOverviewBrick = false;
   const server = http.createServer((request, response) => {
     const name = new URL(request.url, "http://localhost").pathname;
     if (name === "/favicon.ico") { response.writeHead(204); response.end(); return; }
@@ -73,7 +75,12 @@ async function main() {
       return;
     }
     if (name === "/export-detail.bin") { response.end(exportDetailBrick); return; }
-    if (name === "/export-overview.bin") { response.end(exportOverviewBrick); return; }
+    if (name === "/export-overview.bin") {
+      overviewBrickRequests++;
+      if (forbidOverviewBrick) { response.writeHead(503); response.end(); return; }
+      response.end(exportOverviewBrick);
+      return;
+    }
     if (name === "/rgb.bin" || name === "/rgba.bin") {
       response.end(colorVolumes[name.slice(1, -4)]); return;
     }
@@ -329,6 +336,28 @@ async function main() {
     assert.deepEqual(await catalogOrder(), ["small", manifest.id, "large", "no-spacing", "unknown"]);
     await page.locator(`[data-dataset-id="${manifest.id}"]`).click();
     await page.locator("#info-button:not([disabled])").waitFor();
+    const samples = Array.from({ length: 256 }, (_, i) => [i, (3 * i + 41) % 256, 255 - i, i % 2 ? 0 : 255]);
+    const nativeTF = Buffer.alloc(4 + 4 * samples.length);
+    nativeTF.writeUInt32LE(samples.length, 0);
+    nativeTF.set(samples.flat(), 4);
+    const previousTF = new URL(page.url()).searchParams.get("TF");
+    await page.locator("#tf-load-input").setInputFiles({ name: "custom.tf1d", mimeType: "application/octet-stream", buffer: nativeTF });
+    await page.waitForFunction((previous) => {
+      const current = new URL(location.href).searchParams.get("TF");
+      return current && current !== previous;
+    }, previousTF);
+    await page.getByRole("button", { name: "Alpha channel", exact: true }).click();
+    const [csv] = await Promise.all([
+      page.waitForEvent("download"), page.getByRole("button", { name: "Export transfer function as CSV" }).click()
+    ]);
+    assert.equal(csv.suggestedFilename(), "Subbrick-test-tf.csv");
+    assert.equal(fs.readFileSync(await csv.path(), "utf8"), samples.map(row => `${row.join(",")}\n`).join(""));
+    const [savedTF] = await Promise.all([
+      page.waitForEvent("download"), page.getByRole("button", { name: "Save transfer function locally" }).click()
+    ]);
+    assert.deepEqual(fs.readFileSync(await savedTF.path()), nativeTF);
+    await page.getByRole("button", { name: "Alpha channel", exact: true }).click();
+    await page.getByRole("button", { name: "Reset transfer function" }).click();
     const exportDialog = page.getByRole("dialog", { name: "Export dataset" });
     const exportLevel = exportDialog.getByLabel("Level of detail");
     async function startExport(lod = "0") {
@@ -337,6 +366,33 @@ async function main() {
       await exportLevel.selectOption(lod);
       await exportDialog.getByRole("button", { name: "Download NRRD" }).click();
     }
+    await page.waitForFunction(async (id) => {
+      const database = "borgvr-brick-cache-v1";
+      if (!(await indexedDB.databases()).some(entry => entry.name === database)) return false;
+      return new Promise((resolve, reject) => {
+        const open = indexedDB.open(database);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const request = db.transaction("bricks", "readonly").objectStore("bricks").getAllKeys();
+          request.onsuccess = () => {
+            db.close();
+            resolve(request.result.some(key => key.startsWith(`${id}|`) && key.endsWith("|2")));
+          };
+          request.onerror = () => { db.close(); reject(request.error); };
+        };
+      });
+    }, manifest.id);
+    forbidOverviewBrick = true;
+    const previousOverviewRequests = overviewBrickRequests;
+    const [cachedDownload] = await Promise.all([page.waitForEvent("download"), startExport("1")]);
+    const cachedNRRD = fs.readFileSync(await cachedDownload.path());
+    assert.equal(overviewBrickRequests, previousOverviewRequests, "The export must reuse the overview brick written by the renderer");
+    forbidOverviewBrick = false;
+    const cachePanel = page.locator('[data-ui-panel="browser-cache"]');
+    if (!await cachePanel.evaluate(element => element.open)) await cachePanel.locator("summary").click();
+    await page.locator("#persistent-brick-cache").uncheck();
+
     const [download] = await Promise.all([page.waitForEvent("download"), startExport()]);
     assert.equal(download.suggestedFilename(), "Subbrick-test.nrrd");
     const nrrd = fs.readFileSync(await download.path());
@@ -369,6 +425,7 @@ async function main() {
     const [coarseDownload] = await Promise.all([page.waitForEvent("download"), startExport("1")]);
     assert.equal(coarseDownload.suggestedFilename(), "Subbrick-test-lod1.nrrd");
     const coarse = fs.readFileSync(await coarseDownload.path());
+    assert.deepEqual(coarse, cachedNRRD, "Cached and uncached exports must be identical");
     const coarseEnd = coarse.indexOf("\n\n");
     assert.match(coarse.toString("ascii", 0, coarseEnd), /\nsizes: 28 14 14\n/);
     assert.deepEqual(coarse.subarray(coarseEnd + 2), Buffer.alloc(28 * 14 * 14, 137));
@@ -413,6 +470,11 @@ async function main() {
     await exportDialog.screenshot({ path: path.join(screenshots, "mobile-nrrd-lod.png") });
     await page.keyboard.press("Escape");
     assert.ok(await exportDialog.isHidden(), "Escape must dismiss LoD selection without downloading");
+    await page.locator("#info-button").click();
+    await page.locator("#controls-collapse-button").click();
+    const tfActions = page.locator(".tf-action-row");
+    assert.ok(await tfActions.evaluate(element => element.scrollWidth <= element.clientWidth), "TF file controls overflow on mobile");
+    await tfActions.screenshot({ path: path.join(screenshots, "mobile-tf-actions.png") });
     console.log("WebGPU RGB/RGBA pixel tests (desktop/mobile, no TF/ISO, alpha epsilon), scalar pipelines, subbrick occupancy and provenance passed:", result.reports.join(", "));
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 }

@@ -1,4 +1,4 @@
-import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261102-astc";
+import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261213-export-cache";
 import { renderDatasetProvenance } from "./dataset-provenance.js?v=20261101";
 import { decodeAppleLZ4, encodeLZ4Block } from "./lz4.js?v=20260911-urltf";
 import {
@@ -46,6 +46,7 @@ const tfDataChannelRow = document.querySelector("#tf-data-channel-row");
 const tfDataChannel = document.querySelector("#tf-data-channel");
 const tfChannelButtons = Array.from(document.querySelectorAll("[data-tf-channel]"));
 const tfSave = document.querySelector("#tf-save");
+const tfExportCSV = document.querySelector("#tf-export-csv");
 const tfLoad = document.querySelector("#tf-load");
 const tfLoadInput = document.querySelector("#tf-load-input");
 const tfCatalogSelect = document.querySelector("#tf-catalog-select");
@@ -595,7 +596,7 @@ function startDatasetExport(manifest, level) {
   const name = safeFilename(displayDatasetName(manifest).replace(/\.(data|nrrd)$/i, ""), "BorgVR-Volume");
   const suffix = level === 0 ? "" : `-lod${level}`;
   try {
-    const worker = new Worker(new URL("./brick-worker.js?v=20261213-nrrd-lod", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./brick-worker.js?v=20261213-export-cache", import.meta.url), { type: "module" });
     datasetExportWorker = worker;
     updateDatasetExportPopupHint();
     const label = "Cancel NRRD export";
@@ -621,7 +622,7 @@ function startDatasetExport(manifest, level) {
     worker.onerror = (error) => {
       if (worker === datasetExportWorker) finishDatasetExport(`Export failed: ${error.message || "Worker unavailable."}`, true);
     };
-    worker.postMessage({ type: "exportNRRD", level, manifest: {
+    worker.postMessage({ type: "exportNRRD", level, cache: renderer.getPersistentBrickCacheConfiguration(), manifest: {
       baseURL: manifest.baseURL,
       volume: manifest.volume,
       bricking: manifest.bricking,
@@ -743,6 +744,7 @@ function installRenderControls() {
   tfSave.addEventListener("click", () => {
     saveTransferFunction();
   });
+  tfExportCSV.addEventListener("click", exportTransferFunctionCSV);
 
   tfLoad.addEventListener("click", () => {
     tfLoadInput.value = "";
@@ -1132,6 +1134,7 @@ async function setPersistentBrickCacheEnabled(enabled) {
   renderer?.setPersistentBrickCacheEnabled(persistentBrickCacheEnabled);
   updateBrickCacheStats();
   if (!persistentBrickCacheEnabled) {
+    datasetExportWorker?.postMessage({ type: "disableExportCache" });
     try {
       await clearPersistentBrickCache();
     } catch (error) {
@@ -1228,6 +1231,23 @@ function saveTransferFunction() {
   const blob = new Blob([buffer], { type: "application/octet-stream" });
   downloadBlob(blob, `${safeFilename(currentManifest?.name ?? "BorgVR-TransferFunction")}.tf1d`);
   setStatus("Transfer function saved.");
+}
+
+function exportTransferFunctionCSV() {
+  const rgba = renderer?.getTransferFunctionData();
+  if (!rgba?.length) {
+    setStatus("No transfer function is available.");
+    return;
+  }
+
+  const rows = [];
+  for (let i = 0; i < rgba.length; i += 4) {
+    rows.push(`${rgba[i]},${rgba[i + 1]},${rgba[i + 2]},${rgba[i + 3]}\n`);
+  }
+  const name = safeFilename(currentManifest ? displayDatasetName(currentManifest) : "BorgVR-Volume");
+  const channel = renderer.getTransferFunctionChannelCount() > 1 ? `-channel${renderer.selectedTransferFunctionChannel + 1}` : "";
+  downloadBlob(new Blob([rows.join("")], { type: "text/csv;charset=utf-8" }), `${name}-tf${channel}.csv`);
+  setStatus("Transfer function CSV downloaded.");
 }
 
 function downloadBlob(blob, filename) {

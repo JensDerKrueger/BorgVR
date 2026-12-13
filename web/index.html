@@ -122,6 +122,9 @@
                   <option value="" disabled selected>Server Presets</option>
                 </select>
                 <button id="tf-save" class="tf-command-button" type="button" aria-label="Save transfer function locally" title="Save transfer function locally">↓</button>
+                <button id="tf-export-csv" class="tf-command-button" type="button" aria-label="Export transfer function as CSV" title="Export transfer function as CSV">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Zm-1 0v5h6M8 13h8m-8 4h8"/></svg>
+                </button>
                 <button id="tf-load" class="tf-command-button" type="button" aria-label="Load transfer function locally" title="Load transfer function locally">↑</button>
                 <button id="tf-reset" class="tf-command-button" type="button" aria-label="Reset transfer function" title="Reset transfer function">↺</button>
               </div>
@@ -225,7 +228,7 @@
       </section>
     </main>
 
-    <script type="module" src="./src/app.js?v=20261213-nrrd-lod"></script>
+    <script type="module" src="./src/app.js?v=20261213-export-cache"></script>
   </body>
 </html>
 

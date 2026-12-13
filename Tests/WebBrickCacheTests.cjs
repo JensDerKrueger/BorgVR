@@ -55,6 +55,15 @@ async function main() {
   await assert.rejects(fetchSingle());
   assert.equal(records.has("test|0"), false, "Invalid response poisoned the persistent cache");
 
+  networkData = new Uint8Array(8).fill(17);
+  const exportRead = () => vm.runInContext("fetchSingleBrick({ ...config, persistentCacheReadOnly: true }, 0, createProfile())", context);
+  assert.equal((await exportRead()).get(0)[0], 17);
+  assert.equal(records.size, 0, "An export must not fill the cache on a miss");
+  records.set("test|0", { data: new Uint8Array(8).fill(23).buffer });
+  const countBefore = requests.length;
+  assert.equal((await exportRead()).get(0)[0], 23);
+  assert.equal(requests.length, countBefore, "An export must reuse cached data without another request");
+
   records.set("test|0", { data: new Uint8Array(8).fill(7).buffer });
   records.set("test|1", { data: new Uint8Array([1]).buffer });
   const batch = new Uint8Array(28);

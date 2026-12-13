@@ -233,7 +233,7 @@ export class BrickAtlas {
       return;
     }
     try {
-      this.worker = new Worker(new URL("./brick-worker.js?v=20261102-astc", import.meta.url), { type: "module" });
+      this.worker = new Worker(new URL("./brick-worker.js?v=20261213-export-cache", import.meta.url), { type: "module" });
       this.worker.onmessage = (event) => this.handleWorkerMessage(event.data);
       this.worker.onerror = (event) => {
         for (const request of this.workerRequests.values()) {
@@ -246,6 +246,14 @@ export class BrickAtlas {
     } catch {
       this.worker = null;
     }
+  }
+
+  persistentCacheConfiguration() {
+    return {
+      persistentCacheEnabled: this.persistentCacheEnabled,
+      persistentCacheDatabase: PERSISTENT_BRICK_CACHE_DATABASE,
+      cacheNamespace: this.manifest ? cacheNamespaceForManifest(this.manifest) : ""
+    };
   }
 
   configureWorker() {
@@ -272,9 +280,7 @@ export class BrickAtlas {
         uncompressedBrickByteLength: this.uncompressedBrickByteLength,
         astcBlockSize: this.astcBlockSize,
         datasetCompression: this.datasetCompression,
-        persistentCacheEnabled: this.persistentCacheEnabled,
-        persistentCacheDatabase: PERSISTENT_BRICK_CACHE_DATABASE,
-        cacheNamespace: cacheNamespaceForManifest(this.manifest),
+        ...this.persistentCacheConfiguration(),
         cacheEpoch: this.cacheEpoch
       }
     });
