@@ -248,6 +248,26 @@ private func testEditHistograms() throws {
     try check(m.brickMetadata.allSatisfy { $0.gradientBounds?.count == 4 }, "Missing channel or LoD gradient bounds")
     let bricked = try BorgVRHistogramBuilder.compute(m, source: source)
     try check(bricked != nil && bricked == m.histogram, "Histogram counted padding or missed a brick face")
+    func verifyPicks(_ volume: BORGVRDatasetProtocol, against reference: BorgVRHistogram2D?) throws {
+      var picked = [UInt64](repeating: 0, count: m.componentCount * BorgVRHistogram2D.planeSize)
+      for z in 0..<m.depth { for y in 0..<m.height { for x in 0..<m.width {
+        let p = (SIMD3(Float(x), Float(y), Float(z)) + 0.5) / SIMD3(Float(m.width), Float(m.height), Float(m.depth))
+        for channel in 0..<m.componentCount {
+          guard let hit = try BorgVRHistogramBuilder.bin(at: p, channel: channel, in: volume) else {
+            throw EditTestError(message: "No sample at \(p)")
+          }
+          let index = ((z * m.height + y) * m.width + x) * m.componentCount + channel
+          let bin = SIMD2<Int>((hit * 255).rounded(.toNearestOrAwayFromZero))
+          let scalar = Double(raw[index]) * (255.0 / 200.0)
+          try check(abs(Double(bin.x) - scalar) <= 0.500001, "Wrong scalar or channel at \(p)")
+          picked[channel * BorgVRHistogram2D.planeSize + bin.y * 256 + bin.x] += 1
+        }
+      } } }
+      try check(picked == reference?.counts, "Picked histogram bins differ from dense volume (overlap \(overlap))")
+    }
+    try verifyPicks(source, against: bricked)
+    try check(try BorgVRHistogramBuilder.bin(at: .one, channel: 2, in: source) == nil, "Invalid probe channel")
+    try check(try BorgVRHistogramBuilder.bin(at: [.nan,0,0], channel: 0, in: source) == nil, "Invalid probe position")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("histogram-\(UUID())")
     defer { try? FileManager.default.removeItem(at: dir) }
     let cache = dir.appendingPathComponent("histogram.cache")
@@ -264,6 +284,7 @@ private func testEditHistograms() throws {
       try waitForEditOperation { edited.brush([point], mode: .erase, channels: .selected([1]), completion: $0) }
       raw[x * 2 + 1] = 0
       try compare()
+      try verifyPicks(edited, against: edited.currentHistogram)
     }
     try waitForEditOperation { edited.shutdown(completion: $0) }
     let gradients = edited.visibilityMetadata(index: 0)?.gradientBounds

@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import Foundation
 import simd
 import CoreGraphics
@@ -901,36 +902,19 @@ extension BorgVRMCPCommandService {
     return true
   }
 
-  /// Commands may omit editor defaults and IDs. Native .tf2d files remain strict.
   @discardableResult
   func setTransferFunction2D(channel: Int, primitives: [[String: Any]],
                              source: BorgVRCommandSource = .mcp) throws -> Bool {
-    let current = try transferFunction2D(channel: channel).primitives
-    let invalid = BorgVRMCPCommandError.invalidArgument("Invalid 2D TF. Check shapes, ranges, unique IDs and polygon vertices.")
-    guard primitives.count <= TransferFunction2D.maximumPrimitives else { throw invalid }
-    let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TF2DPrimitive(shape: .ellipse)))
-    guard let fields = defaults as? [String: Any] else { throw invalid }
-    let explicitIDs = Set(primitives.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) })
-    let rows = try primitives.enumerated().map { index, input in
-      guard input["shape"] != nil, input.keys.allSatisfy({ fields[$0] != nil }) else { throw invalid }
-      var row = fields.merging(input) { _, value in value }
-      if input["id"] == nil {
-        // Keep repeated writes idempotent without stealing an ID from a reordered shape.
-        let reuse = current.indices.contains(index) && !explicitIDs.contains(current[index].id)
-        row["id"] = reuse ? current[index].id.uuidString : UUID().uuidString
-      }
-      return row
+    let current = try transferFunction2D(channel: channel)
+    guard let function = try? current.replacingPrimitives(with: primitives) else {
+      throw BorgVRMCPCommandError.invalidArgument("Invalid 2D TF. Check shapes, ranges, unique IDs and polygon vertices.")
     }
-    guard JSONSerialization.isValidJSONObject(rows),
-          let data = try? JSONSerialization.data(withJSONObject: rows), data.count <= 1_048_576,
-          let shapes = try? JSONDecoder().decode([TF2DPrimitive].self, from: data),
-          let function = try? TransferFunction2D(validating: shapes) else { throw invalid }
     return try setTransferFunction2D(channel: channel, function: function, source: source)
   }
 
   func loadTransferFunction(channel: Int, from url: URL) throws {
     if url.pathExtension.lowercased() == "tf2d" {
-      let data = try BorgVRAutomationFile.read(url, maximumBytes: 1_048_576)
+      let data = try BorgVRAutomationFile.read(url, maximumBytes: TransferFunction2D.maximumFileByteCount)
       try setTransferFunction2D(channel: channel, function: TransferFunction2D(data: data))
       return
     }

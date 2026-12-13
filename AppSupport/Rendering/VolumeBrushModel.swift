@@ -259,6 +259,15 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
   @Published private(set) var channels: BorgVRVolumeEditChannels = .all
   @Published private(set) var componentCount = 1
   @Published private(set) var currentHistogram: BorgVRHistogram2D?
+  private var readOnlyVolume: BORGVRDatasetProtocol?
+
+  func sampleHistogram(at position: SIMD3<Float>, channel: Int) async -> SIMD2<Float>? {
+    guard let source = dataSource ?? readOnlyVolume else { return nil }
+    let generation = datasetGeneration
+    let bin = await BorgVRHistogramBuilder.sample(at: position, channel: channel, in: source)
+    return generation == datasetGeneration ? bin : nil
+  }
+
   // An edit can invalidate the histogram before its main-thread notification arrives.
   var histogramSnapshot: BorgVRHistogram2D? {
     guard !isOpeningState, !isWaitingForSharedState, !isRestoringPersonalState else { return nil }
@@ -469,12 +478,14 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
     } catch {
       self.error = error.localizedDescription
       context.attach(nil)
+      readOnlyVolume = source
       currentHistogram = source.currentHistogram
       return source
     }
   }
 
   func close() {
+    readOnlyVolume = nil
     recordingStateAliases.removeAll()
     restorePersonalStateTask?.cancel()
     restorePersonalStateTask = nil

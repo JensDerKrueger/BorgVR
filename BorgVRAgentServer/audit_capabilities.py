@@ -61,7 +61,7 @@ def read_inventory(root=ROOT):
     handlers = {name for case in cases for name in re.findall(r'"([a-z0-9_]+)"', case)}
     if mcp != handlers:
         raise ValueError(f"MCP definitions/dispatch differ: {sorted(mcp ^ handlers)}")
-    voice_policy = read("AppSupport/Voice/VoiceAgentProtocol.swift")
+    voice_policy = read("BorgVRAssistant/Sources/VoiceAgentProtocol.swift")
     agent = swift_set(voice_policy, "allowed") | swift_set(voice_policy, "additionalTools")
     local_client = agent - mcp
     gsc = set(re.findall(r"^([A-Za-z][A-Za-z0-9_]*)\(", read("Scripts/borgvr.gsccommands"), re.M))
@@ -71,8 +71,8 @@ def read_inventory(root=ROOT):
     settings = {platform: registered_settings(read(file)) for platform, file in SETTINGS.items()}
     if recorded & local or not set.union(*settings.values()) <= recorded | local:
         raise ValueError("A registered setting has no unambiguous GSC recording policy")
-    bundle = json.loads(read("AppSupport/Voice/assistant-knowledge.json"))
-    core = read("AppSupport/Voice/BorgVRAssistantCore.swift")
+    bundle = json.loads(read("BorgVRAssistant/Resources/assistant-knowledge.json"))
+    core = read("BorgVRAssistant/Sources/BorgVRAssistantCore.swift")
     internal = {row["id"] for row in bundle["workflows"]}
     internal.update(re.findall(r'\[\s*"name"\s*:\s*"([a-z_.]+)"\s*,\s*"description"\s*:', core))
     return {"symbols": symbols, "mcp": mcp, "agent": agent, "local_client": local_client,
@@ -167,7 +167,7 @@ def render(catalog, inventory):
         "Neue Registereinträge müssen einer Funktionsgruppe zugeordnet werden. Neue freie UI-Aktionen ohne Register werden dadurch nicht automatisch erkannt.",
         "Die Quellenliste muss deshalb bei UI-Änderungen mitgepflegt werden. Ein UI-Button oder ein generischer `writeFiles`-Command ersetzt keinen fachlichen Import-/Exportauftrag.",
         "Betriebssystemdialoge und Hardwareberechtigungen bleiben lokale Vermittlung; die fachliche Aktion soll trotzdem über denselben Command-Service erreichbar werden.",
-        "Startarchitektur, fehlende Aufträge und Abnahmekriterien: [Architektur](../AppSupport/Voice/ARCHITECTURE.md).", ""]
+        "Startarchitektur, fehlende Aufträge und Abnahmekriterien: [Architektur](../BorgVRAssistant/ARCHITECTURE.md).", ""]
     return "\n".join(lines)
 
 

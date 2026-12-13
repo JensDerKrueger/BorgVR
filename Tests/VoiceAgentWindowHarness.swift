@@ -1,3 +1,4 @@
+@testable import BorgVRAssistant
 import AppKit
 import SwiftUI
 @testable import BorgVR
@@ -23,7 +24,7 @@ struct VoiceAgentWindowHarness: App {
     let session = ScreenBorgVRSession.screen(appModel: appModel, renderingParameters: RenderingParameters(),
                                             appSettings: AppSettings())
     let agent = VoiceAgentController(settings:
-      VoiceAgentSettings(defaults: defaults, tokenAccount: "voice-window-harness"))
+      VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: "voice-window-harness"))
     agent.configure(service: BorgVRScreenCommandService(session: session)) {
       guard case .rendering(let dataset, let id) = appModel.datasetSessionState else { return nil }
       return VoiceAgentContext(datasetID: dataset.uniqueId, openingID: id, editStateID: nil)

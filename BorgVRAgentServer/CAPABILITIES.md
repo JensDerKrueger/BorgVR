@@ -112,7 +112,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Appweite Sitzung mit Text/Sprache, App-Zustand, begrenzter Katalogsuche und autorisiertem Öffnen ohne vorherigen Renderer. Geplante Übergänge verwerfen alte Werkzeugpläne und erfordern frische Zustandsabfrage.
 - Lücke: Gelernte persönliche Routinen und gemeinsames Erkunden sind nicht implementiert. Fremde Datensatzwechsel stoppen laufende Arbeit.
 - Nächster Schritt: Weitere App-Werkzeuge über die Bridge ergänzen; keine automatische Mikrofonaufnahme.
-- Quellen: [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift), [AppSupport/Voice/VoiceAgentViews.swift](../AppSupport/Voice/VoiceAgentViews.swift), [macOSApp/ModeSelectionView.swift](../macOSApp/ModeSelectionView.swift), [iOSApp/ModeSelectionView.swift](../iOSApp/ModeSelectionView.swift), [VisionApp/ModeSelectionView.swift](../VisionApp/ModeSelectionView.swift), [AppSupport/Voice/ARCHITECTURE.md](../AppSupport/Voice/ARCHITECTURE.md)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [BorgVRAssistant/Sources/VoiceAgentViews.swift](../BorgVRAssistant/Sources/VoiceAgentViews.swift), [macOSApp/ModeSelectionView.swift](../macOSApp/ModeSelectionView.swift), [iOSApp/ModeSelectionView.swift](../iOSApp/ModeSelectionView.swift), [VisionApp/ModeSelectionView.swift](../VisionApp/ModeSelectionView.swift), [BorgVRAssistant/ARCHITECTURE.md](../BorgVRAssistant/ARCHITECTURE.md)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/AssistantCoreTests.swift](../Tests/AssistantCoreTests.swift)
 
 <a id="app-command_history"></a>
@@ -126,7 +126,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Bestätigte Parameter und freigegebene Ergebnisse sowie frühere Nutzernachrichten und finale Antworten getrennt abfragen; optional ein laufendes Gespräch verschlüsselt auf dem Gerät speichern und laden.
 - Lücke: Kein geräteübergreifendes Archiv. Keine Bilder, ungeklärten Ausführungen oder Freigaben zur Wiederholung.
 - Nächster Schritt: Archiv und serverseitiges Erfahrungswissen getrennt behandeln.
-- Quellen: [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift), [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift), [AppSupport/Voice/VoiceAgentConversationStore.swift](../AppSupport/Voice/VoiceAgentConversationStore.swift), [AppSupport/Voice/BorgVRAssistantCore.swift](../AppSupport/Voice/BorgVRAssistantCore.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [BorgVRAssistant/Sources/VoiceAgentConversationStore.swift](../BorgVRAssistant/Sources/VoiceAgentConversationStore.swift), [BorgVRAssistant/Sources/BorgVRAssistantCore.swift](../BorgVRAssistant/Sources/BorgVRAssistantCore.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentPolicyTests.swift](../Tests/VoiceAgentPolicyTests.swift), [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift)
 
 <a id="app-script_input"></a>
@@ -210,7 +210,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: list_datasets liefert vollständige Metadaten, Provenance, Quellen und Metadatenfehler an MCP-Clients. Der native Agent verwendet stattdessen die begrenzte search_datasets-Abfrage.
 - Lücke: Vollständige Rohmetadaten und Quellenadressen bleiben im Agenten gesperrt; Quellenabdeckung ist nicht garantiert.
 - Nächster Schritt: Gezielte Metadatendetails und Quellenverfügbarkeit bei Bedarf ergänzen; keine globale Volumendatenübertragung.
-- Quellen: [BORGVR-Services/BorgVRMCP.swift](../BORGVR-Services/BorgVRMCP.swift), [AppSupport/Automation/BorgVRScreenCommandService.swift](../AppSupport/Automation/BorgVRScreenCommandService.swift), [VisionApp/VisionBorgVRCommandService.swift](../VisionApp/VisionBorgVRCommandService.swift), [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift)
+- Quellen: [BORGVR-Services/BorgVRMCP.swift](../BORGVR-Services/BorgVRMCP.swift), [AppSupport/Automation/BorgVRScreenCommandService.swift](../AppSupport/Automation/BorgVRScreenCommandService.swift), [VisionApp/VisionBorgVRCommandService.swift](../VisionApp/VisionBorgVRCommandService.swift), [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift)
 - Vorhandene Testquellen: [Tests/MCPCatalogLimitsTests.swift](../Tests/MCPCatalogLimitsTests.swift)
 
 <a id="datasets-search"></a>
@@ -238,7 +238,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Autorisiertes Öffnen eines kürzlich zurückgelieferten Suchtreffers über denselben Command-Service. Korrelierte Öffnungs-ID, Warten auf Rendererbereitschaft, neue Werkzeuge und erneute Zustandsabfrage vor Fortsetzung.
 - Lücke: Noch kein allgemeiner Jobvertrag. Ein bereits begonnener Ladevorgang wird beim Abbruch nicht automatisch rückgängig gemacht.
 - Nächster Schritt: Bei Bedarf Öffnungsfortschritt als allgemeinen Job exponieren; unbekannte IDs, fremde Übergänge und automatische Befehlswiederholung weiter abweisen.
-- Quellen: [AppSupport/Datasets/DatasetOpenWorkflow.swift](../AppSupport/Datasets/DatasetOpenWorkflow.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [AppSupport/Voice/BorgVRAssistantCore.swift](../AppSupport/Voice/BorgVRAssistantCore.swift)
+- Quellen: [AppSupport/Datasets/DatasetOpenWorkflow.swift](../AppSupport/Datasets/DatasetOpenWorkflow.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [BorgVRAssistant/Sources/BorgVRAssistantCore.swift](../BorgVRAssistant/Sources/BorgVRAssistantCore.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/AssistantCoreTests.swift](../Tests/AssistantCoreTests.swift)
 
 <a id="datasets-close"></a>
@@ -252,7 +252,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Der Agent schließt über close_dataset, bestätigt das Ende des Renderers und setzt die Unterhaltung mit den Startmenü-Werkzeugen fort.
 - Lücke: Ein aktiver Volumenexport muss zuerst beendet oder abgebrochen werden.
 - Nächster Schritt: Bei Bedarf den Schließfortschritt für langsame Renderer gesondert anzeigen.
-- Quellen: [AppSupport/Application/AppModel.swift](../AppSupport/Application/AppModel.swift), [VisionApp/RenderView.swift](../VisionApp/RenderView.swift), [AppSupport/Voice/VoiceAgentViews.swift](../AppSupport/Voice/VoiceAgentViews.swift)
+- Quellen: [AppSupport/Application/AppModel.swift](../AppSupport/Application/AppModel.swift), [VisionApp/RenderView.swift](../VisionApp/RenderView.swift), [BorgVRAssistant/Sources/VoiceAgentViews.swift](../BorgVRAssistant/Sources/VoiceAgentViews.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift)
 
 <a id="datasets-refresh"></a>
@@ -448,7 +448,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: get_application_state; der native Agent entfernt volumeEditing-Details.
 - Lücke: Appzustand besitzt noch keinen eigenständigen Anwendungs-/Job-/Datensatzkontext. Agent kann diesen Getter derzeit trotzdem nur im Renderer benutzen.
 - Nächster Schritt: AppSnapshot plus optionaler DatasetSnapshot mit klaren Revisionen und Job-Verweisen.
-- Quellen: [BORGVR-Services/BorgVRMCP.swift](../BORGVR-Services/BorgVRMCP.swift), [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift)
+- Quellen: [BORGVR-Services/BorgVRMCP.swift](../BORGVR-Services/BorgVRMCP.swift), [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift)
 - Vorhandene Testquellen: [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift), [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift)
 
 <a id="render-mode"></a>
@@ -462,7 +462,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: get_application_state mit renderMode und normalizedIsoValue; RGB/RGBA hat diese Modi nicht.
 - Lücke: Teilweise bereits verfügbar; Fähigkeiten müssen RGB/RGBA und lokale UI-Vereinfachung berücksichtigen.
 - Nächster Schritt: Bestehende Werkzeuge und Tests behalten; gültige Modi explizit melden.
-- Quellen: [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift), [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift)
+- Quellen: [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift), [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift)
 - Vorhandene Testquellen: [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 
 <a id="render-transform"></a>
@@ -574,7 +574,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: get_application_state und get_transfer_function nach Reset.
 - Lücke: Agent verlangt einen expliziten Bereich und einen aktuellen Zustand; RGB/RGBA bietet nur Transformation und Clipping an.
 - Nächster Schritt: Sichere exakte Snapshots für spätere Wiederherstellung bereitstellen.
-- Quellen: [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift)
+- Quellen: [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift)
 - Vorhandene Testquellen: [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift), [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift)
 
 <a id="render-wait_capture"></a>
@@ -588,7 +588,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: PNG, optional letzte Positionskarte und erweiterte Aufnahmedatei; Agent bekommt nach Bildfreigabe Screenshot und einzelne Positionsabfragen.
 - Lücke: GSC gibt die erweiterte Aufnahme als Datei aus. Der Agent erhält weder die vollständige Positionskarte noch einen Screenshot-Ausgabepfad.
 - Nächster Schritt: Job-/Frame-/Vollständigkeitszustände sauber trennen; Bildfreigabe und stale-frame-Schutz beibehalten.
-- Quellen: [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift), [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift), [macOSApp/BorgVRScriptRunner.swift](../macOSApp/BorgVRScriptRunner.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [macOSApp/BorgVRScriptRunner.swift](../macOSApp/BorgVRScriptRunner.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 
 <a id="render-interaction"></a>
@@ -616,7 +616,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Assistenz-Workflow aus vorhandenen Befehlen: TF lesen, setzen, auf das Rendering warten und Screenshot aufnehmen. Kandidatenbilder nach deutlichen Übergängen zurückgeben und beim vollständigen Durchlauf die Original-TF wiederherstellen.
 - Lücke: Für einen aussagekräftigen Vergleich muss die Ansicht stabil bleiben.
 - Nächster Schritt: Laufzeit und Treffer auf repräsentativen Datensätzen messen.
-- Quellen: [AppSupport/Voice/assistant-knowledge.json](../AppSupport/Voice/assistant-knowledge.json), [AppSupport/Voice/BorgVRAssistantCore.swift](../AppSupport/Voice/BorgVRAssistantCore.swift)
+- Quellen: [BorgVRAssistant/Resources/assistant-knowledge.json](../BorgVRAssistant/Resources/assistant-knowledge.json), [BorgVRAssistant/Sources/BorgVRAssistantCore.swift](../BorgVRAssistant/Sources/BorgVRAssistantCore.swift)
 - Vorhandene Testquellen: [Tests/AssistantCoreTests.swift](../Tests/AssistantCoreTests.swift)
 
 <a id="tf-samples"></a>
@@ -630,7 +630,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: get_transfer_function; Agent erhält ggf. eine markierte Vorschau statt der vollständigen Tabelle.
 - Lücke: Kein exakter zustandsbewahrender Snapshot-Handle für TF-Restaurierung über den Agenten.
 - Nächster Schritt: Exakte lokale Snapshots mit begrenzten Handles ergänzen; RGB/RGBA weiterhin ohne TF-Werkzeuge.
-- Quellen: [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 
 <a id="tf-histogram"></a>
@@ -658,7 +658,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Kanalweise alle Formen mit IDs, Farben und Deckkraft lesen. Für die Anzeige einen der 2D-Modi auswählen.
 - Lücke: Die Liste wird vollständig ersetzt, nicht einzeln gepatcht.
 - Nächster Schritt: Bei Teiländerungen nicht betroffene Formen und IDs beibehalten.
-- Quellen: [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 
 <a id="tf-channel"></a>
@@ -728,7 +728,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: get_volume_edit_state.bricksReady/pendingBrickCount und wait_volume_edits.timedOut.
 - Lücke: Agent kann begrenzt warten, die lokale UI beobachtet den Abschluss unabhängig davon; keine Aussage über GPU-Atlas oder Bildqualität. Vorbereiten mit erhöhter Priorität bleibt separat.
 - Nächster Schritt: Längere Vorbereitung als abbrechbaren Auftrag mit Fortschritt anbieten.
-- Quellen: [AppSupport/Automation/VolumeEditingCommands.swift](../AppSupport/Automation/VolumeEditingCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift)
+- Quellen: [AppSupport/Automation/VolumeEditingCommands.swift](../AppSupport/Automation/VolumeEditingCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift)
 
 <a id="edit-discard"></a>
@@ -756,7 +756,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Der Agent listet und wählt persönliche Stände, legt einen leeren Stand an, dupliziert den aktiven Stand oder benennt einen gespeicherten Stand um. Löschen verlangt lokale Freigabe und betrifft nur einen inaktiven Stand.
 - Lücke: Keine Standverwaltung während SharePlay. Der Assistent verwirft keine vollständigen Bearbeitungen.
 - Nächster Schritt: Bei Bedarf explizite, separat bestätigte Aufräumvorgänge anbieten.
-- Quellen: [AppSupport/Automation/VolumeEditingCommands.swift](../AppSupport/Automation/VolumeEditingCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift)
+- Quellen: [AppSupport/Automation/VolumeEditingCommands.swift](../AppSupport/Automation/VolumeEditingCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift)
 - Vorhandene Testquellen: [Tests/CommandRecordingTests.swift](../Tests/CommandRecordingTests.swift)
 
 <a id="edit-export"></a>
@@ -798,7 +798,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Agent: paginiertes list_objects mit stabilen IDs, Namen, Farben und Geometrie; höchstens 64 Einträge pro Seite.
 - Lücke: Agent-Upserts sind auf 256 Punkte, gültige vorhandene Edit-IDs und normierte Koordinaten begrenzt. Keine präzise anatomische Zuordnung aus einem einzelnen Screenshot.
 - Nächster Schritt: Optional einen expliziten Bildpunkt-zu-Volumen-Projektionsvertrag ergänzen; Lösch- und Mesh-Capabilities bleiben getrennt.
-- Quellen: [AppSupport/Voice/VoiceAgentAnnotationPolicy.swift](../AppSupport/Voice/VoiceAgentAnnotationPolicy.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [AppSupport/Annotations/BorgVRAnnotationCommands.swift](../AppSupport/Annotations/BorgVRAnnotationCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [VisionApp/MarkerView.swift](../VisionApp/MarkerView.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentAnnotationPolicy.swift](../BorgVRAssistant/Sources/VoiceAgentAnnotationPolicy.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [AppSupport/Annotations/BorgVRAnnotationCommands.swift](../AppSupport/Annotations/BorgVRAnnotationCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [VisionApp/MarkerView.swift](../VisionApp/MarkerView.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/VoiceAgentPolicyTests.swift](../Tests/VoiceAgentPolicyTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift), [Tests/CommandRecordingTests.swift](../Tests/CommandRecordingTests.swift)
 
 <a id="annotations-mesh"></a>
@@ -826,7 +826,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: list_objects vor/nach der Änderung; lokale Löschvorschau mit exakten Anzahlen und Snapshot-Freigabe.
 - Lücke: Agent darf Marker, aber keine Meshes löschen. clear_annotations und das Löschen des letzten Markers erfordern lokale Zustimmung; clear_objects bleibt im Agenten gesperrt.
 - Nächster Schritt: Freigaben für weitere destruktive Fähigkeiten getrennt ergänzen; kein Wiederverwenden oder Umgehen einer abgelehnten Freigabe.
-- Quellen: [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [AppSupport/Voice/VoiceAgentViews.swift](../AppSupport/Voice/VoiceAgentViews.swift), [VisionApp/MarkerView.swift](../VisionApp/MarkerView.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [BorgVRAssistant/Sources/VoiceAgentViews.swift](../BorgVRAssistant/Sources/VoiceAgentViews.swift), [VisionApp/MarkerView.swift](../VisionApp/MarkerView.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 
 <a id="annotations-measure"></a>
@@ -840,7 +840,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Agent: list_measurements liefert Punkt-IDs, normierte Koordinaten, BorgVR-Messwerte in m/m^2/m^3 und physicalExtentAvailable.
 - Lücke: Höchstens 256 Punkte. Degenerierte Geometrie wird ohne Änderung abgelehnt; Volumen bezeichnet die konvexe Hülle, nicht segmentiertes Organvolumen. Physische Genauigkeit hängt von der Datensatzkalibrierung ab.
 - Nächster Schritt: Bildpunktprojektion und explizite Genauigkeits-/Kalibrierungsangaben weiter ausbauen; keine erfundenen anatomischen Messpunkte.
-- Quellen: [AppSupport/Voice/VoiceAgentAnnotationPolicy.swift](../AppSupport/Voice/VoiceAgentAnnotationPolicy.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [VisionApp/MeasurementView.swift](../VisionApp/MeasurementView.swift), [AppSupport/Annotations/BorgVRAnnotationCommands.swift](../AppSupport/Annotations/BorgVRAnnotationCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentAnnotationPolicy.swift](../BorgVRAssistant/Sources/VoiceAgentAnnotationPolicy.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [VisionApp/MeasurementView.swift](../VisionApp/MeasurementView.swift), [AppSupport/Annotations/BorgVRAnnotationCommands.swift](../AppSupport/Annotations/BorgVRAnnotationCommands.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/VoiceAgentPolicyTests.swift](../Tests/VoiceAgentPolicyTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift), [Tests/CommandRecordingTests.swift](../Tests/CommandRecordingTests.swift)
 
 <a id="annotations-measure_delete"></a>
@@ -854,7 +854,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: list_measurements vor/nach der Änderung; Snapshot-gebundene lokale Bestätigung für Sammellöschen.
 - Lücke: Agent darf gezielt löschen; Sammellöschen oder die letzte Messung benötigen lokale Zustimmung. clear_measurements bleibt im Agenten gesperrt.
 - Nächster Schritt: Weitere destruktive Fähigkeiten nur mit eigenen Freigaben; Kontextwechsel, Abbruch und Snapshot-Änderungen entwerten die Zustimmung.
-- Quellen: [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [AppSupport/Voice/VoiceAgentViews.swift](../AppSupport/Voice/VoiceAgentViews.swift), [VisionApp/MeasurementView.swift](../VisionApp/MeasurementView.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift), [BorgVRAssistant/Sources/VoiceAgentViews.swift](../BorgVRAssistant/Sources/VoiceAgentViews.swift), [VisionApp/MeasurementView.swift](../VisionApp/MeasurementView.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift)
 
 <a id="annotations-visibility"></a>
@@ -868,7 +868,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: get_application_state.annotationVisibility.
 - Lücke: Agent darf die vollständige Objekt- oder Messungsanzeige umschalten; keine separate Sichtbarkeit pro Marker.
 - Nächster Schritt: Sichtbarkeit pro Element bei Bedarf separat ergänzen; Sichtbarkeit ist keine Löschung.
-- Quellen: [AppSupport/Voice/VoiceAgentAnnotationPolicy.swift](../AppSupport/Voice/VoiceAgentAnnotationPolicy.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentAnnotationPolicy.swift](../BorgVRAssistant/Sources/VoiceAgentAnnotationPolicy.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift)
 
 <a id="annotations-files"></a>
@@ -994,7 +994,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: VoiceAgentSettings separat von den allgemeinen Defaults; Regeln bleiben pro Gerät.
 - Lücke: Bewusst keine Modellabfrage von Tokens/Zertifikatsschlüsseln. Noch kein strukturierter Wissens-/Freigabevertrag außerhalb der UI.
 - Nächster Schritt: Nicht sensible Optionen gezielt exponieren; Freigaben und Schlüssel bleiben lokal kontrolliert. Bestehende Regeln verlustfrei migrieren.
-- Quellen: [AppSupport/Voice/VoiceAgentConnection.swift](../AppSupport/Voice/VoiceAgentConnection.swift), [AppSupport/Voice/VoiceAgentViews.swift](../AppSupport/Voice/VoiceAgentViews.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentConnection.swift](../BorgVRAssistant/Sources/VoiceAgentConnection.swift), [BorgVRAssistant/Sources/VoiceAgentViews.swift](../BorgVRAssistant/Sources/VoiceAgentViews.swift)
 - Vorhandene Testquellen: kein spezifischer Test zugeordnet
 
 <a id="settings-devices"></a>
@@ -1134,7 +1134,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: Lokale Logger-Views/ImportDetailsView/ScriptLogView; kein strukturierter Agentenstatus-Verlauf.
 - Lücke: Kein datensparsamer Ereignis-/Job-/Fehlervertrag. Rohlogs sind kein sicherer Agenten-Kontext.
 - Nächster Schritt: Strukturierte Statusereignisse ohne Prompts/Bilder/Schlüssel, begrenzte Diagnoseabfrage und expliziter Export.
-- Quellen: [AppSupport/UI/LoggerView.swift](../AppSupport/UI/LoggerView.swift), [VisionApp/ImportDetailsView.swift](../VisionApp/ImportDetailsView.swift), [macOSApp/ScriptLogView.swift](../macOSApp/ScriptLogView.swift), [AppSupport/Voice/VoiceAgentController.swift](../AppSupport/Voice/VoiceAgentController.swift)
+- Quellen: [AppSupport/UI/LoggerView.swift](../AppSupport/UI/LoggerView.swift), [VisionApp/ImportDetailsView.swift](../VisionApp/ImportDetailsView.swift), [macOSApp/ScriptLogView.swift](../macOSApp/ScriptLogView.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift)
 - Vorhandene Testquellen: kein spezifischer Test zugeordnet
 
 <a id="diagnostics-info"></a>
@@ -1322,4 +1322,4 @@ Weitere lokale Einstellungen (etwa Serverlisten, Panel-Layout, Assistent und Erk
 Neue Registereinträge müssen einer Funktionsgruppe zugeordnet werden. Neue freie UI-Aktionen ohne Register werden dadurch nicht automatisch erkannt.
 Die Quellenliste muss deshalb bei UI-Änderungen mitgepflegt werden. Ein UI-Button oder ein generischer `writeFiles`-Command ersetzt keinen fachlichen Import-/Exportauftrag.
 Betriebssystemdialoge und Hardwareberechtigungen bleiben lokale Vermittlung; die fachliche Aktion soll trotzdem über denselben Command-Service erreichbar werden.
-Startarchitektur, fehlende Aufträge und Abnahmekriterien: [Architektur](../AppSupport/Voice/ARCHITECTURE.md).
+Startarchitektur, fehlende Aufträge und Abnahmekriterien: [Architektur](../BorgVRAssistant/ARCHITECTURE.md).

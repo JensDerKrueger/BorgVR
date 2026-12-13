@@ -1,70 +1,132 @@
 import Foundation
 import Combine
 
-struct VoiceAgentContext: Hashable, Codable {
-  let datasetID: String
-  let openingID: UUID
-  let editStateID: UUID?
+public struct VoiceAgentContext: Hashable, Codable {
+  public let datasetID: String
+  public let openingID: UUID
+  public let editStateID: UUID?
 
-  func hasSameOpening(as other: VoiceAgentContext) -> Bool {
+  public func hasSameOpening(as other: VoiceAgentContext) -> Bool {
     datasetID == other.datasetID && openingID == other.openingID
+  }
+
+  public init(datasetID: String, openingID: UUID, editStateID: UUID?) {
+    self.datasetID = datasetID
+    self.openingID = openingID
+    self.editStateID = editStateID
   }
 }
 
-struct VoiceAgentFileSelection: Identifiable, Equatable {
-  let id = UUID()
-  let title: String
-  let kind: Kind
-  enum Kind { case file, folder, visualization }
+public struct VoiceAgentFileSelection: Identifiable, Equatable {
+  public let id = UUID()
+  public let title: String
+  public let kind: Kind
+  public enum Kind { case file, folder, visualization }
+
+  public init(title: String, kind: Kind) {
+    self.title = title
+    self.kind = kind
+  }
 }
 
-struct VoiceAgentImportStatus: Equatable {
-  enum Phase: String { case running, cancelling, completed, cancelled, failed }
-  let id: UUID
-  let filename: String
-  var phase: Phase
-  var progress: Double
-  var detail: String? = nil
-  var fileSelection: VoiceAgentFileSelection? = nil
-  var active: Bool { phase == .running || phase == .cancelling }
+public struct VoiceAgentImportStatus: Equatable {
+  public enum Phase: String { case running, cancelling, completed, cancelled, failed }
+  public let id: UUID
+  public let filename: String
+  public var phase: Phase
+  public var progress: Double
+  public var detail: String? = nil
+  public var fileSelection: VoiceAgentFileSelection? = nil
+  public var active: Bool { phase == .running || phase == .cancelling }
+
+  public init(
+    id: UUID,
+    filename: String,
+    phase: Phase,
+    progress: Double,
+    detail: String? = nil,
+    fileSelection: VoiceAgentFileSelection? = nil
+  ) {
+    self.id = id
+    self.filename = filename
+    self.phase = phase
+    self.progress = progress
+    self.detail = detail
+    self.fileSelection = fileSelection
+  }
 }
 
-struct VoiceAgentApplicationChange {
-  enum Phase { case began, committed, failed }
-  let id: UUID
-  let domain: String
-  let phase: Phase
+public struct VoiceAgentApplicationChange {
+  public enum Phase { case began, committed, failed }
+  public let id: UUID
+  public let domain: String
+  public let phase: Phase
+
+  public init(id: UUID, domain: String, phase: Phase) {
+    self.id = id
+    self.domain = domain
+    self.phase = phase
+  }
 }
 
-struct VoiceAgentAnnotationDeletion: Identifiable {
-  let id: UUID
-  let scope: String
-  let markerCount: Int
-  let measurementCount: Int
+public struct VoiceAgentAnnotationDeletion: Identifiable {
+  public let id: UUID
+  public let scope: String
+  public let markerCount: Int
+  public let measurementCount: Int
+
+  public init(id: UUID, scope: String, markerCount: Int, measurementCount: Int) {
+    self.id = id
+    self.scope = scope
+    self.markerCount = markerCount
+    self.measurementCount = measurementCount
+  }
 }
 
-struct VoiceAgentEditStateDeletion: Identifiable {
-  let id: UUID
-  let stateID: UUID
-  let name: String
+public struct VoiceAgentEditStateDeletion: Identifiable {
+  public let id: UUID
+  public let stateID: UUID
+  public let name: String
+
+  public init(id: UUID, stateID: UUID, name: String) {
+    self.id = id
+    self.stateID = stateID
+    self.name = name
+  }
 }
 
-struct VoiceAgentVolumeEdit: Identifiable {
-  let id: UUID
-  let erase: Bool
-  let sampleCount: Int
-  let boundsMinimumMeters: SIMD3<Double>
-  let boundsMaximumMeters: SIMD3<Double>
-  let channels: [Int]
+public struct VoiceAgentVolumeEdit: Identifiable {
+  public let id: UUID
+  public let erase: Bool
+  public let sampleCount: Int
+  public let boundsMinimumMeters: SIMD3<Double>
+  public let boundsMaximumMeters: SIMD3<Double>
+  public let channels: [Int]
+
+  public init(
+    id: UUID,
+    erase: Bool,
+    sampleCount: Int,
+    boundsMinimumMeters: SIMD3<Double>,
+    boundsMaximumMeters: SIMD3<Double>,
+    channels: [Int]
+  ) {
+    self.id = id
+    self.erase = erase
+    self.sampleCount = sampleCount
+    self.boundsMinimumMeters = boundsMinimumMeters
+    self.boundsMaximumMeters = boundsMaximumMeters
+    self.channels = channels
+  }
 }
 
-enum VoiceAgentVolumeBrickStatus: Equatable {
+public enum VoiceAgentVolumeBrickStatus: Equatable {
   case pending(Int), ready
 }
 
 /// The optional assistant depends only on this application-facing contract.
 @MainActor
-protocol VoiceAgentApplicationBridge: AnyObject {
+public protocol VoiceAgentApplicationBridge: AnyObject {
   // No dataset is a valid application context, not an unavailable assistant.
   var context: VoiceAgentContext? { get }
   var applicationDatasetContext: VoiceAgentContext? { get }
@@ -97,7 +159,7 @@ protocol VoiceAgentApplicationBridge: AnyObject {
                    validateRequest: @escaping () throws -> Void) async throws -> [String: Any]
 }
 
-extension VoiceAgentApplicationBridge {
+public extension VoiceAgentApplicationBridge {
   func captureSweepPreview(maxWidth: Int, previous: (any AssistantPreviewFrame)?) async throws -> (any AssistantPreviewFrame)? { nil }
   func decodeSweepPreview(_ png: Data) -> (any AssistantPreviewFrame)? { nil }
   var importUpdates: AnyPublisher<VoiceAgentImportStatus?, Never> { Just(nil).eraseToAnyPublisher() }

@@ -1,3 +1,4 @@
+import BorgVRRenderTiming
 import AppKit
 import Metal
 import MetalKit

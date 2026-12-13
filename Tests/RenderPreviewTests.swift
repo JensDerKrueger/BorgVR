@@ -1,4 +1,5 @@
 import CoreGraphics
+import BorgVRRenderTiming
 import Foundation
 import ImageIO
 import Metal

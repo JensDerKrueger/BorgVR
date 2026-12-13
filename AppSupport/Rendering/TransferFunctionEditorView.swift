@@ -1,11 +1,14 @@
+import BorgVRTF1DEditor
+import BorgVRTF2DEditor
 import SwiftUI
+
+extension TransferEditing: TF1DChannels {}
 
 struct TransferFunctionEditorView: View {
   @EnvironmentObject private var session: ScreenBorgVRSession
 #if os(macOS)
   @Environment(\.panelWindow) private var panelWindow
 #endif
-  @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @EnvironmentObject private var appModel: AppModel
   @EnvironmentObject private var renderingParameters: RenderingParameters
   @EnvironmentObject private var sharePlay: SharePlayCoordinator
@@ -14,8 +17,6 @@ struct TransferFunctionEditorView: View {
   var catalogDirectoryURLs: [URL] = []
   var onMutation: (() -> Void)?
   var onClose: (() -> Void)?
-  @State private var lastPaintPoint: CGPoint?
-  @State private var previewRefreshToken: UInt64 = 0
   @State private var histogram = TransferFunctionHistogram()
   @State private var histogram2D: BorgVRHistogram2D?
   @State private var transferFunctionCatalog: [TransferFunctionCatalogEntry] = []
@@ -44,7 +45,8 @@ struct TransferFunctionEditorView: View {
           set: { tf in
             try? session.perform(.setTransferFunction2D(channel: channel, function: tf), source: .userInterface)
           }
-        ), histogram: histogram2D, channel: channel, onClose: onClose)
+        ), histogramCounts: histogram2D?.counts, channel: channel, probe: session.tf2DProbe,
+          sample: appModel.volumeBrush.sampleHistogram, onClose: onClose)
         .id(channel)
       }
       .onReceive(appModel.volumeBrush.$currentHistogram) { histogram2D = $0 }
@@ -62,15 +64,7 @@ struct TransferFunctionEditorView: View {
         dataChannelPicker
       }
 
-      if usesFlexibleCanvasHeight {
-        transferFunctionCanvas
-          .frame(minHeight: 150, maxHeight: .infinity)
-      } else {
-        transferFunctionCanvas
-          .frame(height: 150)
-      }
-
-      transferFunctionToolbar
+      transferFunctionCanvas
     }
     .onAppear(perform: refreshTransferFunctionCatalog)
     .onChange(of: catalogDirectoryURLs) {
@@ -115,7 +109,6 @@ struct TransferFunctionEditorView: View {
     }
     .pickerStyle(.segmented)
     .onChange(of: renderingParameters.selectedTransferFunctionChannel) {
-      lastPaintPoint = nil
       refreshTransferFunctionCatalog()
     }
   }
@@ -140,114 +133,29 @@ struct TransferFunctionEditorView: View {
   }
 
   private var transferFunctionCanvas: some View {
-    GeometryReader { geometry in
-      CachedTransferFunctionPreview(
-        transferFunction: renderingParameters.transferFunction,
-        histogram: histogram,
-        revision: renderingParameters.transferFunction.revision,
-        refreshToken: previewRefreshToken
-      )
-      .clipShape(RoundedRectangle(cornerRadius: 8))
-      .contentShape(Rectangle())
-      .gesture(
-        DragGesture(minimumDistance: 0)
-          .onChanged { value in
-            paint(at: value.location, in: geometry.size)
-          }
-          .onEnded { _ in
-            lastPaintPoint = nil
-            sharePlay.flushSynchronization()
-          }
-      )
-    }
+    let tf = renderingParameters.transferFunction
+    return TransferFunction1DEditor(
+      samples: Binding(get: { tf.data }, set: { samples in
+        do {
+          try tf.updateData(with: samples)
+          onMutation?()
+          sharePlay.synchronize(kind: .full)
+        } catch { appModel.logger.warning(error.localizedDescription) }
+      }),
+      revision: tf.revision,
+      channels: Binding(get: { renderingParameters.transferEditing }, set: { channels in
+        renderingParameters.transferEditing = channels
+        sharePlay.synchronize(kind: .stateOnly)
+      }),
+      histogram: histogram, flexibleHeight: usesFlexibleCanvasHeight,
+      onEnd: { sharePlay.flushSynchronization() }, commands: commandControls)
+    .id(ObjectIdentifier(tf))
     .onReceive(appModel.volumeBrush.$currentHistogram) { source in
       histogram = TransferFunctionHistogram(source, channel: renderingParameters.selectedTransferFunctionChannel)
     }
     .onChange(of: renderingParameters.selectedTransferFunctionChannel) {
       histogram = TransferFunctionHistogram(appModel.volumeBrush.currentHistogram,
                                             channel: renderingParameters.selectedTransferFunctionChannel)
-    }
-  }
-
-  @ViewBuilder
-  private var transferFunctionToolbar: some View {
-    if horizontalSizeClass == .compact {
-      twoLineTransferFunctionToolbar
-    } else {
-      adaptiveTransferFunctionToolbar
-    }
-  }
-
-  private var adaptiveTransferFunctionToolbar: some View {
-    ViewThatFits(in: .horizontal) {
-      oneLineTransferFunctionToolbar
-      twoLineTransferFunctionToolbar
-    }
-  }
-
-  private var oneLineTransferFunctionToolbar: some View {
-    HStack(spacing: 12) {
-      channelControls
-      Spacer(minLength: 8)
-      commandControls(menuMaxWidth: 220)
-    }
-  }
-
-  private var twoLineTransferFunctionToolbar: some View {
-    VStack(spacing: 8) {
-      HStack(spacing: 12) {
-        channelControls
-        Spacer(minLength: 0)
-      }
-
-      HStack(spacing: 12) {
-        commandControls(menuMaxWidth: nil)
-      }
-    }
-  }
-
-  private var channelControls: some View {
-    HStack(spacing: 10) {
-      channelButton(
-        "R",
-        color: .red,
-        activeForeground: .white,
-        help: "tf_editor_red_channel_help",
-        isSelected: renderingParameters.transferEditing.red
-      ) {
-        renderingParameters.transferEditing.red.toggle()
-        sharePlay.synchronize(kind: .stateOnly)
-      }
-      channelButton(
-        "G",
-        color: .green,
-        activeForeground: .white,
-        help: "tf_editor_green_channel_help",
-        isSelected: renderingParameters.transferEditing.green
-      ) {
-        renderingParameters.transferEditing.green.toggle()
-        sharePlay.synchronize(kind: .stateOnly)
-      }
-      channelButton(
-        "B",
-        color: .blue,
-        activeForeground: .white,
-        help: "tf_editor_blue_channel_help",
-        isSelected: renderingParameters.transferEditing.blue
-      ) {
-        renderingParameters.transferEditing.blue.toggle()
-        sharePlay.synchronize(kind: .stateOnly)
-      }
-      channelButton(
-        "A",
-        color: .white,
-        activeForeground: .black,
-        help: "tf_editor_alpha_channel_help",
-        isSelected: renderingParameters.transferEditing.opacity
-      ) {
-        renderingParameters.transferEditing.opacity.toggle()
-        sharePlay.synchronize(kind: .stateOnly)
-      }
     }
   }
 
@@ -334,109 +242,6 @@ struct TransferFunctionEditorView: View {
     .help("tf_catalog_menu")
     .accessibilityLabel("tf_catalog_menu")
     .screenControlMenu()
-  }
-
-  private func channelButton(
-    _ title: String,
-    color: Color,
-    activeForeground: Color,
-    help: LocalizedStringKey,
-    isSelected: Bool,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      ZStack(alignment: .topTrailing) {
-        RoundedRectangle(cornerRadius: 7)
-          .fill(isSelected ? color : Color.secondary.opacity(0.16))
-          .overlay {
-            RoundedRectangle(cornerRadius: 7)
-              .strokeBorder(
-                isSelected ? Color.primary : Color.secondary.opacity(0.5),
-                lineWidth: isSelected ? 2.5 : 1
-              )
-          }
-          .shadow(
-            color: isSelected ? color.opacity(0.45) : .clear,
-            radius: 4,
-            x: 0,
-            y: 0
-          )
-
-        VStack {
-          Spacer()
-          HStack {
-            Text(title)
-              .font(.headline.weight(isSelected ? .black : .semibold))
-              .monospaced()
-              .foregroundStyle(isSelected ? activeForeground : Color.secondary)
-            Spacer()
-          }
-        }
-        .padding(.leading, 7)
-        .padding(.bottom, 3)
-
-        if isSelected {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 12, weight: .bold))
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(activeForeground, color)
-            .background(Circle().fill(color))
-            .offset(x: 4, y: -4)
-        }
-      }
-      .frame(width: 34, height: 30)
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-    .help(help)
-    .accessibilityLabel(help)
-  }
-
-  private func paint(at point: CGPoint, in size: CGSize) {
-    guard size.width > 0, size.height > 0 else { return }
-
-    let current = normalizedPaintPoint(point, in: size)
-    let channels = selectedChannels
-
-    if let lastPaintPoint {
-      let previous = normalizedPaintPoint(lastPaintPoint, in: size)
-      renderingParameters.transferFunction.paintLine(
-        from: Float(previous.x),
-        startValue: Float(previous.y),
-        to: Float(current.x),
-        endValue: Float(current.y),
-        channels: channels,
-        radius: 1
-      )
-    } else {
-      renderingParameters.transferFunction.paintValue(
-        at: Float(current.x),
-        value: Float(current.y),
-        channels: channels,
-        radius: 1
-      )
-    }
-
-    lastPaintPoint = point
-    previewRefreshToken &+= 1
-    onMutation?()
-    sharePlay.synchronize(kind: .full)
-  }
-
-  private func normalizedPaintPoint(_ point: CGPoint, in size: CGSize) -> CGPoint {
-    CGPoint(
-      x: min(1, max(0, point.x / size.width)),
-      y: min(1, max(0, 1 - point.y / size.height))
-    )
-  }
-
-  private var selectedChannels: [Int] {
-    var channels: [Int] = []
-    if renderingParameters.transferEditing.red { channels.append(0) }
-    if renderingParameters.transferEditing.green { channels.append(1) }
-    if renderingParameters.transferEditing.blue { channels.append(2) }
-    if renderingParameters.transferEditing.opacity { channels.append(3) }
-    return channels.isEmpty ? [3] : channels
   }
 
   private var transferFunctionFileURL: URL? {
@@ -528,86 +333,5 @@ struct TransferFunctionEditorView: View {
         String(localized: "tf_editor_load_failed") + " \(error.localizedDescription)"
       )
     }
-  }
-}
-
-private struct CachedTransferFunctionPreview: View {
-  private struct CacheKey: Hashable {
-    let transferFunctionID: ObjectIdentifier
-    let histogram: TransferFunctionHistogram
-    let revision: UInt64
-    let refreshToken: UInt64
-    let pixelWidth: Int
-    let pixelHeight: Int
-  }
-
-  let transferFunction: TransferFunction1D
-  let histogram: TransferFunctionHistogram
-  let revision: UInt64
-  let refreshToken: UInt64
-
-  @Environment(\.displayScale) private var displayScale
-  @State private var cachedImage: CGImage?
-
-  var body: some View {
-    GeometryReader { geometry in
-      let size = CGSize(
-        width: max(1, geometry.size.width),
-        height: max(1, geometry.size.height)
-      )
-      let key = CacheKey(
-        transferFunctionID: ObjectIdentifier(transferFunction),
-        histogram: histogram,
-        revision: revision,
-        refreshToken: refreshToken,
-        pixelWidth: max(1, Int((size.width * displayScale).rounded())),
-        pixelHeight: max(1, Int((size.height * displayScale).rounded()))
-      )
-
-      Group {
-        if let cachedImage {
-          Image(decorative: cachedImage, scale: displayScale, orientation: .up)
-            .resizable()
-            .interpolation(.high)
-        } else {
-          Color.black
-        }
-      }
-      .transaction { transaction in
-        transaction.animation = nil
-        transaction.disablesAnimations = true
-      }
-      .task(id: key) {
-        cachedImage = renderImage(size: size, scale: displayScale)
-      }
-    }
-  }
-
-  @MainActor
-  private func renderImage(size: CGSize, scale: CGFloat) -> CGImage? {
-    let maxSampleCount = max(2, Int((size.width * scale).rounded(.up)))
-    let content = Canvas(opaque: true, colorMode: .nonLinear) { context, canvasSize in
-      let rect = CGRect(origin: .zero, size: canvasSize)
-      transferFunction.drawCheckerboard(in: context, rect: rect)
-      histogram.draw(in: context, rect: rect, color: .black)
-      transferFunction.drawRibbon(
-        in: context,
-        rect: rect.insetBy(dx: 0, dy: canvasSize.height * 0.38)
-      )
-      transferFunction.drawGrid(in: context, rect: rect)
-      transferFunction.drawCurves(
-        in: context,
-        rect: rect,
-        maxSampleCount: maxSampleCount
-      )
-    }
-    .frame(width: size.width, height: size.height)
-    .background(.black)
-
-    let renderer = ImageRenderer(content: content)
-    renderer.proposedSize = ProposedViewSize(size)
-    renderer.scale = scale
-    renderer.isOpaque = true
-    return renderer.cgImage
   }
 }

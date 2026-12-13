@@ -1,3 +1,5 @@
+import BorgVRRenderTiming
+import BorgVRTF2D
 import Foundation
 import RealityKit
 import simd

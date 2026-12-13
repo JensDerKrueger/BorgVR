@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import Combine
 import CoreFoundation
 import Foundation
@@ -1269,10 +1270,10 @@ final class BorgVRMCPToolRouter {
       tool("get_histogram_1d", "Read global voxel counts by increasing normalized scalar value, summed over gradients for the current edit state. Not screen pixels. available=false and empty counts if absent or updating.", properties: histogramProperties),
       tool("get_histogram_2d", "Read global voxel counts by normalized scalar value X and gradient magnitude Y for the current edit state. Flat counts[y * valueBins + x], low gradient first. available=false and empty counts if absent or updating.", properties: histogramProperties),
       tool("get_transfer_function_2d", "Read one channel's editable 2D TF primitives, independent of the current render mode.", properties: ["channel": channelSchema]),
-      tool("set_transfer_function_2d", "Replace a channel's complete 2D TF. Use normalized [value, gradient magnitude] from bottom left, full size, linear RGB and angles in radians. A polygon needs 3...64 vertices local to its unit box. Omitted fields use editor defaults; omit id for new shapes. An empty list clears the TF. Does not switch render mode: use transfer_function_2d or transfer_function_2d_lighting to display it.", properties: [
-        "channel": channelSchema, "primitives": ["type": "array", "maxItems": TransferFunction2D.maximumPrimitives,
-          "items": primitive2DSchema]
-      ], required: ["primitives"]),
+      tool("set_transfer_function_2d", TransferFunction2D.primitiveListDescription
+        + " Does not switch render mode: use transfer_function_2d or transfer_function_2d_lighting to display it.",
+        properties: ["channel": channelSchema, "primitives": TransferFunction2D.primitiveListSchema],
+        required: ["primitives"]),
       tool("get_transfer_function", "Read a zero-based channel's 1D TF as an ordered array of straight RGBA bytes (0...255). RGB/RGBA volumes have no TFs.", properties: ["channel": channelSchema]),
       tool("set_transfer_function", "Set a zero-based channel's TF. Each sample is four integer bytes [R,G,B,A] in 0...255. Rows are uniformly spaced across the intensity range and are linearly resampled to the current TF resolution. The position is implicit in the row index; do not add an intensity column or supply control points. Other channels remain unchanged; updates render immediately and synchronize through SharePlay.", properties: [
         "channel": channelSchema, "samples": ["type": "array", "minItems": 1, "maxItems": 65536,
@@ -1375,25 +1376,6 @@ final class BorgVRMCPToolRouter {
   private var histogramProperties: [String: Any] {
     ["channel": channelSchema, "bins": ["type": "integer", "minimum": 1, "maximum": 256, "default": 256,
       "description": "Power of two per axis. Adjacent bins are summed, preserving voxel totals."]]
-  }
-
-  private var primitive2DSchema: [String: Any] {
-    func vector(_ size: Int, _ low: Double = 0, _ high: Double = 1) -> [String: Any] {
-      ["type": "array", "minItems": size, "maxItems": size,
-       "items": ["type": "number", "minimum": low, "maximum": high]]
-    }
-    let angle: [String: Any] = ["type": "number", "minimum": -Float.pi, "maximum": Float.pi]
-    let unit: [String: Any] = ["type": "number", "minimum": 0, "maximum": 1]
-    let fields: [String: Any] = [
-      "id": ["type": "string", "format": "uuid", "maxLength": 36],
-      "shape": ["type": "string", "enum": ["rectangle", "ellipse", "polygon"]],
-      "center": vector(2, -2, 3), "size": vector(2, 0.001, 4), "rotation": angle,
-      "vertices": ["type": "array", "maxItems": 64, "items": vector(2)],
-      "color": vector(3), "endColor": vector(3), "gradient": ["type": "boolean"],
-      "gradientAngle": angle, "opacity": unit, "softness": unit,
-      "subtract": ["type": "boolean"], "visible": ["type": "boolean"]
-    ]
-    return ["type": "object", "properties": fields, "required": ["shape"], "additionalProperties": false]
   }
 
   private func windowDimension(_ key: String, in arguments: [String: Any]) throws -> Int {

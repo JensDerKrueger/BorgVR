@@ -4,11 +4,13 @@ The interactive assistant is an opt-in Swift module shared by macOS, iOS and vis
 
 ## Build configuration
 
-The three viewer targets share `Assistant.xcconfig`. Debug includes the assistant. Release sets `BORGVR_ASSISTANT_FLAG` to `BORGVR_DISABLE_ASSISTANT`, which removes the Swift entry points and excludes the assistant sources, bundled knowledge, dedicated render preview and knowledge editor. MCP, GSC and ordinary screenshots remain available.
+The three viewer targets and the static Swift library `BorgVRAssistant` share `Assistant.xcconfig`. Debug includes the assistant. Release sets `BORGVR_ASSISTANT_FLAG` to `BORGVR_DISABLE_ASSISTANT`, which removes the Swift entry points and excludes the library sources, app adapters, bundled knowledge, dedicated render preview and knowledge editor. MCP, GSC and ordinary screenshots remain available.
+
+The library compiles [Sources](Sources) and the [knowledge editor](../KnowledgeEditor). It owns the decision loop, provider clients, conversation archive, speech and UI. It cannot import a viewer target. The viewers compile the two adapters in [AppSupport/Voice](../AppSupport/Voice): `BorgVRVoiceAgentBridge.swift` and `BorgVRVoicePreview.swift`. They implement the application and image interfaces. The app supplies its existing Keychain store through `AssistantSecretStore`. The neutral `BorgVRRenderTiming` module lets the caller and renderer observe the same task-local measurements without importing one another. The viewers bundle the localization and knowledge files from [Resources](Resources) when the assistant is enabled.
 
 The same flag controls the macOS audio-input entitlement and microphone and speech recognition usage descriptions. The build phase runs `Scripts/build-info-strings.sh` to generate the input plist from each viewer's Info.plist and the German localization from `AppSupport/de.lproj/InfoPlist.strings`. Disabled builds omit the voice keys entirely. Keep unrelated permissions in the templates.
 
-Set `BORGVR_ASSISTANT_FLAG=BORGVR_DISABLE_ASSISTANT` to exercise the disabled build in Debug, or pass `BORGVR_ASSISTANT_FLAG=` to include the assistant in a local Release build. The apps compile the editor sources directly when enabled, so Xcode does not build it as a package dependency when disabled. The editor can still be tested independently with `swift test --package-path KnowledgeEditor`.
+Set `BORGVR_ASSISTANT_FLAG=BORGVR_DISABLE_ASSISTANT` to exercise the disabled build in Debug, or pass `BORGVR_ASSISTANT_FLAG=` to include the assistant in a local Release build. Use this build setting rather than adding a Swift compiler flag alone: it also controls linking, resources and permissions. Verify the app with `sh Scripts/test-assistant-build.sh <path-to-app> disabled` or `enabled`. The knowledge editor can still be tested independently with `swift test --package-path KnowledgeEditor`.
 
 ## Authority and decision loop
 
@@ -23,7 +25,7 @@ Set `BORGVR_ASSISTANT_FLAG=BORGVR_DISABLE_ASSISTANT` to exercise the disabled bu
 
 ## Knowledge packages
 
-The example is [`assistant-knowledge.json`](assistant-knowledge.json). An edited JSON file can be imported in **Settings > AI Assistant > Assistant options > Import knowledge package**. It replaces the bundled package for the next task, is validated before use, and can be reset without a rebuild. An in-progress task uses its original package.
+The example is [`assistant-knowledge.json`](Resources/assistant-knowledge.json). An edited JSON file can be imported in **Settings > AI Assistant > Assistant options > Import knowledge package**. It replaces the bundled package for the next task, is validated before use, and can be reset without a rebuild. An in-progress task uses its original package.
 
 The `rules` section contains unique IDs, an `operations` list of language-neutral tool names (empty for general rules), and `text`. The graph root and leaves can reference rules with `ruleIDs`. Only root rules and unlinked general rules are sent in the system prefix for execution. The operation determines which leaf rules to supply; the selected method disambiguates shared operations, but a tool outside that method can still get its own rules. If a mutation's rules were not present in the current decision, BorgVR supplies them and asks the model to decide again before executing. An observation returns its rules and those of the next apply leaf with the evidence; a confirmed change can return the verify rules. Unlinked operation rules still work in older packages. The old `topics` field is ignored. The 12 KiB rule-text budget applies to any one decision, rather than the whole package. Selecting or importing a rule never grants permission.
 

@@ -2,7 +2,7 @@ import Foundation
 import Combine
 import Security
 
-func voiceAgentText(_ key: String) -> String {
+public func voiceAgentText(_ key: String) -> String {
   NSLocalizedString(key, tableName: "VoiceAgent", comment: "")
 }
 
@@ -103,11 +103,15 @@ final class VoiceAgentSettings: ObservableObject {
           enabled: enabled, images: sharesProviderImages, workMinutes: workMinutes)
   }
 
-  init(defaults: UserDefaults = .standard, tokenAccount: String = "assistant-vllm-token") {
+  let secrets: any AssistantSecretStore.Type
+
+  init(secrets: any AssistantSecretStore.Type, defaults: UserDefaults = .standard,
+       tokenAccount: String = "assistant-vllm-token") {
+    self.secrets = secrets
     self.defaults = defaults
     self.tokenAccount = tokenAccount
     enabled = defaults.bool(forKey: "voiceAgent.enabled")
-    let stored = Self.loadProfiles(defaults, tokenAccount: tokenAccount)
+    let stored = Self.loadProfiles(defaults, tokenAccount: tokenAccount, secrets: secrets)
     profiles = stored.profiles
     selectedProfileID = stored.selected
     speaks = defaults.object(forKey: "voiceAgent.speaks") as? Bool ?? true
@@ -128,7 +132,8 @@ final class VoiceAgentSettings: ObservableObject {
     saveProfiles()
   }
 
-  private static func loadProfiles(_ defaults: UserDefaults, tokenAccount: String) -> ProfileStore {
+  private static func loadProfiles(_ defaults: UserDefaults, tokenAccount: String,
+                                   secrets: any AssistantSecretStore.Type) -> ProfileStore {
     if let data = defaults.data(forKey: "assistant.modelProfiles"), data.count <= 4 * 1024 * 1024,
        let store = try? JSONDecoder().decode(ProfileStore.self, from: data),
        store.profiles.count <= maximumProfiles,
@@ -144,14 +149,14 @@ final class VoiceAgentSettings: ObservableObject {
     local.certificate = defaults.data(forKey: "voiceAgent.certificate") ?? Data()
     local.certificateOrigin = local.origin
     local.tokenOrigin = local.origin
-    local.usesLegacyCredential = !local.address.isEmpty || ((try? KeychainSecretStore.string(account: tokenAccount)) ?? "") != ""
+    local.usesLegacyCredential = !local.address.isEmpty || ((try? secrets.string(account: tokenAccount)) ?? "") != ""
     var cloud = VoiceAgentProfile(provider: .openAI, name: "OpenAI")
     cloud.model = defaults.string(forKey: "assistant.openAIModel") ?? cloud.model
     cloud.sharesImages = defaults.bool(forKey: "assistant.openAIImages")
     cloud.tokenOrigin = cloud.origin
     let cloudWasSelected = defaults.string(forKey: "assistant.provider") == VoiceAgentModelProvider.openAI.rawValue
     cloud.usesLegacyCredential = cloudWasSelected || defaults.object(forKey: "assistant.openAIModel") != nil ||
-      ((try? KeychainSecretStore.string(account: tokenAccount + "-openai")) ?? "") != ""
+      ((try? secrets.string(account: tokenAccount + "-openai")) ?? "") != ""
     let profiles = [local, cloud].filter(\.usesLegacyCredential)
     return .init(profiles: profiles, selected: cloudWasSelected ? cloud.id : profiles.first?.id)
   }
@@ -189,15 +194,15 @@ final class VoiceAgentSettings: ObservableObject {
     let account = keychainAccount(for: profile)
     if let token = newToken?.trimmingCharacters(in: .whitespacesAndNewlines) {
       if token.isEmpty {
-        try KeychainSecretStore.delete(account: account)
+        try secrets.delete(account: account)
         profile.tokenOrigin = nil
       } else {
         try VoiceAgentEndpoint.validateToken(token)
-        try KeychainSecretStore.setString(token, account: account)
+        try secrets.setString(token, account: account)
         profile.tokenOrigin = origin
       }
     } else if profile.tokenOrigin != nil && profile.tokenOrigin != origin {
-      try KeychainSecretStore.delete(account: account)
+      try secrets.delete(account: account)
       profile.tokenOrigin = nil
     }
     if let index { profiles[index] = profile } else { profiles.append(profile) }
@@ -214,7 +219,7 @@ final class VoiceAgentSettings: ObservableObject {
 
   func removeProfile(_ id: UUID) throws {
     guard let profile = profiles.first(where: { $0.id == id }) else { return }
-    try KeychainSecretStore.delete(account: keychainAccount(for: profile))
+    try secrets.delete(account: keychainAccount(for: profile))
     profiles.removeAll { $0.id == id }
     if selectedProfileID == id {
       selectedProfileID = profiles.first?.id
@@ -236,7 +241,7 @@ final class VoiceAgentSettings: ObservableObject {
   private func storedToken(for draft: VoiceAgentProfile) throws -> String {
     guard let profile = profiles.first(where: { $0.id == draft.id && $0.provider == draft.provider }),
           let origin = draft.origin, profile.tokenOrigin == origin,
-          let value = try KeychainSecretStore.string(account: keychainAccount(for: profile)) else {
+          let value = try secrets.string(account: keychainAccount(for: profile)) else {
       throw VoiceAgentError.configuration
     }
     try VoiceAgentEndpoint.validateToken(value)

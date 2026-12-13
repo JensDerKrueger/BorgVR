@@ -1,3 +1,4 @@
+@testable import BorgVRTF2D
 import Foundation
 import Metal
 import simd

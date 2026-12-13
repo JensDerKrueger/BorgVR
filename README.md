@@ -83,7 +83,7 @@ The current development version is **3.9**. The SharePlay wire protocol is versi
 - The optional knowledge package contains editable rules and bounded read-only workflows.
   The first workflow is an intensity sweep with isolated previews and explicit application.
   Learned routines and background observation are not implemented.
-- [Architecture and tests](AppSupport/Voice/ARCHITECTURE.md) ·
+- [Architecture and tests](BorgVRAssistant/ARCHITECTURE.md) ·
   [Capability inventory](BorgVRAgentServer/CAPABILITIES.md). Run `sh Scripts/test-voice-agent.sh`;
   add the macOS Debug products directory for local command and TLS integration tests.
 

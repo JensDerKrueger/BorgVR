@@ -4,9 +4,13 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 BUILD_DIR="${TMPDIR:-/tmp}/borgvr-transfer-function-editor-tests"
 mkdir -p "$BUILD_DIR/swift-module-cache"
+sh "$ROOT/Scripts/build-tf-test-module.sh" "$BUILD_DIR" BorgVRTF1DEditor BorgVRTF1DEditor
+sh "$ROOT/Scripts/build-tf-test-module.sh" "$BUILD_DIR" BorgVRTF2D
+sh "$ROOT/Scripts/build-tf-test-module.sh" "$BUILD_DIR" BorgVRTF2DEditor
 
 swiftc \
   -swift-version 5 \
+  -I "$BUILD_DIR" -L "$BUILD_DIR" -lBorgVRTF1DEditor -lBorgVRTF2DEditor -lBorgVRTF2D \
   -module-cache-path "$BUILD_DIR/swift-module-cache" \
   -import-objc-header "$ROOT/AppSupport/Rendering/Shaders/ShaderTypes.h" \
   "$ROOT/BORGVR-IO/Vector.swift" \
@@ -17,9 +21,6 @@ swiftc \
   "$ROOT/BORGVR-IO/BorgVRSharedConstants.swift" \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1D.swift" \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1DUI.swift" \
-  "$ROOT/BORGVR-Render/Transfer Function 2D/TransferFunction2D.swift" \
-  "$ROOT/BORGVR-Render/Transfer Function 2D/TransferFunction2DCanvas.swift" \
-  "$ROOT/BORGVR-Render/Transfer Function 2D/TransferFunction2DEditor.swift" \
   "$ROOT/AppSupport/Rendering/TransferFunctionEditorView.swift" \
   "$ROOT/macOSApp/PanelWindow.swift" \
   "$ROOT/Tests/TransferFunctionEditorTests.swift" \

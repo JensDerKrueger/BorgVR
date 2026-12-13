@@ -1,3 +1,5 @@
+@testable import BorgVRAssistant
+@testable import BorgVRTF2D
 import Foundation
 import AppKit
 import ImageIO
@@ -261,9 +263,9 @@ struct VoiceAgentTests {
     try KeychainSecretStore.setString(legacyToken, account: account)
     try KeychainSecretStore.setString(legacyCloud, account: account + "-openai")
     defer { defaults.removePersistentDomain(forName: suite); try? KeychainSecretStore.delete(account: account) }
-    let settings = VoiceAgentSettings(defaults: defaults, tokenAccount: account)
+    let settings = VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account)
     func isolatedConversationStore(_ name: String) -> VoiceAgentConversationStore {
-      .init(file: fixture.appendingPathComponent("conversation-\(name)/conversation.sealed"),
+      .init(secrets: KeychainSecretStore.self, file: fixture.appendingPathComponent("conversation-\(name)/conversation.sealed"),
             keyAccount: "\(account)-conversation-\(name)")
     }
     try expect(settings.workMinutes == 60, "Default work time changed")
@@ -290,7 +292,7 @@ struct VoiceAgentTests {
     try expect(!settings.hasSavedToken(for: secondCloud) && settings.selectedProfileID == local.id,
                "Adding a profile inherited a key or automatically switched models")
     settings.selectProfile(ai2.id)
-    let reopened = VoiceAgentSettings(defaults: defaults, tokenAccount: account)
+    let reopened = VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account)
     try expect(reopened.selectedProfileID == ai2.id && reopened.sharesProviderImages && reopened.hasToken,
                "Selected model profile did not persist")
     try settings.removeProfile(ai2.id)
@@ -302,7 +304,7 @@ struct VoiceAgentTests {
     try expect(!settings.savesConversation && settings.confirmsVolumeEdits,
                "Conversation must be opt-in and edits must ask by default")
     settings.workMinutes = 75
-    let persisted = VoiceAgentSettings(defaults: defaults, tokenAccount: account)
+    let persisted = VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account)
     try expect(persisted.workMinutes == 75, "Execution settings not persisted")
     settings.workMinutes = 999
     try expect(settings.workMinutes == 180, "Execution settings not bounded")
@@ -318,16 +320,16 @@ struct VoiceAgentTests {
     try expect(settings.responseLength == .standard, "The default response length changed")
     for length in VoiceAgentResponseLength.allCases {
       settings.responseLength = length
-      try expect(VoiceAgentSettings(defaults: defaults, tokenAccount: account).responseLength == length,
+      try expect(VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account).responseLength == length,
                  "Response length did not persist")
       try expect(settings.identity == initialIdentity, "Changing response length reconnects the agent")
     }
     defaults.set("unknown", forKey: "voiceAgent.responseLength")
-    try expect(VoiceAgentSettings(defaults: defaults, tokenAccount: account).responseLength == .standard,
+    try expect(VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account).responseLength == .standard,
                "An unknown response length did not fall back to normal")
     settings.responseLength = .standard
     settings.speechRateMultiplier = 1.6
-    try expect(VoiceAgentSettings(defaults: defaults, tokenAccount: account).speechRateMultiplier == 1.6,
+    try expect(VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account).speechRateMultiplier == 1.6,
                "Speech rate was not persisted")
     try expect(settings.identity == initialIdentity, "Changing speech rate reconnects the agent")
     let spoken = VoiceAgentSpeech.utterance("**Bones** and `head`", rateMultiplier: settings.speechRateMultiplier)
@@ -382,7 +384,7 @@ struct VoiceAgentTests {
     try expect(try savedMessages() == nil, "Quitting resurrected a discarded conversation")
 
     for profile in settings.profiles { try settings.removeProfile(profile.id) }
-    let empty = VoiceAgentSettings(defaults: defaults, tokenAccount: account)
+    let empty = VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account)
     try expect(empty.profiles.isEmpty && empty.selectedProfileID == nil && !empty.hasToken,
                "Deleted profiles were recreated from legacy settings")
     app.closeDataset(destination: .datasetSelection)

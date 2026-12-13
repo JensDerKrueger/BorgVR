@@ -20737,6 +20737,66 @@
         }
       }
     },
+    "Volume preview" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volumenvorschau"
+          }
+        }
+      }
+    },
+    "Volume eyedropper" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volumenpipette"
+          }
+        }
+      }
+    },
+    "Isolate selection" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auswahl isolieren"
+          }
+        }
+      }
+    },
+    "Clear preview" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschau lösen"
+          }
+        }
+      }
+    },
+    "No volume hit" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Volumentreffer"
+          }
+        }
+      }
+    },
+    "Sample unavailable" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messwert nicht verfügbar"
+          }
+        }
+      }
+    },
     "Gradient magnitude" : {
       "localizations" : {
         "de" : {

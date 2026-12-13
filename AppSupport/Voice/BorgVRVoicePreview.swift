@@ -1,3 +1,6 @@
+#if canImport(BorgVRAssistant)
+import BorgVRAssistant
+#endif
 import Foundation
 
 /// Adapts renderer-owned images to the assistant workspace without exposing their storage.

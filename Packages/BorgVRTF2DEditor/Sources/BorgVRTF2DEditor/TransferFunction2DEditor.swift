@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import SwiftUI
 import UniformTypeIdentifiers
 import simd
@@ -73,10 +74,12 @@ private struct TF2DToolbarButtonStyle: ButtonStyle {
 }
 #endif
 
-struct TransferFunction2DEditor: View {
+public struct TransferFunction2DEditor: View {
   @Binding var function: TransferFunction2D
-  let histogram: BorgVRHistogram2D?
+  let histogramCounts: [UInt64]?
   let channel: Int
+  @ObservedObject var probe: TF2DProbe
+  let sample: TF2DProbe.Sample
   var onClose: (() -> Void)?
 
   @State private var queue = TF2DBakeQueue()
@@ -100,9 +103,71 @@ struct TransferFunction2DEditor: View {
   private var full: Bool { primitives.count >= TransferFunction2D.maximumPrimitives }
   private var selected: TF2DPrimitive? { primitives.first { $0.id == selection } }
 
-  var body: some View {
+  /// Counts are optional, with one 256 x 256 plane per channel, scalar varying fastest.
+  /// Share the probe with the display surface; the binding receives committed edits only.
+  public init(function: Binding<TransferFunction2D>, histogramCounts: [UInt64]?, channel: Int,
+              probe: TF2DProbe, sample: @escaping TF2DProbe.Sample, onClose: (() -> Void)? = nil) {
+    _function = function
+    self.histogramCounts = histogramCounts
+    self.channel = channel
+    self.probe = probe
+    self.sample = sample
+    self.onClose = onClose
+  }
+
+  public var body: some View {
     VStack(spacing: 8) {
       toolbar
+      if probe.mode != .off {
+        plot
+        probeControls
+      } else {
+        editingArea
+      }
+    }
+    .onChange(of: probe.point) {
+      if probe.mode == .eyedropper, let point = probe.point, viewport.zoom > 1 {
+        viewport.pan(to: point)
+      }
+    }
+    .onChange(of: probe.radius) { probe.refresh(in: function) }
+    .onChange(of: probe.isolated) { probe.refresh(in: function) }
+    .onChange(of: histogramCounts, initial: true) {
+      histogramImage = TF2DPreview.histogram(histogramCounts, channel: channel)
+    }
+    .onChange(of: function.revision, initial: true) {
+      if queue.draft != nil && queue.baseRevision != function.revision { queue.cancel() }
+      colors = TF2DPreview.colors(function)
+      if selected == nil { selection = function.primitives.last?.id }
+      probe.refresh(in: function)
+    }
+    .onDisappear {
+      probe.stop()
+      queue.finish($function)
+    }
+#if os(macOS)
+    .onExitCommand { probe.stop() }
+#endif
+    .fileImporter(isPresented: $importing, allowedContentTypes: [TF2DDocument.type, .json]) { result in
+      do {
+        let url = try result.get()
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        replace(try TransferFunction2D(contentsOf: url))
+      } catch {
+        fileError = error.localizedDescription
+      }
+    }
+    .fileExporter(isPresented: $exporting, document: TF2DDocument(function),
+                  contentType: TF2DDocument.type, defaultFilename: "TransferFunction.tf2d") { result in
+      if case .failure(let error) = result { fileError = error.localizedDescription }
+    }
+    .alert("2D transfer function", isPresented: Binding(
+      get: { fileError != nil }, set: { if !$0 { fileError = nil } }
+    )) { Button("OK") { fileError = nil } } message: { Text(fileError ?? "") }
+  }
+
+  @ViewBuilder private var editingArea: some View {
 #if os(macOS)
       HStack(alignment: .top, spacing: 12) {
         plot
@@ -129,33 +194,6 @@ struct TransferFunction2DEditor: View {
 #elseif os(visionOS)
       sideBySide(inspectorWidth: 340, stackedControls: true, spacing: 20)
 #endif
-    }
-    .onChange(of: histogram, initial: true) {
-      histogramImage = TF2DPreview.histogram(histogram, channel: channel)
-    }
-    .onChange(of: function.revision, initial: true) {
-      if queue.draft != nil && queue.baseRevision != function.revision { queue.cancel() }
-      colors = TF2DPreview.colors(function)
-      if selected == nil { selection = function.primitives.last?.id }
-    }
-    .onDisappear { queue.finish($function) }
-    .fileImporter(isPresented: $importing, allowedContentTypes: [TF2DDocument.type, .json]) { result in
-      do {
-        let url = try result.get()
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        replace(try TransferFunction2D(contentsOf: url))
-      } catch {
-        fileError = error.localizedDescription
-      }
-    }
-    .fileExporter(isPresented: $exporting, document: TF2DDocument(function),
-                  contentType: TF2DDocument.type, defaultFilename: "TransferFunction.tf2d") { result in
-      if case .failure(let error) = result { fileError = error.localizedDescription }
-    }
-    .alert("2D transfer function", isPresented: Binding(
-      get: { fileError != nil }, set: { if !$0 { fileError = nil } }
-    )) { Button("OK") { fileError = nil } } message: { Text(fileError ?? "") }
   }
 
   private func sideBySide(inspectorWidth: CGFloat, stackedControls: Bool, spacing: CGFloat = 12) -> some View {
@@ -172,7 +210,9 @@ struct TransferFunction2DEditor: View {
           .rotationEffect(.degrees(-90)).frame(width: 16)
         TransferFunction2DCanvas(shapes: primitives, colors: colors,
           histogram: histogramImage, intensity: intensity, viewport: $viewport,
-          selection: $selection, polygon: $polygon, panning: panning, change: update)
+          selection: $selection, polygon: $polygon, panning: panning,
+          probeMode: probe.mode, probeRegion: probe.ellipse,
+          preview: { probe.preview(at: $0, in: function, pin: $1) }, change: update)
       }
       HStack {
         Text((viewport.center.x - 0.5 / viewport.zoom).formatted(.percent.precision(.fractionLength(1))))
@@ -183,7 +223,46 @@ struct TransferFunction2DEditor: View {
       }
       .font(.caption).foregroundStyle(.secondary).monospacedDigit().padding(.leading, 20)
     }
-    .frame(minHeight: 208, maxHeight: .infinity)
+    .frame(minHeight: probe.mode == .off ? 208 : 96, maxHeight: .infinity)
+  }
+
+  private var probeControls: some View {
+    HStack(spacing: 8) {
+      Group {
+        if let point = probe.point {
+          let format = FloatingPointFormatStyle<Float>.Percent.percent.precision(.fractionLength(1))
+          Text(verbatim: "\(point.x.formatted(format)) · \(point.y.formatted(format))")
+            .monospacedDigit()
+        } else {
+          switch probe.status {
+            case .loading: ProgressView().controlSize(.small)
+            case .background: Text("No volume hit")
+            case .unavailable: Text("Sample unavailable")
+            case .idle:
+              if probe.mode == .preview { Text("Volume preview") }
+              else { Text("Volume eyedropper") }
+          }
+        }
+      }
+      .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+      Spacer(minLength: 0)
+      Image(systemName: "circle.dotted").foregroundStyle(.secondary)
+      Slider(value: $probe.radius, in: (1 / 255)...0.2) { Text("Radius") }
+        .frame(minWidth: 60, maxWidth: 180)
+      if probe.mode == .preview {
+        Toggle(isOn: $probe.isolated) { Image(systemName: "circle.lefthalf.filled") }
+          .toggleStyle(.button).accessibilityLabel("Isolate selection").help("Isolate selection")
+      }
+    }
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private func toggleProbe(_ mode: TF2DProbe.Mode) {
+    panning = false
+    if probe.mode == mode { probe.stop(); return }
+    let point = probe.point
+    probe.activate(mode, channel: channel, sample: sample)
+    if mode == .preview, let point { probe.preview(at: point, in: function, pin: true) }
   }
 
   private func tool(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -206,11 +285,29 @@ struct TransferFunction2DEditor: View {
             tool("Cancel", "xmark") { polygon = nil }
             Text("Polygon: \(points.count)").font(.caption)
           } else {
-            Group {
-              tool("Add ellipse", "oval") { add(.ellipse) }
-              tool("Add rectangle", "rectangle") { add(.rectangle) }
-              tool("Draw polygon", "pentagon") { polygon = []; selection = nil; panning = false }
-            }.disabled(full)
+            tool("Volume preview", probe.mode == .preview ? "viewfinder.circle.fill" : "viewfinder.circle") {
+              toggleProbe(.preview)
+            }
+            tool("Volume eyedropper", probe.mode == .eyedropper ? "eyedropper.full" : "eyedropper") {
+              toggleProbe(.eyedropper)
+            }
+            Divider()
+            if probe.mode == .off {
+              Group {
+                tool("Add ellipse", "oval") { add(.ellipse) }
+                tool("Add rectangle", "rectangle") { add(.rectangle) }
+                tool("Draw polygon", "pentagon") { polygon = []; selection = nil; panning = false }
+              }.disabled(full)
+            } else {
+              tool("Add ellipse", "plus.circle") {
+                guard let ellipse = probe.ellipse else { return }
+                probe.stop()
+                append(ellipse)
+              }.disabled(full || probe.point == nil)
+              if probe.mode == .preview {
+                tool("Clear preview", "pin.slash") { probe.activate(.preview, channel: channel) }
+              }
+            }
           }
           Divider()
           tool("Zoom out", "minus.magnifyingglass") { viewport.setZoom(viewport.zoom / 2) }
@@ -332,7 +429,7 @@ struct TransferFunction2DEditor: View {
     let v = shape[keyPath: key]
     let control = Slider(value: Binding(get: { v }, set: { newValue in
       modify(shape) { $0[keyPath: key] = newValue }
-    }), in: angle ? -Float.pi...Float.pi : 0...1) { Text(label) }.labelsHidden()
+    }), in: angle ? TF2DPrimitive.angleRange : 0...1) { Text(label) }.labelsHidden()
     let readout = Text(angle ? "\(Int((v * 180 / .pi).rounded()))°" : v.formatted(.percent.precision(.fractionLength(0))))
       .monospacedDigit()
     if stacked {
@@ -386,7 +483,7 @@ struct TransferFunction2DEditor: View {
   }
 
   private func add(_ shape: TF2DPrimitive.Shape) {
-    append(TF2DPrimitive(shape: shape, center: viewport.center,
+    append(TF2DPrimitive(creating: shape, center: viewport.center,
                          size: SIMD2(repeating: 0.32 / viewport.zoom)))
   }
 
@@ -399,6 +496,7 @@ struct TransferFunction2DEditor: View {
   }
 
   private func replace(_ tf: TransferFunction2D) {
+    probe.stop()
     queue.cancel()
     viewport = TF2DViewport()
     polygon = nil

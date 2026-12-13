@@ -1,19 +1,9 @@
+#if !BORGVR_DISABLE_ASSISTANT
+import BorgVRAssistant
+#endif
+import BorgVRTF2DEditor
 import SwiftUI
 import simd
-
-private extension View {
-  @ViewBuilder
-  func transferEditorSheet(is2D: Bool) -> some View {
-    if #available(iOS 18.0, *), is2D, UIDevice.current.userInterfaceIdiom == .pad {
-      frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
-        .presentationSizing(.page)
-    } else {
-      frame(maxWidth: 720, maxHeight: .infinity)
-        .padding()
-    }
-  }
-}
 
 private enum RenderSheet: String, Identifiable {
   case log
@@ -124,6 +114,23 @@ struct RenderView: View {
       appModel.activeDatasetMetadata.map { $0.channelInterpretation == .independentChannels } ?? true)
   }
 
+  private var shows2DEditor: Bool {
+    presentedSheet == .transferEditor && renderingParameters.renderMode.is2D
+  }
+
+  private var transferEditor: some View {
+    TransferFunctionEditorView(
+      usesPanelBackground: false,
+      usesFlexibleCanvasHeight: true,
+      catalogDirectoryURLs: transferFunctionCatalogDirectoryURLs,
+      onMutation: {
+        session.commitExternalMutation(source: .userInterface, domain: .transferFunction)
+      },
+      onClose: { dismissToolSheet(.transferEditor) }
+    )
+    .environmentObject(renderingParameters)
+  }
+
   var body: some View {
     GeometryReader { proxy in
       let layout = AdaptiveLayout(
@@ -134,8 +141,10 @@ struct RenderView: View {
       )
 
       renderContent(for: layout)
+        .modifier(TF2DWorkspace(presented: shows2DEditor, probe: session.tf2DProbe) { transferEditor })
     }
-    .sheet(item: $presentedSheet) { sheet in
+    .sheet(item: Binding(get: { shows2DEditor ? nil : presentedSheet },
+                         set: { if !shows2DEditor { presentedSheet = $0 } })) { sheet in
       switch sheet {
         case .log:
           LoggerView(logger: appModel.logger)
@@ -173,20 +182,12 @@ struct RenderView: View {
           .presentationBackgroundInteraction(.enabled)
 
         case .transferEditor:
-          TransferFunctionEditorView(
-            usesPanelBackground: false,
-            usesFlexibleCanvasHeight: true,
-            catalogDirectoryURLs: transferFunctionCatalogDirectoryURLs,
-            onMutation: {
-              session.commitExternalMutation(source: .userInterface, domain: .transferFunction)
-            },
-            onClose: { dismissToolSheet(.transferEditor) }
-          )
-          .environmentObject(renderingParameters)
-          .transferEditorSheet(is2D: renderingParameters.renderMode.is2D)
-          .presentationDetents(renderingParameters.renderMode.is2D ? [.large] : [.height(300), .medium, .large])
-          .presentationDragIndicator(.visible)
-          .presentationBackgroundInteraction(.enabled)
+          transferEditor
+            .frame(maxWidth: 720, maxHeight: .infinity)
+            .padding()
+            .presentationDetents([.height(300), .medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackgroundInteraction(.enabled)
 
         case .lighting:
           LightingEditorView(
@@ -342,21 +343,25 @@ struct RenderView: View {
         .ignoresSafeArea()
 
       MobileMetalView(renderSurface: renderSurface)
-        .ignoresSafeArea()
         .gesture(interactionGesture)
         .simultaneousGesture(zoomGesture)
         .simultaneousGesture(doubleTapInteractionGesture)
         .simultaneousGesture(markerTapGesture)
+        .modifier(TF2DScreenInteraction(probe: session.tf2DProbe) { screen in
+          appModel.projectedVolumePositionHandler?(screen, nil)
+        })
+        .ignoresSafeArea()
 
-      measurementLabels
-
-      switch layout.renderControlPlacement {
-        case .overlayTop:
-          topOverlayControls(
-            usesCompactRenderModeLabels: layout.usesCompactRenderModeLabels,
-            usesCompactActionLabels: layout.usesCompactActionLabels,
-            usesCompactInteractionModeLabels: layout.usesCompactInteractionModeLabels
-          )
+      if !shows2DEditor {
+        measurementLabels
+        switch layout.renderControlPlacement {
+          case .overlayTop:
+            topOverlayControls(
+              usesCompactRenderModeLabels: layout.usesCompactRenderModeLabels,
+              usesCompactActionLabels: layout.usesCompactActionLabels,
+              usesCompactInteractionModeLabels: layout.usesCompactInteractionModeLabels
+            )
+        }
       }
 
     }

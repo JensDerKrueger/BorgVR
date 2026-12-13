@@ -1,3 +1,4 @@
+import BorgVRRenderTiming
 import Foundation
 import ImageIO
 import CoreGraphics
@@ -276,11 +277,11 @@ struct AssistantEvidenceVersion: Equatable {
   let revision: UInt64
 }
 
-struct AssistantSweepView {
-  let opening: UUID
-  let rotation: SIMD4<Float>
-  let translation: SIMD3<Float>
-  let renderSignature: Data
+public struct AssistantSweepView {
+  public let opening: UUID
+  public let rotation: SIMD4<Float>
+  public let translation: SIMD3<Float>
+  public let renderSignature: Data
 
   func matches(_ other: Self) -> Bool {
     guard opening == other.opening, renderSignature == other.renderSignature,
@@ -289,10 +290,17 @@ struct AssistantSweepView {
     // The distance between two orientations is independent of axis and quaternion sign.
     return abs(simd_dot(simd_normalize(rotation), simd_normalize(other.rotation))) > cos(5 * .pi / 360)
   }
+
+  public init(opening: UUID, rotation: SIMD4<Float>, translation: SIMD3<Float>, renderSignature: Data) {
+    self.opening = opening
+    self.rotation = rotation
+    self.translation = translation
+    self.renderSignature = renderSignature
+  }
 }
 
 @MainActor
-protocol AssistantPreviewFrame {
+public protocol AssistantPreviewFrame {
   var width: Int { get }
   var height: Int { get }
   var coverage: Int { get }
@@ -301,10 +309,16 @@ protocol AssistantPreviewFrame {
   func compare(to next: any AssistantPreviewFrame, color: Bool, useGPU: Bool, verify: Bool) async throws -> AssistantPreviewDelta
 }
 
-struct AssistantPreviewDelta {
-  let fraction: Double
-  let usedGPU: Bool
-  let matchedReference: Bool?
+public struct AssistantPreviewDelta {
+  public let fraction: Double
+  public let usedGPU: Bool
+  public let matchedReference: Bool?
+
+  public init(fraction: Double, usedGPU: Bool, matchedReference: Bool?) {
+    self.fraction = fraction
+    self.usedGPU = usedGPU
+    self.matchedReference = matchedReference
+  }
 }
 
 @MainActor

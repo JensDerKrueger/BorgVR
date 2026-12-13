@@ -753,12 +753,10 @@ final class BorgVRScriptRunner: ObservableObject {
     register("settransferfunction2d", [.int, .string]) { [weak self] args in
       guard let self else { return .callbackError }
       return self.performAutomation { service in
-        let data = Data(args.string(1).utf8)
-        if let shapes = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-          try service.setTransferFunction2D(channel: args.int(0), primitives: shapes, source: .gsc)
-        } else {
-          try service.setTransferFunction2D(channel: args.int(0), function: TransferFunction2D(data: data), source: .gsc)
-        }
+        let channel = args.int(0)
+        let current = try service.transferFunction2D(channel: channel)
+        let function = try current.applyingCommandJSON(Data(args.string(1).utf8))
+        try service.setTransferFunction2D(channel: channel, function: function, source: .gsc)
       }
     }
     register("settransferfunctionjson", [.int, .string]) { [weak self] args in

@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import Foundation
 
 extension DatasetTransferFunctionStorage {

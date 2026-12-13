@@ -1,3 +1,6 @@
+#if !BORGVR_DISABLE_ASSISTANT
+import BorgVRAssistant
+#endif
 import SwiftUI
 import UIKit
 

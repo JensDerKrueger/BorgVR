@@ -3,26 +3,30 @@ import simd
 
 /// Geometry is in normalized (scalar, gradient magnitude) space, bottom left = (0,0).
 /// Polygon vertices and the color ramp are local to the rotated bounding box.
-struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
-  enum Shape: String, Codable, Sendable { case ellipse, rectangle, polygon }
+public struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
+  package enum Shape: String, Codable, CaseIterable, Sendable { case rectangle, ellipse, polygon }
+  package static let vertexCount = 3...64
+  static let centerRange: ClosedRange<Float> = -2...3
+  static let sizeRange: ClosedRange<Float> = 0.001...4
+  package static let angleRange = -Float.pi...Float.pi
 
-  var id = UUID()
-  var shape: Shape
-  var center = SIMD2<Float>(0.5, 0.5)
-  var size = SIMD2<Float>(0.3, 0.3)
-  var rotation: Float = 0
-  var vertices: [SIMD2<Float>] = []
-  var color = SIMD3<Float>(0.95, 0.38, 0.1)
-  var endColor = SIMD3<Float>(1, 0.95, 0.76)
-  var gradient = false
-  var gradientAngle: Float = 0
-  var opacity: Float = 0.7
-  var softness: Float = 0.15
-  var subtract = false
-  var visible = true
+  public package(set) var id = UUID()
+  package var shape: Shape
+  package var center = SIMD2<Float>(0.5, 0.5)
+  package var size = SIMD2<Float>(0.3, 0.3)
+  package var rotation: Float = 0
+  package var vertices: [SIMD2<Float>] = []
+  package var color = SIMD3<Float>(0.95, 0.38, 0.1)
+  package var endColor = SIMD3<Float>(1, 0.95, 0.76)
+  package var gradient = false
+  package var gradientAngle: Float = 0
+  package var opacity: Float = 0.7
+  package var softness: Float = 0.15
+  package var subtract = false
+  package var visible = true
 
-  static func polygon(_ points: [SIMD2<Float>]) -> Self? {
-    guard let first = points.first, (3...64).contains(points.count) else { return nil }
+  package static func polygon(_ points: [SIMD2<Float>]) -> Self? {
+    guard let first = points.first, vertexCount.contains(points.count) else { return nil }
     let low = points.reduce(first, simd_min)
     let high = points.reduce(first, simd_max)
     let extent = high - low
@@ -31,33 +35,32 @@ struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
                 vertices: points.map { ($0 - low) / extent })
   }
 
-  var axes: simd_float2x2 {
+  package var axes: simd_float2x2 {
     let c = cos(rotation), s = sin(rotation)
     return simd_float2x2(SIMD2(c,s), SIMD2(-s,c))
   }
 
-  func world(_ point: SIMD2<Float>) -> SIMD2<Float> {
+  package func world(_ point: SIMD2<Float>) -> SIMD2<Float> {
     center + axes * ((point - 0.5) * size)
   }
 
-  func local(_ point: SIMD2<Float>) -> SIMD2<Float> {
+  package func local(_ point: SIMD2<Float>) -> SIMD2<Float> {
     (axes.transpose * (point - center)) / size + 0.5
   }
 
-  var valid: Bool {
+  package var valid: Bool {
     let unit: ClosedRange<Float> = 0...1
-    let extent: ClosedRange<Float> = 0.001...4
-    return (-2...3).contains(center.x) && (-2...3).contains(center.y)
-      && extent.contains(size.x) && extent.contains(size.y)
-      && (-Float.pi...Float.pi).contains(rotation) && (-Float.pi...Float.pi).contains(gradientAngle)
+    return Self.centerRange.contains(center.x) && Self.centerRange.contains(center.y)
+      && Self.sizeRange.contains(size.x) && Self.sizeRange.contains(size.y)
+      && Self.angleRange.contains(rotation) && Self.angleRange.contains(gradientAngle)
       && unit.contains(opacity) && unit.contains(softness)
       && [color, endColor].allSatisfy { unit.contains($0.x) && unit.contains($0.y) && unit.contains($0.z) }
-      && (shape == .polygon ? (3...64).contains(vertices.count) : vertices.isEmpty)
+      && (shape == .polygon ? Self.vertexCount.contains(vertices.count) : vertices.isEmpty)
       && vertices.allSatisfy { unit.contains($0.x) && unit.contains($0.y) }
   }
 
   /// Positive distance inside the shape, in units of half the local box.
-  func inset(_ p: SIMD2<Float>) -> Float {
+  package func inset(_ p: SIMD2<Float>) -> Float {
     let d = abs(p * 2 - 1)
     switch shape {
     case .rectangle: return 1 - d.max()
@@ -80,64 +83,71 @@ struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
   }
 }
 
+extension TF2DPrimitive {
+  package init(creating shape: Shape, center: SIMD2<Float>, size: SIMD2<Float>) {
+    self.init(shape: shape, center: center, size: size)
+  }
+}
+
 /// One editable channel. Files store the primitives only, not the derived LUT or histogram.
-struct TransferFunction2D: Equatable, Sendable, Codable {
-  static let resolution = 256
-  static let maximumPrimitives = 64
-  static let initial = TransferFunction2D([
+public struct TransferFunction2D: Equatable, Sendable, Codable {
+  public static let resolution = 256
+  package static let maximumPrimitives = 64
+  public static let maximumFileByteCount = 1_048_576
+  public static let initial = TransferFunction2D([
     TF2DPrimitive(shape: .rectangle, center: SIMD2(0.56, 0.5), size: SIMD2(0.84, 1),
                   color: SIMD3(repeating: 0.12), endColor: SIMD3(repeating: 1),
                   gradient: true, opacity: 0.35, softness: 0)
   ])
 
-  let primitives: [TF2DPrimitive]
-  let pixels: [SIMD4<UInt8>]
-  let projection: [SIMD4<UInt8>]
-  let revision: UInt64
+  public let primitives: [TF2DPrimitive]
+  public let pixels: [SIMD4<UInt8>]
+  public let projection: [SIMD4<UInt8>]
+  public let revision: UInt64
 
-  static func == (lhs: Self, rhs: Self) -> Bool { lhs.primitives == rhs.primitives }
+  public static func == (lhs: Self, rhs: Self) -> Bool { lhs.primitives == rhs.primitives }
 
   private struct File: Codable {
     let version: Int
     let primitives: [TF2DPrimitive]
   }
 
-  init(contentsOf url: URL) throws {
-    if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_048_576 {
+  public init(contentsOf url: URL) throws {
+    if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > Self.maximumFileByteCount {
       throw CocoaError(.fileReadTooLarge)
     }
     try self.init(data: Data(contentsOf: url))
   }
 
-  init(data: Data) throws {
-    guard data.count <= 1_048_576 else { throw CocoaError(.fileReadTooLarge) }
+  public init(data: Data) throws {
+    guard data.count <= Self.maximumFileByteCount else { throw CocoaError(.fileReadTooLarge) }
     self = try JSONDecoder().decode(Self.self, from: data)
   }
 
-  init(from decoder: Decoder) throws {
+  public init(from decoder: Decoder) throws {
     let file = try File(from: decoder)
     guard file.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
     try self.init(validating: file.primitives)
   }
 
-  init(validating primitives: [TF2DPrimitive]) throws {
+  public init(validating primitives: [TF2DPrimitive]) throws {
     guard primitives.count <= Self.maximumPrimitives,
           Set(primitives.map(\.id)).count == primitives.count,
           primitives.allSatisfy(\.valid) else { throw CocoaError(.fileReadCorruptFile) }
     self.init(primitives)
   }
 
-  func encode(to encoder: Encoder) throws {
+  public func encode(to encoder: Encoder) throws {
     try File(version: 1, primitives: primitives).encode(to: encoder)
   }
 
-  func encoded() throws -> Data {
+  public func encoded() throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     return try encoder.encode(self)
   }
 
-  init(_ primitives: [TF2DPrimitive]) {
+  package init(_ primitives: [TF2DPrimitive]) {
     self.primitives = primitives
     revision = UInt64.random(in: (1 << 63)...UInt64.max)
     let n = Self.resolution
@@ -161,6 +171,28 @@ struct TransferFunction2D: Equatable, Sendable, Codable {
       let alpha = max(maxima[max(0, x-1)], maxima[x], maxima[min(n-1, x+1)])
       return SIMD4(0, 0, 0, alpha)
     }
+  }
+
+  /// Render-only overlay. Touch just the disk, not all the primitives on every pointer event.
+  init(previewOf base: TransferFunction2D, center: SIMD2<Float>, radius: Float) {
+    primitives = base.primitives
+    revision = UInt64.random(in: (1 << 63)...UInt64.max)
+    var lut = base.pixels
+    var projected = base.projection
+    let n = Self.resolution
+    let p = center * Float(n - 1)
+    let r = max(1, radius * Float(n - 1))
+    for y in max(0, Int(p.y - r))...min(n - 1, Int(p.y + r)) {
+      for x in max(0, Int(p.x - r))...min(n - 1, Int(p.x + r)) {
+        let d = SIMD2(Float(x), Float(y)) - p
+        guard length_squared(d) <= r * r else { continue }
+        lut[y * n + x] = SIMD4(0, 230, 255, 255)
+        // Keep bilinear neighbours eligible for scalar and subbrick skipping.
+        for i in max(0, x-1)...min(n-1, x+1) { projected[i].w = 255 }
+      }
+    }
+    pixels = lut
+    projection = projected
   }
 
   private static func accumulate(_ s: TF2DPrimitive, colors: inout [SIMD4<Float>],

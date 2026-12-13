@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import Metal
 
 /// A renderer owns its textures; replacing rather than rewriting the LUT keeps in-flight frames stable.

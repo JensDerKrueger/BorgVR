@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import Foundation
 import Combine
 import Observation
@@ -397,6 +398,7 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
   private let annotationSnapshotProvider: AnnotationSnapshotProvider
   private let transferFunctionSnapshotProvider: TransferFunctionSnapshotProvider
   nonisolated private let renderSnapshotStore: BorgVRRenderSnapshotStore
+  nonisolated let tf2DProbe = TF2DProbe()
   nonisolated private let externalMutationMailbox = BorgVRExternalMutationMailbox()
   private var cachedAnnotationSnapshot: BorgVRAnnotationSnapshot
   private var snapshotObservationCancellables: Set<AnyCancellable> = []
@@ -759,6 +761,15 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
 
   nonisolated func frameSnapshot() -> BorgVRFrameSnapshot {
     renderSnapshotStore.load()
+  }
+
+  /// Transient local tools affect only the display, never persistence or recording.
+  nonisolated func displayFrame() -> BorgVRFrameSnapshot {
+    var frame = frameSnapshot()
+    if frame.visualization.renderMode.is2D {
+      tf2DProbe.apply(to: &frame.transferFunctions2D)
+    }
+    return frame
   }
 
   func currentSnapshot() -> BorgVRVisualizationSnapshot {

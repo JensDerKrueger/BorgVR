@@ -1,3 +1,6 @@
+#if !BORGVR_DISABLE_ASSISTANT
+import BorgVRAssistant
+#endif
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -288,7 +291,7 @@ struct macOSApp: App {
 #if !BORGVR_DISABLE_ASSISTANT
         .onChange(of: appModel.datasetSessionState) { _, _ in voiceAgent.invalidateContext() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-          voiceAgent.speech.cancel()
+          voiceAgent.cancelSpeech()
         }
 #endif
         .onChange(of: appSettings.logLevel) { _, newValue in

@@ -13,6 +13,12 @@
 "2D transfer function + lighting" = "2D-Transferfunktion + Beleuchtung";
 "Scalar value" = "Datenwert";
 "Gradient magnitude" = "Gradientenbetrag";
+"Volume preview" = "Volumenvorschau";
+"Volume eyedropper" = "Volumenpipette";
+"Isolate selection" = "Auswahl isolieren";
+"Clear preview" = "Vorschau lösen";
+"No volume hit" = "Kein Volumentreffer";
+"Sample unavailable" = "Messwert nicht verfügbar";
 "Add ellipse" = "Ellipse hinzufügen";
 "Add rectangle" = "Rechteck hinzufügen";
 "Draw polygon" = "Polygon zeichnen";

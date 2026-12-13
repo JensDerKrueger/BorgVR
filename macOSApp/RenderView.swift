@@ -1,3 +1,4 @@
+import BorgVRTF2DEditor
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -64,6 +65,9 @@ struct RenderView: View {
         onPointerHover: updateVolumeBrushHover(_:),
         tracksPointerHover: appModel.interactionMode == .volumeEditing
       )
+        .modifier(TF2DScreenInteraction(probe: session.tf2DProbe) { screen in
+          appModel.projectedVolumePositionHandler?(screen, nil)
+        })
         .ignoresSafeArea()
 
       measurementLabels

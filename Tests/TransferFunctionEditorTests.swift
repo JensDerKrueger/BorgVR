@@ -1,3 +1,6 @@
+@testable import BorgVRTF1DEditor
+@testable import BorgVRTF2D
+@testable import BorgVRTF2DEditor
 import AppKit
 import Combine
 import SwiftUI
@@ -39,12 +42,14 @@ struct EditorTestLogger {
   func warning(_ text: String) {}
 }
 final class ScreenBorgVRSession: ObservableObject {
+  let tf2DProbe = TF2DProbe()
   enum Command { case setTransferFunction2D(channel: Int, function: TransferFunction2D) }
   enum Source { case userInterface }
   func perform(_ command: Command, source: Source) throws {}
   func performFileAction(outputs: [URL], _ action: () throws -> Void) rethrows { try action() }
 }
 final class EditorBrush {
+  func sampleHistogram(at position: SIMD3<Float>, channel: Int) async -> SIMD2<Float>? { nil }
   @Published var currentHistogram: BorgVRHistogram2D?
 }
 final class AppModel: ObservableObject {
@@ -75,6 +80,12 @@ extension View {
 }
 
 private struct EditorTestFailure: Error { let message: String }
+
+private struct TestVolumeSurface: NSViewRepresentable {
+  let view: NSView
+  func makeNSView(context: Context) -> NSView { view }
+  func updateNSView(_ view: NSView, context: Context) {}
+}
 
 private func sampleHistogram() throws -> BorgVRHistogram2D {
   let metadata = BORGVRMetaData(width: 4, height: 2, depth: 1, componentCount: 2,
@@ -110,11 +121,11 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
       throw EditorTestFailure(message: "Invalid 2D example")
     }
     let histogram = try sampleHistogram()
-    guard let image = TF2DPreview.histogram(histogram, channel: 0),
+    guard let image = TF2DPreview.histogram(histogram.counts, channel: 0),
           let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
           bytes[64] == 255, bytes[255 * 256 + 64] > 0, bytes[64 * 256] == 0,
           TF2DPreview.histogram(nil, channel: 0) == nil,
-          TF2DPreview.histogram(histogram, channel: 2) == nil else {
+          TF2DPreview.histogram(histogram.counts, channel: 2) == nil else {
       throw EditorTestFailure(message: "2D histogram axes or missing channel")
     }
 
@@ -159,6 +170,89 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
           (try? TransferFunction2D(data: TransferFunction2D([red,red]).encoded())) == nil else {
       throw EditorTestFailure(message: "Invalid TF2D round trip or version/ID validation")
     }
+  }
+
+  private func testProbe() async throws {
+    let probe = TF2DProbe()
+    let original = [TransferFunction2D.initial, TransferFunction2D([])]
+    func frame() -> [TransferFunction2D] {
+      var copy = original
+      probe.apply(to: &copy)
+      return copy
+    }
+    let sample = SIMD2<Float>(120, 34) / 255
+    probe.activate(.preview, channel: 1)
+    probe.preview(at: sample, in: original[1], pin: false)
+    let overlay = frame()
+    guard overlay[0].revision == original[0].revision,
+          overlay[1].revision != original[1].revision,
+          overlay[1].pixels[34 * 256 + 120].w == 255, overlay[1].pixels[120 * 256 + 34].w == 0,
+          overlay[1].projection[120].w == 255, original[1].projection[120].w == 0,
+          original[1].pixels.allSatisfy({ $0.w == 0 }), try overlay[1].encoded() == original[1].encoded() else {
+      throw EditorTestFailure(message: "Preview is not a transient, channel-local overlay")
+    }
+    probe.preview(at: nil, in: original[1], pin: false)
+    guard frame()[1].revision == original[1].revision else { throw EditorTestFailure(message: "Stale hover") }
+    probe.isolated = true
+    probe.preview(at: sample, in: original[1], pin: true)
+    probe.preview(at: nil, in: original[1], pin: false)
+    guard frame()[0].pixels.allSatisfy({ $0.w == 0 }), probe.ellipse?.center == sample else {
+      throw EditorTestFailure(message: "Isolated or pinned selection lost")
+    }
+    var changed = [original[0], TransferFunction2D([])]
+    let revision = changed[1].revision
+    probe.apply(to: &changed)
+    guard changed[1].revision == revision else { throw EditorTestFailure(message: "Stale preview after replacement") }
+    probe.activate(.eyedropper, channel: 1) { position, channel in
+      channel == 1 && position == SIMD3(0.3, 0.4, 0.5) ? sample : nil
+    }
+    probe.pick(at: SIMD3(0.3, 0.4, 0.5))
+    try await waitUntil { probe.point == sample }
+    probe.pick(at: nil)
+    guard probe.isPicking, probe.status == .background, probe.point == nil,
+          frame().map(\.revision) == original.map(\.revision) else {
+      throw EditorTestFailure(message: "Background pick produced a point or carried over preview")
+    }
+    probe.pick(at: SIMD3(0.3, 0.4, 0.5))
+    probe.stop()
+    await Task.yield()
+    guard probe.point == nil else { throw EditorTestFailure(message: "Late pick survived close") }
+    guard !probe.isPicking else { throw EditorTestFailure(message: "Pipette still active after close") }
+  }
+
+  private func testProbeSurface() async throws {
+    let probe = TF2DProbe()
+    let volume = NSView()
+    let surface = TestVolumeSurface(view: volume)
+      .modifier(TF2DScreenInteraction(probe: probe) { SIMD3($0, 0.4) })
+      .frame(width: 320, height: 200)
+    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+                      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let host = NSHostingView(rootView: surface)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let location = NSPoint(x: 80, y: 150)
+    func hit() -> NSView? {
+      host.layoutSubtreeIfNeeded()
+      return host.hitTest(location)
+    }
+    try await waitUntil("Missing underlying volume surface") { hit() === volume }
+    probe.activate(.eyedropper, channel: 0) { position, _ in SIMD2(position.x, position.y) }
+    try await waitUntil("Pipette did not intercept the volume") { hit() !== volume && hit()?.acceptsFirstMouse(for: nil) == true }
+    guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else {
+      throw EditorTestFailure(message: "Cannot construct surface click")
+    }
+    hit()?.mouseDown(with: event)
+    try await waitUntil("No volume pick received") { probe.point != nil }
+    guard probe.point == SIMD2(0.25, 0.75) else {
+      throw EditorTestFailure(message: "Incorrect pick coordinates or click leaked to the underlying volume")
+    }
+    probe.stop()
+    try await waitUntil("Normal click not restored") { hit() === volume }
   }
 
   private func testRapidChanges() async throws {
@@ -218,6 +312,8 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
       do {
         try testHistogramPixels()
         try testTransferFunction2D()
+        try await testProbe()
+        try await testProbeSurface()
         try await testRapidChanges()
         try await runEditor(flexible: false)
         try await runEditor(flexible: true)
@@ -263,7 +359,8 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
       if flexible {
         // Test the editor alone: the four-channel picker imposes its own minimum window width.
         let narrow = NSHostingView(rootView: TransferFunction2DEditor(
-          function: .constant(.initial), histogram: histogram, channel: 0
+          function: .constant(.initial), histogramCounts: histogram.counts, channel: 0, probe: TF2DProbe(),
+          sample: appModel.volumeBrush.sampleHistogram
         ).frame(width: 310, height: 350))
         host.addSubview(narrow)
         defer { narrow.removeFromSuperview() }
@@ -304,10 +401,10 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  private func waitUntil(_ predicate: () -> Bool) async throws {
+  private func waitUntil(_ message: String = "UI update timed out", _ predicate: () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
     while !predicate() {
-      guard ContinuousClock.now < deadline else { throw EditorTestFailure(message: "UI update timed out") }
+      guard ContinuousClock.now < deadline else { throw EditorTestFailure(message: message) }
       try await Task.sleep(for: .milliseconds(10))
     }
   }

@@ -1,28 +1,34 @@
 #!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+SOURCES="$ROOT/BorgVRAssistant/Sources"
 TEMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TEMP"
 }
 trap cleanup EXIT HUP INT TERM
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
-  "$ROOT/AppSupport/Voice/VoiceAgentProtocol.swift" "$ROOT/AppSupport/Voice/VoiceAgentMarkdown.swift" \
-  "$ROOT/AppSupport/Voice/VoiceAgentAnnotationPolicy.swift" \
+  "$SOURCES/VoiceAgentProtocol.swift" "$SOURCES/VoiceAgentMarkdown.swift" \
+  "$SOURCES/VoiceAgentAnnotationPolicy.swift" \
   "$ROOT/Tests/VoiceAgentPolicyTests.swift" -o "$TEMP/policy-tests"
 "$TEMP/policy-tests"
 PREVIEW="$ROOT/BORGVR-Render/Preview"
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
-  "$PREVIEW/RenderPreview.swift" "$PREVIEW/RenderOperationTiming.swift" \
+  -emit-module -emit-library -static -module-name BorgVRRenderTiming \
+  -emit-module-path "$TEMP/BorgVRRenderTiming.swiftmodule" \
+  "$ROOT/Packages/BorgVRRenderTiming/Sources/BorgVRRenderTiming/RenderOperationTiming.swift" \
+  -o "$TEMP/libBorgVRRenderTiming.a"
+xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
+  "$PREVIEW/RenderPreview.swift" -I "$TEMP" -L "$TEMP" -lBorgVRRenderTiming \
   "$ROOT/Tests/RenderPreviewTests.swift" -o "$TEMP/render-preview-tests"
 "$TEMP/render-preview-tests"
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
-  "$ROOT/AppSupport/Voice/VoiceAgentProtocol.swift" "$ROOT/AppSupport/Voice/VoiceAgentAnnotationPolicy.swift" \
-  "$ROOT/AppSupport/Voice/BorgVRAssistantCore.swift" "$ROOT/AppSupport/Voice/BorgVRVoicePreview.swift" \
-  "$PREVIEW/RenderPreview.swift" "$PREVIEW/RenderOperationTiming.swift" \
-  "$ROOT/AppSupport/Voice/VoiceAgentModelClient.swift" \
+  "$SOURCES/VoiceAgentProtocol.swift" "$SOURCES/VoiceAgentAnnotationPolicy.swift" \
+  "$SOURCES/BorgVRAssistantCore.swift" "$ROOT/AppSupport/Voice/BorgVRVoicePreview.swift" \
+  "$PREVIEW/RenderPreview.swift" -I "$TEMP" -L "$TEMP" -lBorgVRRenderTiming \
+  "$SOURCES/VoiceAgentModelClient.swift" \
   "$ROOT/Tests/AssistantCoreTests.swift" -o "$TEMP/assistant-core-tests"
-"$TEMP/assistant-core-tests" "$ROOT/AppSupport/Voice/assistant-knowledge.json"
+"$TEMP/assistant-core-tests" "$ROOT/BorgVRAssistant/Resources/assistant-knowledge.json"
 if [ "$#" -eq 0 ]; then
   printf 'For native command, TLS and GSC integration, pass <macOS Debug products directory>.\n'
   exit 0

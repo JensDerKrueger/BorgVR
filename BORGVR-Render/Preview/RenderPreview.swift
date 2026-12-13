@@ -1,3 +1,4 @@
+import BorgVRRenderTiming
 import CoreGraphics
 import Foundation
 import ImageIO

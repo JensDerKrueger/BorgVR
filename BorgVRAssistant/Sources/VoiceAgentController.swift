@@ -11,7 +11,7 @@ struct VoiceAgentMessage: Identifiable {
 
 /// UI, speech and human consent. Planning and model context live in the assistant core.
 @MainActor
-final class VoiceAgentController: ObservableObject, AssistantWorkspace {
+public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   enum ConnectionState { case disconnected, connecting, ready }
   enum KnowledgeRunState { case idle, running, awaitingReply, completed, stopping, cancelled, failed }
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
@@ -40,7 +40,7 @@ final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   @Published private(set) var status = voiceAgentText("Disconnected")
   @Published private(set) var conversationStorageError: String?
   @Published var errorText: String?
-  @Published var isPresented = false
+  @Published public var isPresented = false
 
   private var bridge: (any VoiceAgentApplicationBridge)?
   private var observedContext: VoiceAgentContext?
@@ -68,8 +68,14 @@ final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   private var storeOwner: UUID
   private let conversationStore: VoiceAgentConversationStore
 
-  init(settings: VoiceAgentSettings? = nil, conversationStore: VoiceAgentConversationStore = .init()) {
-    let settings = settings ?? VoiceAgentSettings()
+  public convenience init(secrets: any AssistantSecretStore.Type) {
+    self.init(settings: VoiceAgentSettings(secrets: secrets))
+  }
+
+  public func cancelSpeech() { speech.cancel() }
+
+  init(settings: VoiceAgentSettings, conversationStore: VoiceAgentConversationStore? = nil) {
+    let conversationStore = conversationStore ?? VoiceAgentConversationStore(secrets: settings.secrets)
     self.settings = settings
     self.conversationStore = conversationStore
     storeOwner = settings.archiveOwnerID
@@ -91,7 +97,7 @@ final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   var isAvailable: Bool { bridge != nil && settings.enabled && settings.selectedProfileID != nil }
   var evidenceVersion: AssistantEvidenceVersion { .init(opening: bridge?.applicationDatasetContext?.openingID, revision: revision) }
 
-  func configure(bridge: any VoiceAgentApplicationBridge) {
+  public func configure(bridge: any VoiceAgentApplicationBridge) {
     disconnect()
     subscriptions.removeAll()
     self.bridge = bridge
@@ -111,7 +117,7 @@ final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     }.store(in: &subscriptions)
   }
 
-  func invalidateContext() {
+  public func invalidateContext() {
     refreshKnowledgeWorkspace()
     let next = bridge?.applicationDatasetContext
     guard observedContext != next else { return }
@@ -504,7 +510,7 @@ final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     status = voiceAgentText(connectionState == .ready ? "Connected" : "Disconnected")
   }
 
-  func disconnect() {
+  public func disconnect() {
     cancel()
     sweepCache.last = nil
     settingsIdentity = nil
@@ -532,7 +538,7 @@ final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     else { saveConversation() }
   }
 
-  func applicationWillTerminate() {
+  public func applicationWillTerminate() {
     saveConversation()
   }
 

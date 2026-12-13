@@ -1,15 +1,20 @@
 import SwiftUI
 
-struct VoiceKnowledgeButton: View {
+public struct VoiceKnowledgeButton: View {
   @ObservedObject var agent: VoiceAgentController
-  var iconOnly = false
+  let iconOnly: Bool
+
+  public init(agent: VoiceAgentController, iconOnly: Bool = false) {
+    self.agent = agent
+    self.iconOnly = iconOnly
+  }
   #if os(iOS)
   @State private var presented = false
   #else
   @Environment(\.openWindow) private var openWindow
   #endif
 
-  var body: some View {
+  public var body: some View {
     Button {
       #if os(iOS)
       presented = true
@@ -39,18 +44,18 @@ struct VoiceKnowledgeButton: View {
   }
 }
 
-struct VoiceKnowledgeWindow: View {
-  static let windowID = "VoiceKnowledgeEditor"
-  static var title: String { KnowledgeEditorView.title }
+public struct VoiceKnowledgeWindow: View {
+  public static let windowID = "VoiceKnowledgeEditor"
+  public static var title: String { KnowledgeEditorView.title }
   @ObservedObject var agent: VoiceAgentController
   @ObservedObject private var settings: VoiceAgentSettings
 
-  init(agent: VoiceAgentController) {
+  public init(agent: VoiceAgentController) {
     self.agent = agent
     _settings = ObservedObject(wrappedValue: agent.settings)
   }
 
-  var body: some View {
+  public var body: some View {
     let observations = VoiceAgentPolicy.reads.union(["inspect.previews", AssistantKnowledge.orientationTool])
     let changes = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(["apply_preview"]).subtracting(observations)
     let activity = agent.knowledgeActivity.flatMap { trace -> KnowledgeActivity? in

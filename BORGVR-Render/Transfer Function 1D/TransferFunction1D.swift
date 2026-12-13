@@ -487,61 +487,6 @@ class TransferFunction1D: Equatable {
     }
   }
 
-  func paintValue(at normalizedPosition: Float, value normalizedValue: Float, channels: [Int], radius: Int = 1) {
-    guard !channels.isEmpty, !data.isEmpty else { return }
-
-    let index = Int(round(clamp(normalizedPosition) * Float(data.count - 1)))
-    let value = UInt8(round(clamp(normalizedValue) * 255))
-    let start = max(0, index - radius)
-    let end = min(data.count - 1, index + radius)
-
-    for sampleIndex in start...end {
-      for channel in channels where channel >= 0 && channel < 4 {
-        data[sampleIndex][channel] = value
-      }
-    }
-
-    updateDataDependencies()
-  }
-
-  func paintLine(
-    from startPosition: Float,
-    startValue: Float,
-    to endPosition: Float,
-    endValue: Float,
-    channels: [Int],
-    radius: Int = 1
-  ) {
-    guard !channels.isEmpty, !data.isEmpty else { return }
-
-    let startIndex = Int(round(clamp(startPosition) * Float(data.count - 1)))
-    let endIndex = Int(round(clamp(endPosition) * Float(data.count - 1)))
-    let steps = max(abs(endIndex - startIndex), 1)
-
-    for step in 0...steps {
-      let t = Float(step) / Float(steps)
-      paintValue(
-        at: startPosition + (endPosition - startPosition) * t,
-        value: startValue + (endValue - startValue) * t,
-        channels: channels,
-        radius: radius
-      )
-    }
-  }
-
-  /**
-   Clamps a floating point value between a minimum and maximum value.
-
-   - Parameters:
-   - x: The value to clamp.
-   - minVal: The minimum allowed value (default is 0).
-   - maxVal: The maximum allowed value (default is 1).
-   - Returns: The clamped value.
-   */
-  private func clamp(_ x: Float, _ minVal: Float = 0, _ maxVal: Float = 1) -> Float {
-    return min(max(x, minVal), maxVal)
-  }
-
   public static func == (lhs: TransferFunction1D, rhs: TransferFunction1D) -> Bool {
     return lhs.data == rhs.data
   }

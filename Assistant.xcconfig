@@ -1,14 +1,7 @@
-// Shared by the three viewer targets. Override BORGVR_ASSISTANT_FLAG to
-// switch locally without changing the project's Debug/Release configuration.
+// Shared by the optional assistant library and the viewers via AssistantAppIntegration.xcconfig.
 BORGVR_ASSISTANT_FLAG[config=Release] = BORGVR_DISABLE_ASSISTANT
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(BORGVR_ASSISTANT_FLAG)
-BORGVR_ASSISTANT_FILES_BORGVR_DISABLE_ASSISTANT = */AppSupport/Voice/* */BORGVR-Render/Preview/RenderPreview.swift */KnowledgeEditor/Sources/KnowledgeEditor/* KnowledgeEditor.strings
-EXCLUDED_SOURCE_FILE_NAMES = $(inherited) $(BORGVR_ASSISTANT_FILES_$(BORGVR_ASSISTANT_FLAG))
 
-// Empty INFOPLIST_KEY_* settings still produce empty privacy keys. Generate
-// the app's input plist and its German localization together instead.
-BORGVR_VOICE_INPUT_ = YES
-BORGVR_VOICE_INPUT_BORGVR_DISABLE_ASSISTANT = NO
-BORGVR_VOICE_INPUT = $(BORGVR_VOICE_INPUT_$(BORGVR_ASSISTANT_FLAG))
-INFOPLIST_FILE = $(DERIVED_FILE_DIR)/BorgVR-Info.plist
-ENABLE_RESOURCE_ACCESS_AUDIO_INPUT[sdk=macosx*] = $(BORGVR_VOICE_INPUT)
+// Exclude the timing product from the disabled static library as well. The
+// viewer still links its own copy for ordinary screenshot timing.
+BORGVR_MODULE_EXCLUDES_BORGVR_DISABLE_ASSISTANT = *.swift BorgVRRenderTiming.o BorgVRRenderTiming libBorgVRRenderTiming.a

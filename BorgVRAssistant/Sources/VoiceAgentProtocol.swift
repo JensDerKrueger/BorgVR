@@ -28,14 +28,14 @@ enum VoiceAgentResponseLength: String, CaseIterable {
   var stepCharacterLimit: Int { self == .concise ? 140 : 280 }
 }
 
-enum VoiceAgentError: LocalizedError, Equatable {
+public enum VoiceAgentError: LocalizedError, Equatable {
   case configuration, protocolViolation, contextChanged, timedOut, imageTooLarge
   case permissions, speechUnavailable, connection, commandFailed
   case modelDeclined
   case modelRequestTimedOut, changesAppliedModelRequestTimedOut
   case contextLimit, changesAppliedContextLimit, changesAppliedVerificationFailed, completionUncertain
 
-  var errorDescription: String? {
+  public var errorDescription: String? {
     let key: String
     switch self {
       case .configuration: key = "Check the HTTPS server address, access token and certificate."
@@ -128,7 +128,7 @@ struct VoiceAgentEndpoint: Equatable {
   }
 }
 
-enum VoiceAgentPolicy {
+public enum VoiceAgentPolicy {
   static let commandHistoryTool = "get_command_history"
   static func transportFailure(_ error: URLError, changesApplied: Bool) -> VoiceAgentError {
     guard error.code == .timedOut else { return .connection }
@@ -145,13 +145,13 @@ enum VoiceAgentPolicy {
   static let maximumResultBytes = 256 * 1024
   // Four three-digit bytes per row must fit in a structured assistant observation.
   static let maximumTransferPreviewSamples = 192
-  static let conversionTools: Set<String> = ["import_volume", "fuse_volumes"]
-  static let fileTools: Set<String> = conversionTools.union(["save_visualization_state", "load_visualization_state", "export_edited_dataset"])
+  public static let conversionTools: Set<String> = ["import_volume", "fuse_volumes"]
+  public static let fileTools: Set<String> = conversionTools.union(["save_visualization_state", "load_visualization_state", "export_edited_dataset"])
   private static let transitions = ["open_dataset": "open", "close_dataset": "close",
                                     "select_edit_state": "select_edit", "create_edit_state": "create_edit"]
   static let datasetTransitions = Set(transitions.keys)
 
-  static func outputName(_ value: Any?, extension suffix: String) -> String? {
+  public static func outputName(_ value: Any?, extension suffix: String) -> String? {
     guard let raw = value as? String else { return nil }
     var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if name.lowercased().hasSuffix("." + suffix) { name = String(name.dropLast(suffix.count + 1)) }
@@ -184,12 +184,12 @@ enum VoiceAgentPolicy {
                                     "wait_until_rendered", "capture_screenshot", "pick_screenshot_positions", "list_objects", "list_measurements",
                                     "get_volume_edit_state", "wait_volume_edits", "get_command_history", "get_import_status"]
 
-  static let maximumVolumeEditSamples = 256
+  public static let maximumVolumeEditSamples = 256
   static let applicationTools: Set<String> = conversionTools.union([
     "get_application_state", "search_datasets", "open_dataset", "get_command_history", "get_import_status", "cancel_import",
   ])
 
-  static var importCatalog: [[String: Any]] {
+  public static var importCatalog: [[String: Any]] {
     func tool(_ name: String, _ text: String, _ properties: [String: Any], _ required: [String] = []) -> [String: Any] {
       ["name": name, "description": text, "inputSchema": ["type": "object", "additionalProperties": false,
         "properties": properties, "required": required]]
@@ -413,13 +413,13 @@ enum VoiceAgentPolicy {
     return object
   }
 
-  static let histogramOverviewBins = 16
-  static let pagedReads = ["get_histogram_1d": "counts", "get_histogram_2d": "counts",
+  public static let histogramOverviewBins = 16
+  public static let pagedReads = ["get_histogram_1d": "counts", "get_histogram_2d": "counts",
                            "get_transfer_function_2d": "primitives"]
   static let observationBytes = 3800
 
   /// Never let the model see an arbitrary prefix of JSON as if it were the entire histogram or TF.
-  static func observationPage(_ input: [String: Any], field: String, offset: Int) throws -> [String: Any] {
+  public static func observationPage(_ input: [String: Any], field: String, offset: Int) throws -> [String: Any] {
     guard let items = input[field] as? [Any], (0...items.count).contains(offset) else {
       throw VoiceAgentError.protocolViolation
     }
@@ -437,7 +437,7 @@ enum VoiceAgentPolicy {
     throw VoiceAgentError.protocolViolation
   }
 
-  static func compactResult(_ original: [String: Any], tool: String) -> [String: Any] {
+  public static func compactResult(_ original: [String: Any], tool: String) -> [String: Any] {
     var value = original
     value.removeValue(forKey: "volumeEditing")
     if ["get_transfer_function", "set_transfer_function"].contains(tool),

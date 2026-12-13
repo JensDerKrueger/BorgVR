@@ -30,7 +30,7 @@ def test_checked_in_report_is_current_and_links_to_the_implementation_plan():
     catalog, inventory = current()
     report = audit.REPORT.read_text()
     assert report == audit.render(catalog, inventory)
-    assert (audit.ROOT / "AppSupport/Voice/ARCHITECTURE.md").is_file()
+    assert (audit.ROOT / "BorgVRAssistant/ARCHITECTURE.md").is_file()
     assert "ARCHITECTURE.md" in report
     assert all(f"`{name}`" in report for name in
                ("get_application_state", "search_datasets", "open_dataset", "get_command_history"))
@@ -106,12 +106,13 @@ def test_app_start_import_and_fusion_are_native_jobs_not_external_mcp_commands()
 
 
 def test_experimental_catalog_does_not_grant_runtime_tools_or_bypass_the_bridge():
-    sources = list((audit.ROOT / "AppSupport/Voice").glob("*.swift"))
+    module = audit.ROOT / "BorgVRAssistant/Sources"
+    sources = [*module.rglob("*.swift"), *(audit.ROOT / "AppSupport/Voice").glob("*.swift")]
     for file in sources:
         text = file.read_text()
         assert "capabilities.json" not in text and "audit_capabilities" not in text
     for file in ("BorgVRAssistantCore.swift", "VoiceAgentController.swift", "VoiceAgentApplicationBridge.swift"):
-        text = (audit.ROOT / "AppSupport/Voice" / file).read_text()
+        text = (module / file).read_text()
         for concrete_type in ("ConverterView", "BorgVRVolumeConversionService", "AppModel", "BorgVRMCPToolRouter"):
             assert concrete_type not in text
     for file in ("AppSupport/Application/BorgVRSession.swift", "BORGVR-IO/Importers/BorgVRVolumeConversionService.swift"):

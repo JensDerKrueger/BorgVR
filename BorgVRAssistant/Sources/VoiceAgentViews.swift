@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-struct VoiceAgentButton: View {
+public struct VoiceAgentButton: View {
   @EnvironmentObject private var agent: VoiceAgentController
   @ObservedObject private var settings: VoiceAgentSettings
   private let fullWidth: Bool
@@ -14,12 +14,12 @@ struct VoiceAgentButton: View {
   @Environment(\.openWindow) private var openWindow
   #endif
 
-  init(agent: VoiceAgentController, fullWidth: Bool = false) {
+  public init(agent: VoiceAgentController, fullWidth: Bool = false) {
     _settings = ObservedObject(wrappedValue: agent.settings)
     self.fullWidth = fullWidth
   }
 
-  var body: some View {
+  public var body: some View {
     if settings.enabled {
       Button {
         #if os(iOS)
@@ -37,8 +37,8 @@ struct VoiceAgentButton: View {
   }
 }
 
-struct VoiceAgentView: View {
-  static let windowID = "VoiceAgent"
+public struct VoiceAgentView: View {
+  public static let windowID = "VoiceAgent"
   @ObservedObject var agent: VoiceAgentController
   @ObservedObject private var speech: VoiceAgentSpeech
   @ObservedObject private var settings: VoiceAgentSettings
@@ -48,13 +48,13 @@ struct VoiceAgentView: View {
   @State private var pickerSelection: VoiceAgentFileSelection?
   @State private var filePickerPresented = false
 
-  init(agent: VoiceAgentController) {
+  public init(agent: VoiceAgentController) {
     self.agent = agent
     _speech = ObservedObject(wrappedValue: agent.speech)
     _settings = ObservedObject(wrappedValue: agent.settings)
   }
 
-  var body: some View {
+  public var body: some View {
     NavigationStack {
       VStack(spacing: 12) {
         HStack {
@@ -449,19 +449,19 @@ struct VoiceAgentMarkdownText: View {
   }
 }
 
-struct VoiceAgentSettingsView: View {
+public struct VoiceAgentSettingsView: View {
   @ObservedObject var agent: VoiceAgentController
   @ObservedObject private var settings: VoiceAgentSettings
   @State private var editingProfile: VoiceAgentProfile?
   @State private var importsKnowledge = false
   @State private var errorText: String?
 
-  init(agent: VoiceAgentController) {
+  public init(agent: VoiceAgentController) {
     self.agent = agent
     _settings = ObservedObject(wrappedValue: agent.settings)
   }
 
-  var body: some View {
+  public var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Toggle(voiceAgentText("Enable AI assistant"), isOn: $settings.enabled)
       profileList

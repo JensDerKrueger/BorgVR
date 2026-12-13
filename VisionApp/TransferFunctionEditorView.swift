@@ -1,7 +1,9 @@
+import BorgVRTF1DEditor
+import BorgVRTF2DEditor
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - TransferFunctionEditorView
+extension RuntimeAppModel.TransferEditState: TF1DChannels {}
 
 /**
  A SwiftUI view for editing a 1D transfer function used in volume rendering.
@@ -43,46 +45,25 @@ struct TransferFunctionEditorView: View {
     sharedAppModel.transferFunction(channel: runtimeAppModel.selectedTransferFunctionChannel)
   }
 
-  // MARK: - Gesture Handler
-
-  /**
-   Applies a drag gesture translation to the transfer function.
-   */
-  private func applyDrag(_ value: DragGesture.Value, canvasSize: CGSize) {
-    // Normalize translation by canvas dimensions
-    let dx = value.translation.width  / max(canvasSize.width,  1)
-    let dy = value.translation.height / max(canvasSize.height, 1)
-    let translationTF = SIMD3<Float>(Float(dx), Float(dy), 0)
-
-    // Determine which channels are currently enabled for editing
-    var channels: [Int] = []
-    if runtimeAppModel.transferEditState.red     { channels.append(0) }
-    if runtimeAppModel.transferEditState.green   { channels.append(1) }
-    if runtimeAppModel.transferEditState.blue    { channels.append(2) }
-    if runtimeAppModel.transferEditState.opacity { channels.append(3) }
-
-    // Apply smooth-step to the transfer function data. RGB channels may invert;
-    // opacity stays monotonic to avoid large brick-visibility churn while dragging.
-    let colorChannels = channels.filter { $0 != 3 }
-    var operations: [TransferFunction1D.SmoothStepOperation] = []
-    if !colorChannels.isEmpty {
-      operations.append(.init(
-        start: translationTF.x,
-        shift: translationTF.y,
-        channels: colorChannels
-      ))
+  private var transferFunctionDisplayMode: some View {
+    Picker(
+      "render_picker_title",
+      selection: Binding(
+        get: { storedAppModel.tfMode },
+        set: { newValue in
+          session.mutateSettings { storedAppModel.tfMode = newValue }
+        }
+      )
+    ) {
+      Text("tfMode_windowOnly")
+        .tag(TransferFunctionDisplayMode.windowOnly.rawValue)
+      Text("tfMode_HUD")
+        .tag(TransferFunctionDisplayMode.HUD.rawValue)
+      Text("tfMode_Object")
+        .tag(TransferFunctionDisplayMode.Object.rawValue)
     }
-    if channels.contains(3) {
-      operations.append(.init(
-        start: translationTF.x,
-        shift: abs(translationTF.y),
-        channels: [3]
-      ))
-    }
-    transferFunction.scheduleSmoothSteps(operations) {
-      self.session.commitExternalMutation(source: .userInterface, domain: .transferFunction)
-      self.sharedAppModel.synchronize(kind: .full)
-    }
+    .pickerStyle(.segmented)
+    .padding(.horizontal)
   }
 
   // MARK: - View Body
@@ -107,7 +88,8 @@ struct TransferFunctionEditorView: View {
           set: { tf in
             try? session.perform(.setTransferFunction2D(channel: channel, function: tf), source: .userInterface)
           }
-        ), histogram: histogram2D, channel: channel)
+        ), histogramCounts: histogram2D?.counts, channel: channel, probe: session.tf2DProbe,
+          sample: runtimeAppModel.volumeBrush.sampleHistogram)
         .id(channel)
       }
       .padding()
@@ -141,51 +123,22 @@ struct TransferFunctionEditorView: View {
         .padding(.horizontal)
       }
 
-      // Drawing canvas with transfer function preview
-      GeometryReader { geometry in
-        ZStack {
-          Canvas { context, size in
-            // Draw ribbon and checkerboard background
-            let ribbonHeight: CGFloat = 20
-            let ribbonRect = CGRect(x: 0, y: 0, width: size.width, height: ribbonHeight)
-            transferFunction.drawCheckerboard(in: context, rect: ribbonRect)
-            transferFunction.drawRibbon(in: context, rect: ribbonRect)
-
-            // Draw grid and curves below the ribbon. Two samples per display point preserve
-            // the visible curve without constructing paths for all 65,536 possible entries.
-            let drawingRect = CGRect(
-              x: 0,
-              y: ribbonHeight,
-              width: size.width,
-              height: size.height - ribbonHeight - 5
-            )
-            histogram.draw(in: context, rect: drawingRect, color: .primary)
-            transferFunction.drawGrid(in: context, rect: drawingRect)
-            transferFunction.drawCurves(
-              in: context,
-              rect: drawingRect,
-              maxSampleCount: max(Int(size.width.rounded(.up)) * 2, 2)
-            )
+      TransferFunction1DEditor(
+        samples: transferFunction.data, revision: transferFunction.revision,
+        channels: Binding(get: { runtimeAppModel.transferEditState },
+                          set: { runtimeAppModel.transferEditState = $0 }),
+        histogram: histogram,
+        onDrag: { ramps in
+          transferFunction.scheduleSmoothSteps(ramps.map {
+            .init(start: $0.start, shift: $0.shift, channels: $0.channels)
+          }) {
+            self.session.commitExternalMutation(source: .userInterface, domain: .transferFunction)
+            self.sharedAppModel.synchronize(kind: .full)
           }
-          .background(Color(.systemGray6))
-          .border(Color.gray, width: 2)
-          .id(transferFunction.revision)
-
-          // Transparent layer to capture drag gestures
-          Color.clear
-            .contentShape(Rectangle())
-            .gesture(
-              DragGesture()
-                .onChanged { value in
-                  applyDrag(value, canvasSize: geometry.size)
-                }
-                .onEnded { _ in
-                  sharedAppModel.flushSynchronization()
-                }
-            )
-        }
-      }
-      .frame(height: 400)
+        },
+        onEnd: { sharedAppModel.flushSynchronization() }
+      ) { transferFunctionDisplayMode }
+      .id(runtimeAppModel.selectedTransferFunctionChannel)
       .onReceive(runtimeAppModel.volumeBrush.$currentHistogram) { source in
         histogram = TransferFunctionHistogram(source, channel: runtimeAppModel.selectedTransferFunctionChannel)
       }
@@ -194,112 +147,7 @@ struct TransferFunctionEditorView: View {
                                               channel: runtimeAppModel.selectedTransferFunctionChannel)
       }
 
-      Picker(
-        "render_picker_title",
-        selection: Binding(
-          get: { storedAppModel.tfMode },
-          set: { newValue in
-            session.mutateSettings { storedAppModel.tfMode = newValue }
-          }
-        )
-      ) {
-        Text("tfMode_windowOnly")
-          .tag(TransferFunctionDisplayMode.windowOnly.rawValue)
-        Text("tfMode_HUD")
-          .tag(TransferFunctionDisplayMode.HUD.rawValue)
-        Text("tfMode_Object")
-          .tag(TransferFunctionDisplayMode.Object.rawValue)
-      }
-      .pickerStyle(.segmented)
-      .padding(.horizontal)
-
-
-      // MARK: - Channel and Storage Controls
-
       VStack(spacing: 20) {
-        // Global toggle: enable all channels
-        GroupBox(label: Label("tf_editor_group_global", systemImage: "globe")) {
-          Toggle("tf_editor_toggle_all", isOn: Binding(
-            get: {
-              runtimeAppModel.transferEditState.red &&
-              runtimeAppModel.transferEditState.green &&
-              runtimeAppModel.transferEditState.blue &&
-              runtimeAppModel.transferEditState.opacity
-            },
-            set: { newValue in
-              runtimeAppModel.transferEditState.red     = newValue
-              runtimeAppModel.transferEditState.green   = newValue
-              runtimeAppModel.transferEditState.blue    = newValue
-              runtimeAppModel.transferEditState.opacity = newValue
-            }
-          ))
-          .frame(width: 150)
-        }
-
-        // Color-only toggle and individual channel toggles
-        GroupBox(label: Label("tf_editor_group_color", systemImage: "paintpalette")) {
-          Toggle("tf_editor_toggle_only_color", isOn: Binding(
-            get: {
-              runtimeAppModel.transferEditState.red &&
-              runtimeAppModel.transferEditState.green &&
-              runtimeAppModel.transferEditState.blue &&
-              !runtimeAppModel.transferEditState.opacity
-            },
-            set: { newValue in
-              runtimeAppModel.transferEditState.red   = newValue
-              runtimeAppModel.transferEditState.green = newValue
-              runtimeAppModel.transferEditState.blue  = newValue
-              if newValue { runtimeAppModel.transferEditState.opacity = false }
-            }
-          ))
-          .frame(width: 150)
-
-          HStack {
-            Toggle("tf_editor_toggle_red", isOn: Binding(
-              get: {
-                runtimeAppModel.transferEditState.red
-              },
-              set: {
-                runtimeAppModel.transferEditState.red = $0
-              }
-            ))
-            .frame(width: 150)
-
-            Toggle("tf_editor_toggle_green", isOn: Binding(
-              get: {
-                runtimeAppModel.transferEditState.green
-              },
-              set: {
-                runtimeAppModel.transferEditState.green = $0
-              }
-            ))
-            .frame(width: 150)
-
-            Toggle("tf_editor_toggle_blue", isOn: Binding(
-              get: {
-                runtimeAppModel.transferEditState.blue
-              },
-              set: {
-                runtimeAppModel.transferEditState.blue = $0
-              }
-            ))
-            .frame(width: 150)
-          }
-        }
-
-        // Opacity toggle
-        GroupBox(label: Label("tf_editor_group_opacity", systemImage: "circle.lefthalf.fill")) {
-          Toggle("tf_editor_toggle_opacity", isOn: Binding(
-            get: {
-              runtimeAppModel.transferEditState.opacity
-            },
-            set: {
-              runtimeAppModel.transferEditState.opacity = $0
-            }
-          ))
-          .frame(width: 150)
-        }
-
         // Load/Save controls
         GroupBox(label: Label("tf_editor_group_storage", systemImage: "folder")) {
           HStack {

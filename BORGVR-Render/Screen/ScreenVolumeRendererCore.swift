@@ -286,7 +286,7 @@ final class ScreenVolumeRendererCore {
         Float(view.drawableSize.width / view.drawableSize.height)
       )
     }
-    let frame = session.frameSnapshot()
+    let frame = session.displayFrame()
     let frameState = frame.visualization
     do {
       if let metadata = dataset?.getMetadata(), metadata.channelInterpretation == .independentChannels {

@@ -9,4 +9,4 @@ standard nginx proxy for transport only. The proxy exposes exactly the model
 list and Chat Completions paths. The vLLM port is not published. BorgVR owns
 all goals, tool execution, permissions, state revisions and cancellation.
 OpenAI is an alternative endpoint called directly by the app and does not use
-this deployment. See the [client architecture](../AppSupport/Voice/ARCHITECTURE.md).
+this deployment. See the [client architecture](../BorgVRAssistant/ARCHITECTURE.md).

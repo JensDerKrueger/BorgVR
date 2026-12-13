@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import Foundation
 import Metal
 import simd
@@ -443,7 +444,7 @@ final class RenderingParameters: ObservableObject {
     if !reader.isAtEnd {
       for index in 0..<count {
         let length = Int(try reader.read() as UInt32)
-        guard length <= 1_048_576 else { throw CocoaError(.fileReadTooLarge) }
+        guard length <= TransferFunction2D.maximumFileByteCount else { throw CocoaError(.fileReadTooLarge) }
         functions[index] = try TransferFunction2D(data: reader.readRaw(length))
       }
     }

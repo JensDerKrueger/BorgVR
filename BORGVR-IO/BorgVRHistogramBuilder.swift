@@ -187,9 +187,61 @@ enum BorgVRHistogramBuilder {
     return try BorgVRHistogram2D(counts: new, metadata: m)
   }
 
+  /// Off the UI thread: getBrick can decompress data or initiate a remote request.
+  @concurrent
+  static func sample(at position: SIMD3<Float>, channel: Int, in source: BORGVRDatasetProtocol) async -> SIMD2<Float>? {
+    let revision = source.contentRevision
+    for attempt in 0...40 {
+      guard !Task.isCancelled else { return nil }
+      do {
+        let point = try bin(at: position, channel: channel, in: source)
+        return revision == source.contentRevision ? point : nil
+      } catch BORGVRDataError.brickNotYetAvailable where attempt < 40 {
+        try? await Task.sleep(for: .milliseconds(100))
+      } catch { return nil }
+    }
+    return nil
+  }
+
+  /// Pick the LoD 0 voxel at an interaction-depth hit. Use exactly the histogram's
+  /// channel ranges, central differences and boundary handling, including edited halos.
+  static func bin(at position: SIMD3<Float>, channel: Int, in source: BORGVRDatasetProtocol) throws -> SIMD2<Float>? {
+    let m = source.getMetadata()
+    guard m.supportsHistogram, (0..<m.componentCount).contains(channel),
+          !m.levelMetadata.isEmpty, (0..<3).allSatisfy({ (0...1).contains(position[$0]) }) else { return nil }
+    let extent = SIMD3(m.width, m.height, m.depth)
+    var voxel = SIMD3<Int>.zero
+    for axis in 0..<3 {
+      voxel[axis] = min(extent[axis] - 1, Int(position[axis] * Float(extent[axis])))
+    }
+    let brick = voxel / (m.brickSize - 2 * m.overlap)
+    let grid = m.levelMetadata[0].totalBricks
+    let id = brick.x + grid.x * (brick.y + grid.y * brick.z)
+    var scratch = [UInt8]()
+    var result: SIMD2<Float>?
+    try withBrick(id, source, m, &scratch, transform: nil) { bytes, tile in
+      let offset = voxel &- tile.origin
+      let first = tile.first + offset.x + offset.y * tile.row + offset.z * tile.slice
+      let single = Tile(origin: voxel, size: SIMD3(repeating: 1), row: tile.row, slice: tile.slice, first: first)
+      forEachBin(bytes, single, extent, m) { c, value, gradient in
+        if c == channel { result = SIMD2(Float(value), Float(gradient)) / 255 }
+      }
+    }
+    return result
+  }
+
   private static func accumulateBrick(_ id: Int, _ source: BORGVRDatasetProtocol, _ m: BORGVRMetaData,
                                       _ scratch: inout [UInt8], _ counts: inout [UInt64],
                                       transform: ((Int, UnsafeMutablePointer<UInt8>) throws -> Void)? = nil) throws {
+    try withBrick(id, source, m, &scratch, transform: transform) { bytes, tile in
+      accumulate(bytes, tile, SIMD3(m.width, m.height, m.depth), m, &counts)
+    }
+  }
+
+  private static func withBrick(_ id: Int, _ source: BORGVRDatasetProtocol, _ m: BORGVRMetaData,
+                                _ scratch: inout [UInt8],
+                                transform: ((Int, UnsafeMutablePointer<UInt8>) throws -> Void)?,
+                                visit: (UnsafeRawPointer, Tile) -> Void) throws {
     let b = m.brickSize, stride = b - 2 * m.overlap
     let grid = m.levelMetadata[0].totalBricks
     let origin = SIMD3(id % grid.x, id / grid.x % grid.y, id / (grid.x * grid.y)) &* stride
@@ -206,7 +258,7 @@ enum BorgVRHistogramBuilder {
       try load(id)
       if m.overlap > 0 {
         let tile = Tile(origin: origin, size: size, row: b, slice: b*b, first: m.overlap * (1 + b + b*b))
-        accumulate(buffer, tile, extent, m, &counts)
+        visit(buffer, tile)
         return
       }
       // Legacy zero-overlap datasets need the six adjacent faces for central differences.
@@ -234,13 +286,21 @@ enum BorgVRHistogramBuilder {
             } }
           }
         }
-        accumulate(start, Tile(origin: origin, size: size, row: p, slice: p*p, first: 0), extent, m, &counts)
+        visit(start, Tile(origin: origin, size: size, row: p, slice: p*p, first: 0))
       }
     }
   }
 
   private static func accumulate(_ bytes: UnsafeRawPointer, _ tile: Tile, _ extent: SIMD3<Int>,
                                  _ m: BORGVRMetaData, _ counts: inout [UInt64]) {
+    forEachBin(bytes, tile, extent, m) { c, value, gradient in
+      counts[c * BorgVRHistogram2D.planeSize + BorgVRHistogram2D.resolution * gradient + value] &+= 1
+    }
+  }
+
+  @inline(__always)
+  private static func forEachBin(_ bytes: UnsafeRawPointer, _ tile: Tile, _ extent: SIMD3<Int>,
+                                 _ m: BORGVRMetaData, visit: (Int, Int, Int) -> Void) {
     let channels = m.componentCount
     func scan(_ sample: (Int) -> Double) {
       for c in 0..<channels {
@@ -250,7 +310,6 @@ enum BorgVRHistogramBuilder {
         let span = range.maximum - lower
         let scale = span > 0 ? 255 / span : 0
         let gradientScale = scale / sqrt(3)
-        let base = c * BorgVRHistogram2D.planeSize
         for z in 0..<tile.size.z {
           let dz0 = tile.origin.z + z == 0 ? 0 : tile.slice * channels
           let dz1 = tile.origin.z + z + 1 == extent.z ? 0 : tile.slice * channels
@@ -266,7 +325,7 @@ enum BorgVRHistogramBuilder {
               let magnitude = sqrt(dx*dx + dy*dy + dz*dz)
               let value = Int(min(255, max(0, (sample(i) - lower) * scale + 0.5)))
               let gradient = Int(min(255, max(0, magnitude * gradientScale + 0.5)))
-              counts[base + BorgVRHistogram2D.resolution * gradient + value] &+= 1
+              visit(c, value, gradient)
               i += channels
             }
           }

@@ -1,3 +1,4 @@
+import BorgVRAssistant
 import Foundation
 import Combine
 import CryptoKit
@@ -985,7 +986,11 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   }
 }
 
+extension KeychainSecretStore: AssistantSecretStore {}
+
 extension VoiceAgentController {
+  convenience init() { self.init(secrets: KeychainSecretStore.self) }
+
   func configure(service: any BorgVRMCPCommandService, isReady: @escaping () -> Bool = { true },
                  beginImport: (() throws -> VoiceAgentImportLease)? = nil,
                  context: @escaping () -> VoiceAgentContext?) {

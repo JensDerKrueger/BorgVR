@@ -1,0 +1,67 @@
+import Foundation
+
+/// The wire format of an editable list, independent of the command transport.
+/// A native .tf2d file always uses the complete, versioned Codable representation.
+extension TransferFunction2D {
+  public static var primitiveListDescription: String {
+    let vertices = TF2DPrimitive.vertexCount
+    return "Replace a channel's complete 2D TF. Use normalized [value, gradient magnitude] from bottom left, full size, linear RGB and angles in radians. A polygon needs \(vertices.lowerBound)...\(vertices.upperBound) vertices local to its unit box. Omitted fields use editor defaults; omit id for new shapes. An empty list clears the TF."
+  }
+
+  public static var primitiveListSchema: [String: Any] {
+    func number(_ range: ClosedRange<Float>) -> [String: Any] {
+      ["type": "number", "minimum": range.lowerBound, "maximum": range.upperBound]
+    }
+    func vector(_ size: Int, _ range: ClosedRange<Float> = 0...1) -> [String: Any] {
+      ["type": "array", "minItems": size, "maxItems": size, "items": number(range)]
+    }
+    let angle = number(TF2DPrimitive.angleRange)
+    let fields: [String: Any] = [
+      "id": ["type": "string", "format": "uuid", "maxLength": 36],
+      "shape": ["type": "string", "enum": TF2DPrimitive.Shape.allCases.map(\.rawValue)],
+      "center": vector(2, TF2DPrimitive.centerRange), "size": vector(2, TF2DPrimitive.sizeRange),
+      "rotation": angle,
+      "vertices": ["type": "array", "maxItems": TF2DPrimitive.vertexCount.upperBound, "items": vector(2)],
+      "color": vector(3), "endColor": vector(3), "gradient": ["type": "boolean"],
+      "gradientAngle": angle, "opacity": number(0...1), "softness": number(0...1),
+      "subtract": ["type": "boolean"], "visible": ["type": "boolean"]
+    ]
+    let item: [String: Any] = ["type": "object", "properties": fields, "required": ["shape"],
+                               "additionalProperties": false]
+    return ["type": "array", "maxItems": maximumPrimitives, "items": item]
+  }
+
+  /// Scripts accept either a compact list or a complete, versioned .tf2d document.
+  public func applyingCommandJSON(_ data: Data) throws -> Self {
+    if let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+      return try replacingPrimitives(with: rows)
+    }
+    return try Self(data: data)
+  }
+
+  /// Complete partial command rows with the same defaults the editor uses.
+  /// Reuse positional IDs for idempotent writes, but never steal an explicitly moved ID.
+  public func replacingPrimitives(with rows: [[String: Any]]) throws -> Self {
+    guard rows.count <= Self.maximumPrimitives else { throw CocoaError(.fileReadCorruptFile) }
+    let template = try JSONEncoder().encode(TF2DPrimitive(shape: .ellipse))
+    guard let defaults = try JSONSerialization.jsonObject(with: template) as? [String: Any] else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    let reserved = Set(rows.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) })
+    let completed = try rows.enumerated().map { index, input in
+      guard input["shape"] != nil, input.keys.allSatisfy({ defaults[$0] != nil }) else {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      var row = defaults.merging(input) { _, value in value }
+      if input["id"] == nil {
+        let reuse = primitives.indices.contains(index) && !reserved.contains(primitives[index].id)
+        row["id"] = reuse ? primitives[index].id.uuidString : UUID().uuidString
+      }
+      return row
+    }
+    guard JSONSerialization.isValidJSONObject(completed) else { throw CocoaError(.fileReadCorruptFile) }
+    let data = try JSONSerialization.data(withJSONObject: completed)
+    guard data.count <= Self.maximumFileByteCount else { throw CocoaError(.fileReadTooLarge) }
+    return try Self(validating: JSONDecoder().decode([TF2DPrimitive].self, from: data))
+  }
+}

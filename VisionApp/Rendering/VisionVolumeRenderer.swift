@@ -1969,7 +1969,7 @@ extension VisionVolumeRenderer {
 
     frame.startUpdate()
     updateDynamicBufferState()
-    frameSnapshot = session.frameSnapshot()
+    frameSnapshot = session.displayFrame()
     frameState = frameSnapshot.visualization
     do {
       let metadata = borgData.getMetadata()

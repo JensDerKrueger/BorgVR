@@ -1,20 +1,19 @@
+import BorgVRTF2D
 import SwiftUI
 import simd
 
 /// Both the Metal lookup texture and the histogram use a bottom-left origin.
 enum TF2DPreview {
-  static func histogram(_ histogram: BorgVRHistogram2D?, channel: Int) -> CGImage? {
-    guard let histogram else { return nil }
-    let counts = histogram.counts
-    let n = BorgVRHistogram2D.resolution
+  static func histogram(_ counts: [UInt64]?, channel: Int) -> CGImage? {
+    let n = TransferFunction2D.resolution
+    guard let counts, (0..<(counts.count / (n * n))).contains(channel) else { return nil }
     let base = channel * n * n
-    guard channel >= 0, counts.count >= base + n * n,
-          let peak = counts[base..<(base + n*n)].max(), peak > 0 else { return nil }
+    guard let peak = counts[base..<(base + n*n)].max(), peak > 0 else { return nil }
     let scale = 255 / log1p(Double(peak))
     var bytes = Data(count: n*n)
     for x in 0..<n {
       for y in 0..<n {
-        bytes[(n-1-y)*n+x] = UInt8(clamping: Int((log1p(Double(histogram[channel, x, y])) * scale).rounded()))
+        bytes[(n-1-y)*n+x] = UInt8(clamping: Int((log1p(Double(counts[base + y*n + x])) * scale).rounded()))
       }
     }
     guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
@@ -80,6 +79,9 @@ struct TransferFunction2DCanvas: View {
   @Binding var selection: UUID?
   @Binding var polygon: [SIMD2<Float>]?
   let panning: Bool
+  let probeMode: TF2DProbe.Mode
+  let probeRegion: TF2DPrimitive?
+  let preview: (SIMD2<Float>?, Bool) -> Void
   let change: (TF2DPrimitive) -> Void
 
   private enum Drag {
@@ -116,11 +118,24 @@ struct TransferFunction2DCanvas: View {
           grid.move(to: plot.screen([t,0])); grid.addLine(to: plot.screen([t,1]))
           context.stroke(grid, with: .color(.white.opacity(0.13)), lineWidth: 0.6)
         }
-        for shape in shapes where shape.visible && shape.id != selection {
+        for shape in shapes where shape.visible && (shape.id != selection || probeMode != .off) {
           outline(shape, in: plot, selected: false, context: &context)
         }
-        if let selected = shapes.first(where: { $0.visible && $0.id == selection }) {
+        if probeMode == .off, let selected = shapes.first(where: { $0.visible && $0.id == selection }) {
           outline(selected, in: plot, selected: true, context: &context)
+        }
+        if let probeRegion {
+          let p = plot.screen(probeRegion.center)
+          let radiusX = CGFloat(probeRegion.size.x) * plot.width / 2
+          let radiusY = CGFloat(probeRegion.size.y) * plot.height / 2
+          var target = Path(ellipseIn: CGRect(x: p.x - radiusX, y: p.y - radiusY,
+                                             width: 2 * radiusX, height: 2 * radiusY))
+          target.move(to: CGPoint(x: p.x - 10, y: p.y))
+          target.addLine(to: CGPoint(x: p.x + 10, y: p.y))
+          target.move(to: CGPoint(x: p.x, y: p.y - 10))
+          target.addLine(to: CGPoint(x: p.x, y: p.y + 10))
+          context.stroke(target, with: .color(.black), lineWidth: 3.5)
+          context.stroke(target, with: .color(.cyan), lineWidth: 1.8)
         }
         if let polygon {
           var line = Path()
@@ -131,13 +146,26 @@ struct TransferFunction2DCanvas: View {
       }
       .clipShape(RoundedRectangle(cornerRadius: 6))
       .contentShape(Rectangle())
+#if os(macOS)
+      .onContinuousHover { phase in
+        guard probeMode == .preview, !panning else { return }
+        switch phase {
+          case .active(let location): preview(plot.value(location), false)
+          case .ended: preview(nil, false)
+        }
+      }
+#endif
       .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
         .onChanged { value in
+          if probeMode == .preview && !panning {
+            preview(plot.value(value.location), true)
+            return
+          }
           if drag == nil { drag = begin(value.startLocation, plot: plot) }
           update(value, plot: plot)
         }
         .onEnded { value in
-          if case .draw = drag, (polygon?.count ?? 0) < 64 {
+          if case .draw = drag, (polygon?.count ?? 0) < TF2DPrimitive.vertexCount.upperBound {
             polygon?.append(simd_clamp(plot.value(value.location), .zero, SIMD2(repeating: 1)))
           }
           drag = nil
@@ -187,6 +215,7 @@ struct TransferFunction2DCanvas: View {
   private func begin(_ location: CGPoint, plot: CGRect) -> Drag {
     if polygon != nil { return .draw }
     if panning { return .pan(viewport) }
+    if probeMode != .off { return viewport.zoom > 1 ? .pan(viewport) : .idle }
     let point = plot.value(location)
     if let shape = shapes.first(where: { $0.id == selection && $0.visible }) {
       let vertex = shape.shape == .polygon

@@ -1,8 +1,8 @@
 import Foundation
 
 /// Agent-facing bounds only; BorgVR's annotation types and execution stay in the bridge.
-enum VoiceAgentAnnotationPolicy {
-  static let maximumPoints = 256
+public enum VoiceAgentAnnotationPolicy {
+  public static let maximumPoints = 256
   static let guidance = " Read application state and list existing annotations before changes. Coordinates are dataset-local [x,y,z] in [0,1], not pixels, world positions or patient axes. Omit id when creating; use a listed UUID when editing. Upsert replaces the complete item: preserve unmodified fields and measurement point IDs. Colors are normalized RGBA in [0,1], not bytes. Lists are paginated; check totalCount and truncated. Never invent anatomical orientation or precise 3D points from an ambiguous 2D view."
 
   static func schema(for name: String) -> [String: Any]? {
@@ -50,7 +50,7 @@ enum VoiceAgentAnnotationPolicy {
     return ["type": "object", "properties": properties, "additionalProperties": false, "required": required]
   }
 
-  static func validationError(name: String, arguments: [String: Any]) -> String? {
+  public static func validationError(name: String, arguments: [String: Any]) -> String? {
     guard let schema = schema(for: name) else { return nil }
     guard (try? VoiceAgentPolicy.validate(arguments, schema: schema)) != nil else {
       return "Use the advertised annotation schema and bounded dataset-local coordinates."

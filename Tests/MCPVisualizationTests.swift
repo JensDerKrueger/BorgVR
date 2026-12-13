@@ -1,3 +1,4 @@
+@testable import BorgVRTF2D
 import AppKit
 import Foundation
 import ImageIO
