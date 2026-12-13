@@ -1,5 +1,5 @@
-import { BrickAtlas } from "./brick-atlas.js?v=20261213-export-cache";
-import { colorInterpretation } from "./astc.js?v=20261102";
+import { BrickAtlas } from "./brick-atlas.js?v=20261213-native-astc";
+import { ASTC_SLICED_3D_FEATURE, colorInterpretation } from "./astc.js?v=20261213-native-astc";
 import { buildMarkerRenderGeometry } from "./marker-tube-mesh.js?v=20260922-marker-direction";
 import { createDefaultTransferFunction } from "./transfer-function.js?v=20261101-filter-footprint";
 
@@ -1086,7 +1086,7 @@ export class CoordinateCubeRenderer {
     this.statusCallback?.(message);
   }
 
-  async initialize(statusCallback) {
+  async initialize(statusCallback, { allowASTC = true } = {}) {
     this.statusCallback = statusCallback;
     if (!navigator.gpu) {
       if (isAppleMobileDevice()) {
@@ -1104,7 +1104,16 @@ export class CoordinateCubeRenderer {
     }
 
     const requiredLimits = preferredDeviceLimits(adapter.limits);
-    this.device = await adapter.requestDevice({ requiredLimits });
+    if (allowASTC && adapter.features.has(ASTC_SLICED_3D_FEATURE)) {
+      try {
+        this.device = await adapter.requestDevice({
+          requiredLimits, requiredFeatures: ["texture-compression-astc", ASTC_SLICED_3D_FEATURE]
+        });
+      } catch (error) {
+        console.warn("BorgVR could not enable native 3D ASTC; using the software decoder.", error);
+      }
+    }
+    this.device ??= await adapter.requestDevice({ requiredLimits });
     this.reportStatus(webGPULimitSummary("WebGPU limits", this.device.limits));
     console.info("BorgVR WebGPU limits", {
       adapter: limitSnapshot(adapter.limits),

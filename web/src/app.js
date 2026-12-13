@@ -1,4 +1,4 @@
-import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261213-export-cache";
+import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261213-native-astc";
 import { renderDatasetProvenance } from "./dataset-provenance.js?v=20261101";
 import { decodeAppleLZ4, encodeLZ4Block } from "./lz4.js?v=20260911-urltf";
 import {
@@ -596,7 +596,7 @@ function startDatasetExport(manifest, level) {
   const name = safeFilename(displayDatasetName(manifest).replace(/\.(data|nrrd)$/i, ""), "BorgVR-Volume");
   const suffix = level === 0 ? "" : `-lod${level}`;
   try {
-    const worker = new Worker(new URL("./brick-worker.js?v=20261213-export-cache", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./brick-worker.js?v=20261213-native-astc", import.meta.url), { type: "module" });
     datasetExportWorker = worker;
     updateDatasetExportPopupHint();
     const label = "Cancel NRRD export";

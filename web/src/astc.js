@@ -1,5 +1,6 @@
-// Sliced ASTC LDR software fallback for the block modes emitted by BorgVR.
-// WebGPU does not provide a portable compressed 3D ASTC texture, so decode before upload.
+// Sliced ASTC LDR layout and software fallback for the block modes emitted by BorgVR.
+export const ASTC_SLICED_3D_FEATURE = "texture-compression-astc-sliced-3d";
+
 export function colorInterpretation(value = "independentChannels") {
   return value.replace(/ASTC(?:4x4|8x8)$/, "");
 }
@@ -8,10 +9,22 @@ export function astcBlockSize(value = "") {
   return value.endsWith("ASTC4x4") ? 4 : value.endsWith("ASTC8x8") ? 8 : 0;
 }
 
+export function astcBrickLayout(side, block) {
+  const rowsPerImage = side / block;
+  const bytesPerRow = rowsPerImage * 16;
+  return { bytesPerRow, rowsPerImage, byteLength: bytesPerRow * rowsPerImage * side };
+}
+
+export function prepareASTCBrickUpload(data, side, block) {
+  const { bytesPerRow, rowsPerImage, byteLength } = astcBrickLayout(side, block);
+  if (data.byteLength !== byteLength) throw new Error("Invalid ASTC brick byte count.");
+  return { data, bytesPerRow, rowsPerImage };
+}
+
 export function decodeASTCBrick(data, side, components, block) {
   if (!block) return data;
   if (![4, 8].includes(block) || !Number.isInteger(side) || side <= 0 || side % block ||
-      ![3, 4].includes(components) || data.byteLength !== (side / block) ** 2 * side * 16) {
+      ![3, 4].includes(components) || data.byteLength !== astcBrickLayout(side, block).byteLength) {
     throw new Error("Invalid ASTC brick layout or byte count.");
   }
   const output = new Uint8Array(side ** 3 * components);

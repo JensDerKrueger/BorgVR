@@ -1,5 +1,5 @@
 import { decodeAppleLZ4 } from "./lz4.js?v=20260911-worker";
-import { astcBlockSize, decodeASTCBrick } from "./astc.js?v=20261102";
+import { astcBlockSize, astcBrickLayout, decodeASTCBrick, prepareASTCBrickUpload } from "./astc.js?v=20261213-native-astc";
 
 const BATCH_MAGIC = 0x31425642;
 const DEFAULT_CACHE_DATABASE = "borgvr-brick-cache-v1";
@@ -66,7 +66,7 @@ async function exportVolume(manifest, level, cache) {
     ...cache, persistentCacheReadOnly: true,
     baseURL: manifest.baseURL, bricks: [], brickSize, componentCount, astcBlockSize: block,
     datasetCompression: normalizeCompressionName(compression) ?? "none",
-    uncompressedBrickByteLength: block ? (brickSize / block) ** 2 * brickSize * 16 : brickSize ** 3 * componentCount * bytesPerComponent
+    uncompressedBrickByteLength: block ? astcBrickLayout(brickSize, block).byteLength : brickSize ** 3 * componentCount * bytesPerComponent
   };
   // Read existing cached bricks without filling or evicting the renderer's cache.
   const profile = createProfile();
@@ -98,7 +98,7 @@ async function loadBatch(message) {
     ? await fetchSingleBrick(requestConfig, message.brickIDs[0], profile)
     : await fetchBatchBricks(requestConfig, message.brickIDs, profile);
   const preparedBricks = [];
-  const transferList = [];
+  const transferBuffers = new Set();
 
   for (const brickID of message.brickIDs) {
     const brickData = decodedBricks.get(brickID);
@@ -117,9 +117,9 @@ async function loadBatch(message) {
       secondaryData: prepared.secondaryData,
       secondaryBytesPerRow: prepared.secondaryBytesPerRow
     });
-    transferList.push(prepared.data.buffer);
+    transferBuffers.add(prepared.data.buffer);
     if (prepared.secondaryData) {
-      transferList.push(prepared.secondaryData.buffer);
+      transferBuffers.add(prepared.secondaryData.buffer);
     }
   }
 
@@ -130,7 +130,7 @@ async function loadBatch(message) {
     cacheEpoch: requestConfig.cacheEpoch,
     bricks: preparedBricks,
     profile
-  }, transferList);
+  }, [...transferBuffers]);
 }
 
 async function fetchBatchBricks(cfg, brickIDs, profile) {
@@ -251,7 +251,7 @@ function decodeStoredBrick(cfg, brick, data, profile) {
     profile.lz4DecodeMs += now() - decodeStart;
     profile.decodedBytes += decoded.byteLength;
     profile.lz4Bricks += 1;
-    return decodeASTCBrick(decoded, cfg.brickSize, cfg.componentCount, cfg.astcBlockSize);
+    return cfg.uploadASTC ? decoded : decodeASTCBrick(decoded, cfg.brickSize, cfg.componentCount, cfg.astcBlockSize);
   }
 
   if (data.byteLength !== uncompressedByteLength) {
@@ -259,7 +259,7 @@ function decodeStoredBrick(cfg, brick, data, profile) {
   }
   profile.decodedBytes += data.byteLength;
   profile.rawBricks += 1;
-  return decodeASTCBrick(data, cfg.brickSize, cfg.componentCount, cfg.astcBlockSize);
+  return cfg.uploadASTC ? data : decodeASTCBrick(data, cfg.brickSize, cfg.componentCount, cfg.astcBlockSize);
 }
 
 function shouldDecompressBrick(cfg, brick, data) {
@@ -280,6 +280,7 @@ function effectiveBrickCompression(cfg, brick) {
 }
 
 function prepareBrickUploadData(cfg, brickData) {
+  if (cfg.uploadASTC) return prepareASTCBrickUpload(brickData, cfg.brickSize, cfg.astcBlockSize);
   const bytesPerRow = align(cfg.brickSize * cfg.textureBytesPerVoxel, 256);
   const rowsPerImage = cfg.brickSize;
   const paddedData = new Uint8Array(bytesPerRow * rowsPerImage * cfg.brickSize);

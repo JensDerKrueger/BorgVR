@@ -1,5 +1,8 @@
 import { decodeAppleLZ4 } from "./lz4.js?v=20260911-worker";
-import { astcBlockSize, colorInterpretation, decodeASTCBrick } from "./astc.js?v=20261102";
+import {
+  ASTC_SLICED_3D_FEATURE, astcBlockSize, astcBrickLayout, colorInterpretation,
+  decodeASTCBrick, prepareASTCBrickUpload
+} from "./astc.js?v=20261213-native-astc";
 import { SubbrickCache, subbrickDivisions } from "./subbrick-cache.js?v=20261102-astc";
 
 export const BI_MISSING = 0;
@@ -76,6 +79,12 @@ export class BrickAtlas {
     const profile = this.profile;
     const loadedCount = Math.max(1, profile.loadedBricks);
     return {
+      textureFormat: this.textureFormat,
+      textureBytes: this.texture ? this.brickTextureBytes * this.atlasBricksPerAxis ** 3 : 0,
+      bytesPerBrick: this.brickTextureBytes,
+      slotCapacity: this.slotCapacity,
+      residentBricks: this.loadedBricks.size,
+      evictedBricks: this.evictedBricks,
       loads: profile.loadedBricks,
       failed: profile.failedBricks,
       batchRequests: profile.batchRequests,
@@ -116,13 +125,15 @@ export class BrickAtlas {
     this.bytesPerComponent = manifest.volume.bytesPerComponent;
     this.bytesPerVoxel = this.componentCount * this.bytesPerComponent;
     this.astcBlockSize = astcBlockSize(manifest.volume.channelInterpretation);
+    this.uploadASTC = this.astcBlockSize !== 0 && this.brickSize % this.astcBlockSize === 0 &&
+      this.device.features.has(ASTC_SLICED_3D_FEATURE);
     this.uncompressedBrickByteLength = this.astcBlockSize
-      ? (this.brickSize / this.astcBlockSize) ** 2 * this.brickSize * 16
+      ? astcBrickLayout(this.brickSize, this.astcBlockSize).byteLength
       : this.brickSize * this.brickSize * this.brickSize * this.bytesPerVoxel;
     this.datasetCompression = normalizeCompressionName(manifest.bricking?.compression) ?? "none";
     this.dataRangeMax = manifest.volume?.dataRange?.[1] ?? ((2 ** (8 * this.bytesPerComponent)) - 1);
     const textureLayout = volumeTextureLayout(this.componentCount, this.bytesPerComponent);
-    this.textureFormat = textureLayout.primaryFormat;
+    this.textureFormat = this.uploadASTC ? `astc-${this.astcBlockSize}x${this.astcBlockSize}-unorm` : textureLayout.primaryFormat;
     this.textureBytesPerVoxel = textureLayout.primaryBytesPerVoxel;
     this.secondaryTextureFormat = textureLayout.secondaryFormat;
     this.secondaryTextureBytesPerVoxel = textureLayout.secondaryBytesPerVoxel;
@@ -133,9 +144,9 @@ export class BrickAtlas {
     this.brickMeta.set(this.brickClassification.meta);
 
     const maxTextureBricks = Math.max(1, Math.floor(this.device.limits.maxTextureDimension3D / this.brickSize));
-    const brickTextureBytes = this.brickSize * this.brickSize * this.brickSize *
+    this.brickTextureBytes = this.uploadASTC ? this.uncompressedBrickByteLength : this.brickSize ** 3 *
       (this.textureBytesPerVoxel + this.secondaryTextureBytesPerVoxel);
-    const maxMemoryBricks = Math.max(1, Math.floor(Math.cbrt(atlasMemoryBudgetBytes() / Math.max(1, brickTextureBytes))));
+    const maxMemoryBricks = Math.max(1, Math.floor(Math.cbrt(atlasMemoryBudgetBytes() / Math.max(1, this.brickTextureBytes))));
     const maxAtlasBricksPerAxis = Math.min(maxTextureBricks, maxMemoryBricks);
     const targetSlots = Math.min(Math.max(1, this.totalBrickCount), maxAtlasBricksPerAxis ** 3);
     this.atlasBricksPerAxis = Math.max(1, Math.min(maxAtlasBricksPerAxis, Math.ceil(Math.cbrt(targetSlots))));
@@ -233,7 +244,7 @@ export class BrickAtlas {
       return;
     }
     try {
-      this.worker = new Worker(new URL("./brick-worker.js?v=20261213-export-cache", import.meta.url), { type: "module" });
+      this.worker = new Worker(new URL("./brick-worker.js?v=20261213-native-astc", import.meta.url), { type: "module" });
       this.worker.onmessage = (event) => this.handleWorkerMessage(event.data);
       this.worker.onerror = (event) => {
         for (const request of this.workerRequests.values()) {
@@ -279,6 +290,7 @@ export class BrickAtlas {
         dataRangeMax: this.dataRangeMax,
         uncompressedBrickByteLength: this.uncompressedBrickByteLength,
         astcBlockSize: this.astcBlockSize,
+        uploadASTC: this.uploadASTC,
         datasetCompression: this.datasetCompression,
         ...this.persistentCacheConfiguration(),
         cacheEpoch: this.cacheEpoch
@@ -398,7 +410,7 @@ export class BrickAtlas {
     const emptyText = emptyTotal > 0
       ? `, empty ${emptyTotal} (${this.brickClassification.emptyCount} plain, ${this.brickClassification.childEmptyCount} child)`
       : "";
-    return `atlas ${this.loadedBricks.size}/${this.slotCapacity}, active ${this.activeLoads}, queued ${this.pendingBrickIDs.length}, evicted ${this.evictedBricks}, stale ${this.droppedStaleRequests}${emptyText}`;
+    return `atlas ${this.loadedBricks.size}/${this.slotCapacity} (${this.textureFormat}), active ${this.activeLoads}, queued ${this.pendingBrickIDs.length}, evicted ${this.evictedBricks}, stale ${this.droppedStaleRequests}${emptyText}`;
   }
 
   resetState() {
@@ -409,6 +421,8 @@ export class BrickAtlas {
     this.bytesPerComponent = 0;
     this.bytesPerVoxel = 0;
     this.uncompressedBrickByteLength = 0;
+    this.uploadASTC = false;
+    this.brickTextureBytes = 0;
     this.dataRangeMax = 1;
     this.textureFormat = "r8unorm";
     this.textureBytesPerVoxel = 1;
@@ -725,14 +739,14 @@ export class BrickAtlas {
       this.recordProfile("lz4DecodeMs", now() - decodeStart);
       this.profile.decodedBytes += decoded.byteLength;
       this.profile.lz4Bricks += 1;
-      return decodeASTCBrick(decoded, this.brickSize, this.componentCount, this.astcBlockSize);
+      return this.uploadASTC ? decoded : decodeASTCBrick(decoded, this.brickSize, this.componentCount, this.astcBlockSize);
     }
     if (data.byteLength !== uncompressedByteLength) {
       throw new Error(`raw brick has ${data.byteLength} bytes, expected ${uncompressedByteLength}`);
     }
     this.profile.decodedBytes += data.byteLength;
     this.profile.rawBricks += 1;
-    return decodeASTCBrick(data, this.brickSize, this.componentCount, this.astcBlockSize);
+    return this.uploadASTC ? data : decodeASTCBrick(data, this.brickSize, this.componentCount, this.astcBlockSize);
   }
 
   async fetchBrickBatchData(brickIDs) {
@@ -788,14 +802,14 @@ export class BrickAtlas {
         this.recordProfile("lz4DecodeMs", now() - decodeStart);
         this.profile.decodedBytes += decoded.byteLength;
         this.profile.lz4Bricks += 1;
-        bricksByID.set(brickID, decodeASTCBrick(decoded, this.brickSize, this.componentCount, this.astcBlockSize));
+        bricksByID.set(brickID, this.uploadASTC ? decoded : decodeASTCBrick(decoded, this.brickSize, this.componentCount, this.astcBlockSize));
       } else {
         if (storedData.byteLength !== uncompressedByteLength) {
           throw new Error(`raw brick ${brickID} has ${storedData.byteLength} bytes, expected ${uncompressedByteLength}`);
         }
         this.profile.decodedBytes += storedData.byteLength;
         this.profile.rawBricks += 1;
-        bricksByID.set(brickID, decodeASTCBrick(storedData, this.brickSize, this.componentCount, this.astcBlockSize));
+        bricksByID.set(brickID, this.uploadASTC ? storedData : decodeASTCBrick(storedData, this.brickSize, this.componentCount, this.astcBlockSize));
       }
     }
     return bricksByID;
@@ -823,6 +837,11 @@ export class BrickAtlas {
   }
 
   prepareBrickUploadData(brickData) {
+    if (this.uploadASTC) {
+      const upload = prepareASTCBrickUpload(brickData, this.brickSize, this.astcBlockSize);
+      this.profile.uploadedBytes += brickData.byteLength;
+      return upload;
+    }
     const prepareStart = now();
     const bytesPerRow = align(this.brickSize * this.textureBytesPerVoxel, 256);
     const rowsPerImage = this.brickSize;

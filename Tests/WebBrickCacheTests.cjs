@@ -32,6 +32,8 @@ async function main() {
     .replace(/^import .*;\n/gm, "");
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/src/astc.js"), "utf8")
     .replace(/export /g, ""), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../web/src/lz4.js"), "utf8")
+    .replace(/export /g, ""), context);
   vm.runInContext(source, context);
   context.testDB = db;
   context.testRecords = records;
@@ -76,6 +78,44 @@ async function main() {
   assert.equal(result.get(0)[0], 7, "Recovery changed a healthy neighbor");
   assert.equal(result.get(1)[0], 99);
   assert.equal(new URL(requests.at(-1)).searchParams.get("ids"), "1", "Batch refetched healthy cached bricks");
+
+  // Two raw ASTC bricks share the response buffer; the third has an LZ4 wrapper.
+  Object.assign(cfg, {
+    bricks: [{ index: 0 }, { index: 1 }, { index: 2 }], persistentCacheEnabled: false,
+    datasetCompression: "lz4", uncompressedBrickByteLength: 64,
+    uploadASTC: true, brickSize: 4, astcBlockSize: 4, componentCount: 4
+  });
+  const fullASTC = new Uint8Array(64).fill(13);
+  const lz4ASTC = vm.runInContext("encodeLZ4Block(new Uint8Array(64).fill(13))", context);
+  assert.ok(lz4ASTC.byteLength < fullASTC.byteLength);
+  const payloads = [new Uint8Array(64).fill(7), new Uint8Array(64).fill(11), lz4ASTC];
+  let offset = 8 + payloads.length * 12;
+  const astcBatch = new Uint8Array(offset + payloads.reduce((sum, item) => sum + item.byteLength, 0));
+  const astcView = new DataView(astcBatch.buffer);
+  astcView.setUint32(0, 0x31425642, true);
+  astcView.setUint32(4, payloads.length, true);
+  for (const [id, bytes] of payloads.entries()) {
+    const entry = 8 + id * 12;
+    astcView.setUint32(entry, id, true);
+    astcView.setUint32(entry + 4, offset, true);
+    astcView.setUint32(entry + 8, bytes.byteLength, true);
+    astcBatch.set(bytes, offset);
+    offset += bytes.byteLength;
+  }
+  networkData = astcBatch;
+  let response;
+  context.self.postMessage = (message, transfer) => {
+    assert.equal(transfer.length, 2, "The shared raw response buffer must be transferred only once");
+    response = structuredClone(message, { transfer });
+  };
+  await vm.runInContext("loadBatch({ brickIDs: [0, 1, 2] })", context);
+  assert.equal(response.type, "batchLoaded");
+  for (const [id, brick] of response.bricks.entries()) {
+    assert.equal(brick.bytesPerRow, 16);
+    assert.equal(brick.rowsPerImage, 1);
+    assert.deepEqual(brick.data, id === 2 ? fullASTC : payloads[id].slice());
+  }
+  assert.equal(response.profile.uploadedBytes, 192, "Upload must account for compressed bytes");
   console.log("WebGPU persistent brick-cache recovery tests passed");
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

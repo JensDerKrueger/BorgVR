@@ -32,8 +32,9 @@ async function main() {
   for (const color of ["rgb", "rgba"]) for (const block of [4, 8]) {
     const bytes = Buffer.alloc((32 / block) ** 2 * 32 * 16);
     for (let offset = 0; offset < bytes.length; offset += 16) {
+      const z = Math.floor(offset / ((32 / block) ** 2 * 16));
       bytes.writeUInt32LE(0xfffffdfc, offset); bytes.writeUInt32LE(0xffffffff, offset + 4);
-      bytes.writeUInt16LE(32 * 257, offset + 8); bytes.writeUInt16LE(96 * 257, offset + 10);
+      bytes.writeUInt16LE((32 + 2 * z) * 257, offset + 8); bytes.writeUInt16LE(96 * 257, offset + 10);
       bytes.writeUInt16LE(224 * 257, offset + 12); bytes.writeUInt16LE((color === "rgb" ? 255 : 8) * 257, offset + 14);
     }
     colorVolumes[`${color}ASTC${block}x${block}`] = bytes;
@@ -260,25 +261,71 @@ async function main() {
     });
     await page.locator("canvas").screenshot({ path: path.join(screenshots, "adaptive.png") });
     for (const interpretation of Object.keys(colorVolumes)) {
-      await page.evaluate(async ({ manifest, interpretation }) => {
+      const atlas = await page.evaluate(async ({ manifest, interpretation }) => {
         const renderer = window.testRenderer;
         const channels = interpretation.startsWith("rgba") ? 4 : 3;
         const block = interpretation.endsWith("ASTC4x4") ? 4 : interpretation.endsWith("ASTC8x8") ? 8 : 0;
         const byteLength = block ? (32 / block) ** 2 * 32 * 16 : 32 ** 3 * channels;
         const ranges = channels === 3 ? [] : [[0, 8]];
         renderer.setRenderOptimizations({ alphaEpsilon: 0, opacityAdaptiveSampling: false });
-        renderer.setDataset({ ...manifest, id: interpretation, baseURL: location.origin + `/${interpretation}/`, volume: { ...manifest.volume,
+        window.testColorManifest = { ...manifest, id: interpretation, baseURL: location.origin + `/${interpretation}/`, volume: { ...manifest.volume,
           size: [28, 28, 28], componentCount: channels, channelInterpretation: interpretation, componentRanges: ranges },
           levels: [{ level: 0, size: [28, 28, 28], brickCount: [1, 1, 1], firstBrick: 0 }],
           brickMetadata: { values: [0, channels === 3 ? 0 : 8, byteLength, ...ranges.flat()] },
-          bricks: undefined });
+          bricks: undefined };
+        renderer.setDataset(window.testColorManifest);
         const deadline = performance.now() + 10000;
         while (renderer.brickAtlas.loadedBricks.size < 1 && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
         if (renderer.brickAtlas.loadedBricks.size !== 1) throw new Error("Color brick failed to load");
         renderer.draw(); await renderer.device.queue.onSubmittedWorkDone();
+        const native = block !== 0 && renderer.device.features.has("texture-compression-astc-sliced-3d");
+        const profile = renderer.brickAtlas.profileSnapshot();
+        const format = native ? `astc-${block}x${block}-unorm` : "rgba8unorm";
+        const bytes = native ? byteLength : 32 ** 3 * 4;
+        if (profile.textureFormat !== format || profile.textureBytes !== bytes) {
+          throw new Error(`Unexpected atlas: ${profile.textureFormat} using ${profile.textureBytes} bytes, expected ${format} using ${bytes}`);
+        }
+        return { native, format, block };
       }, { manifest, interpretation });
       const reference = await page.locator("canvas").screenshot({ path: path.join(screenshots, `${interpretation}.png`) });
       assert.ok(bluePixelCount(reference) > 50, `${interpretation}: color canvas is blank`);
+      if (atlas.native && interpretation.startsWith("rgba")) {
+        const software = await page.evaluate(async () => {
+          const { CoordinateCubeRenderer } = await import("/src/cube-renderer.js");
+          const canvas = document.createElement("canvas");
+          canvas.id = "software-astc";
+          canvas.style.cssText = document.querySelector("#canvas").style.cssText;
+          document.body.append(canvas);
+          const fallback = new CoordinateCubeRenderer(canvas);
+          window.testSoftwareRenderer = fallback;
+          await fallback.initialize(() => {}, { allowASTC: false });
+          fallback.device.addEventListener("uncapturederror", event => testErrors.push(event.error.message));
+          fallback.setPersistentBrickCacheEnabled(false);
+          fallback.setRenderOptimizations({ alphaEpsilon: 0, opacityAdaptiveSampling: false });
+          fallback.setDataset(window.testColorManifest);
+          const deadline = performance.now() + 10000;
+          while (fallback.brickAtlas.loadedBricks.size < 1 && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+          if (fallback.brickAtlas.loadedBricks.size !== 1) throw new Error("Software ASTC failed to load");
+          fallback.draw(); await fallback.device.queue.onSubmittedWorkDone();
+          return fallback.brickAtlas.profileSnapshot();
+        });
+        assert.equal(software.textureFormat, "rgba8unorm");
+        assert.equal(software.textureBytes, 32 ** 3 * 4);
+        const fallbackImage = await page.locator("#software-astc").screenshot({ path: path.join(screenshots, `${interpretation}-software.png`) });
+        const nativePixel = PNG.sync.read(reference);
+        const softwarePixel = PNG.sync.read(fallbackImage);
+        assert.deepEqual([nativePixel.width, nativePixel.height], [softwarePixel.width, softwarePixel.height]);
+        let maxDelta = 0;
+        for (let i = 0; i < nativePixel.data.length; i++) maxDelta = Math.max(maxDelta, Math.abs(nativePixel.data[i] - softwarePixel.data[i]));
+        assert.ok(maxDelta <= 2, `Native and software ASTC disagree for ${atlas.format}: max pixel delta ${maxDelta}`);
+        await page.evaluate(() => {
+          const fallback = window.testSoftwareRenderer;
+          fallback.brickAtlas.destroy();
+          fallback.canvas.remove();
+          fallback.device.destroy();
+        });
+        console.log(`${atlas.format}: ${atlas.block === 4 ? 4 : 16}x smaller atlas payload, native/software pixel delta ${maxDelta}`);
+      }
       await page.evaluate(async () => {
         const renderer = window.testRenderer;
         for (const [channel, tf] of renderer.activeTransferFunctions().entries()) {
