@@ -30,6 +30,10 @@ const canvas = document.querySelector("#render-canvas");
 const viewerEmpty = document.querySelector("#viewer-empty");
 const infoButton = document.querySelector("#info-button");
 const statusButton = document.querySelector("#status-button");
+const datasetExportButton = document.querySelector("#dataset-export");
+const datasetExportStatus = document.querySelector("#dataset-export-status");
+const datasetExportDialog = document.querySelector("#dataset-export-dialog");
+const datasetExportLevel = document.querySelector("#dataset-export-level");
 const datasetInfo = document.querySelector("#dataset-info");
 const statusLine = document.querySelector("#status-line");
 const renderControls = document.querySelector("#render-controls");
@@ -88,6 +92,8 @@ const MAX_TRANSFER_FUNCTION_URL_BYTES = MAX_TRANSFER_FUNCTION_FILE_BYTES;
 let renderer = null;
 let datasetCatalog = [];
 let currentManifest = null;
+let datasetExportWorker = null;
+let datasetExportStatusTimeout = null;
 let transferFunctionCatalog = [];
 let transferFunctionCatalogBuffers = new Map();
 let markerFileCatalog = [];
@@ -157,6 +163,14 @@ async function main() {
   infoButton.addEventListener("click", () => {
     datasetInfo.hidden = !datasetInfo.hidden;
     infoButton.setAttribute("aria-label", datasetInfo.hidden ? "Show dataset information" : "Hide dataset information");
+  });
+  datasetExportButton.addEventListener("click", toggleDatasetExport);
+  document.querySelector("#dataset-export-dismiss").addEventListener("click", () => datasetExportDialog.close());
+  document.querySelector("#dataset-export-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const level = Number(datasetExportLevel.value);
+    datasetExportDialog.close();
+    startDatasetExport(currentManifest, level);
   });
 
   statusButton.addEventListener("click", () => {
@@ -519,13 +533,16 @@ async function showDataset(dataset) {
   setStatus(`Loading ${dataset.name}...`);
   await rendererReadyPromise;
   const manifestURL = new URL(`./web-data/${dataset.metadata}`, window.location.href);
-  currentManifest = await fetchLZ4JSON(manifestURL, "manifest");
-  currentManifest.baseURL = new URL(".", manifestURL).href;
+  const manifest = await fetchLZ4JSON(manifestURL, "manifest");
+  manifest.baseURL = new URL(".", manifestURL).href;
   if (!renderer?.ready) {
     setStatus(rendererStatus);
     return;
   }
-  renderer?.setDataset(currentManifest);
+  renderer.setDataset(manifest);
+  currentManifest = manifest;
+  datasetExportButton.disabled = false;
+  updateDatasetExportPopupHint();
   updateTransferFunctionDataChannels();
   currentMarkers = [];
   currentMeshInstances = [];
@@ -552,6 +569,94 @@ async function showDataset(dataset) {
   drawTransferFunctionEditor();
   updateURLState();
   setStatus(transferFunctionStatus || `Rendering ${currentManifest.name}`);
+}
+
+function toggleDatasetExport() {
+  if (datasetExportWorker) {
+    finishDatasetExport("Export cancelled.");
+    return;
+  }
+  if (!currentManifest) return;
+
+  const levels = [...currentManifest.levels].sort((a, b) => a.level - b.level);
+  if (levels.length <= 1) {
+    startDatasetExport(currentManifest, levels[0]?.level ?? 0);
+    return;
+  }
+  datasetExportLevel.replaceChildren(...levels.map(({ level, size }) => {
+    const resolution = size.join(" \u00d7 ");
+    return new Option(`LoD ${level} (${resolution})`, String(level));
+  }));
+  datasetExportDialog.showModal();
+}
+
+function startDatasetExport(manifest, level) {
+  if (!manifest || datasetExportWorker) return;
+  const name = safeFilename(displayDatasetName(manifest).replace(/\.(data|nrrd)$/i, ""), "BorgVR-Volume");
+  const suffix = level === 0 ? "" : `-lod${level}`;
+  try {
+    const worker = new Worker(new URL("./brick-worker.js?v=20261213-nrrd-lod", import.meta.url), { type: "module" });
+    datasetExportWorker = worker;
+    updateDatasetExportPopupHint();
+    const label = "Cancel NRRD export";
+    datasetExportButton.title = label;
+    datasetExportButton.setAttribute("aria-label", label);
+    datasetExportButton.classList.add("active");
+    showDatasetExportStatus(`Exporting LoD ${level}: 0%`);
+    worker.onmessage = ({ data }) => {
+      if (worker !== datasetExportWorker) return;
+      if (data.type === "exportProgress") {
+        showDatasetExportStatus(`Exporting LoD ${level}: ${data.percent}%`);
+      } else if (data.type === "exportFailed") {
+        finishDatasetExport(`Export failed: ${data.error}`, true);
+      } else if (data.type === "exportComplete") {
+        try {
+          downloadBlob(data.blob, `${name}${suffix}.nrrd`);
+          finishDatasetExport("NRRD download started.");
+        } catch (error) {
+          finishDatasetExport(`Export failed: ${error.message}`, true);
+        }
+      }
+    };
+    worker.onerror = (error) => {
+      if (worker === datasetExportWorker) finishDatasetExport(`Export failed: ${error.message || "Worker unavailable."}`, true);
+    };
+    worker.postMessage({ type: "exportNRRD", level, manifest: {
+      baseURL: manifest.baseURL,
+      volume: manifest.volume,
+      bricking: manifest.bricking,
+      levels: manifest.levels,
+      bricks: manifest.bricks
+    } });
+  } catch (error) {
+    finishDatasetExport(`Export failed: ${error.message}`, true);
+  }
+}
+
+function finishDatasetExport(message, failed = false) {
+  datasetExportWorker?.terminate();
+  datasetExportWorker = null;
+  updateDatasetExportPopupHint();
+  const label = "Export dataset as NRRD";
+  datasetExportButton.title = label;
+  datasetExportButton.setAttribute("aria-label", label);
+  datasetExportButton.classList.remove("active");
+  showDatasetExportStatus(message);
+  if (!failed) datasetExportStatusTimeout = setTimeout(() => { datasetExportStatus.hidden = true; }, 5000);
+}
+
+function updateDatasetExportPopupHint() {
+  if (!datasetExportWorker && currentManifest?.levels.length > 1) {
+    datasetExportButton.setAttribute("aria-haspopup", "dialog");
+  } else {
+    datasetExportButton.removeAttribute("aria-haspopup");
+  }
+}
+
+function showDatasetExportStatus(message) {
+  clearTimeout(datasetExportStatusTimeout);
+  datasetExportStatus.hidden = false;
+  datasetExportStatus.textContent = message;
 }
 
 function setStatus(message) {
@@ -1121,15 +1226,22 @@ function saveTransferFunction() {
   }
 
   const blob = new Blob([buffer], { type: "application/octet-stream" });
+  downloadBlob(blob, `${safeFilename(currentManifest?.name ?? "BorgVR-TransferFunction")}.tf1d`);
+  setStatus("Transfer function saved.");
+}
+
+function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${safeFilename(currentManifest?.name ?? "BorgVR-TransferFunction")}.tf1d`;
+  link.download = filename;
   document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-  setStatus("Transfer function saved.");
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
 }
 
 async function loadTransferFunction(file) {
@@ -2013,12 +2125,12 @@ function preferredPhysicalUnit(meters) {
   return { meters: 1e-12, symbol: "pm" };
 }
 
-function safeFilename(name) {
+function safeFilename(name, fallback = "BorgVR-TransferFunction") {
   const safe = String(name)
     .trim()
     .replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  return safe || "BorgVR-TransferFunction";
+  return safe || fallback;
 }
 
 function clamp(value, min, max) {

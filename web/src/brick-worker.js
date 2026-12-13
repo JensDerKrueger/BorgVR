@@ -1,5 +1,5 @@
 import { decodeAppleLZ4 } from "./lz4.js?v=20260911-worker";
-import { decodeASTCBrick } from "./astc.js?v=20261102";
+import { astcBlockSize, decodeASTCBrick } from "./astc.js?v=20261102";
 
 const BATCH_MAGIC = 0x31425642;
 const DEFAULT_CACHE_DATABASE = "borgvr-brick-cache-v1";
@@ -31,6 +31,14 @@ self.addEventListener("message", (event) => {
       });
     return;
   }
+  if (message?.type === "exportNRRD") {
+    exportVolume(message.manifest, message.level).then((blob) => {
+      self.postMessage({ type: "exportComplete", blob });
+    }).catch((error) => {
+      self.postMessage({ type: "exportFailed", error: error.message ?? String(error) });
+    });
+    return;
+  }
   if (message?.type === "loadBatch") {
     loadBatch(message).catch((error) => {
       self.postMessage({
@@ -43,6 +51,34 @@ self.addEventListener("message", (event) => {
     });
   }
 });
+
+async function exportVolume(manifest, level) {
+  const { exportNRRD } = await import("./nrrd-export.js?v=2");
+  const { brickSize, compression } = manifest.bricking;
+  const { componentCount, bytesPerComponent, channelInterpretation } = manifest.volume;
+  const block = astcBlockSize(channelInterpretation);
+  const cfg = {
+    baseURL: manifest.baseURL, bricks: [], brickSize, componentCount, astcBlockSize: block,
+    datasetCompression: normalizeCompressionName(compression) ?? "none",
+    uncompressedBrickByteLength: block ? (brickSize / block) ** 2 * brickSize * 16 : brickSize ** 3 * componentCount * bytesPerComponent
+  };
+  // Reuse the wire format and decoders, without filling the renderer's persistent cache.
+  const profile = createProfile();
+  let lastPercent = -1;
+  return exportNRRD(manifest, level, async (ids) => {
+    for (const id of ids) cfg.bricks[id] = manifest.bricks?.[id] ?? { index: id };
+    try {
+      return await (ids.length === 1 ? fetchSingleBrick(cfg, ids[0], profile) : fetchBatchBricks(cfg, ids, profile));
+    } finally {
+      cfg.bricks = [];
+    }
+  }, (progress) => {
+    const percent = Math.floor(progress * 100);
+    if (percent === lastPercent) return;
+    lastPercent = percent;
+    self.postMessage({ type: "exportProgress", percent });
+  });
+}
 
 async function loadBatch(message) {
   if (!config) {

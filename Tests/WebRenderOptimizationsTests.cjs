@@ -17,6 +17,8 @@ function bluePixelCount(png) {
 async function main() {
   const root = path.resolve(__dirname, "../web");
   const volume = Buffer.alloc(32 ** 3);
+  const exportDetailBrick = Buffer.alloc(32 ** 3, 83);
+  const exportOverviewBrick = Buffer.alloc(32 ** 3, 137);
   const colorVolumes = { rgb: Buffer.alloc(32 ** 3 * 3), rgba: Buffer.alloc(32 ** 3 * 4) };
   for (let z = 0; z < 32; z++) for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
     if ((x - 9) ** 2 + (y - 9) ** 2 + (z - 9) ** 2 < 6 ** 2) volume[x + 32 * (y + 32 * z)] = 255;
@@ -38,20 +40,40 @@ async function main() {
   }
   const manifest = {
     id: "A726EA76-CE70-4BFC-9974-9CF3541080D0", name: "Subbrick test", description: "Synthetic sphere", variant: "raw",
-    volume: { size: [28, 28, 28], voxelSpacing: [1 / 28, 1 / 28, 1 / 28], componentCount: 1,
+    volume: { size: [56, 28, 28], voxelSpacing: [1 / 28, 1 / 28, 1 / 28], componentCount: 1,
       bytesPerComponent: 1, valueType: "uint", dataRange: [0, 255], valueRange: [0, 255], componentRanges: [[0, 255]] },
     bricking: { brickSize: 32, overlap: 2, compression: "none" },
-    levels: [{ level: 0, size: [28, 28, 28], brickCount: [1, 1, 1], firstBrick: 0 }],
-    bricks: [{ index: 0, min: 0, max: 255, byteLength: 32768, componentRanges: [[0, 255]], url: "/brick.bin" }],
+    levels: [
+      { level: 0, size: [56, 28, 28], brickCount: [2, 1, 1], firstBrick: 0 },
+      { level: 1, size: [28, 14, 14], brickCount: [1, 1, 1], firstBrick: 2 }
+    ],
+    bricks: [
+      { index: 0, min: 0, max: 255, byteLength: 32768, componentRanges: [[0, 255]], url: "/brick.bin" },
+      { index: 1, min: 83, max: 83, byteLength: 32768, componentRanges: [[83, 83]], url: "/export-detail.bin" },
+      { index: 2, min: 137, max: 137, byteLength: 32768, componentRanges: [[137, 137]], url: "/export-overview.bin" }
+    ],
     provenance: [
       { timestampMilliseconds: 1793529045123, text: "Downloaded from https://example.org/" + "long-source-path/".repeat(15) },
       { timestampMilliseconds: 1793532645123, text: "converted by BorgVR Converter 3.5" }
     ]
   };
+  let brickReplyMode = "normal";
   const server = http.createServer((request, response) => {
     const name = new URL(request.url, "http://localhost").pathname;
     if (name === "/favicon.ico") { response.writeHead(204); response.end(); return; }
-    if (name === "/brick.bin") { response.setHeader("Content-Type", "application/octet-stream"); response.end(volume); return; }
+    if (name === "/brick.bin") {
+      if (brickReplyMode === "unavailable") { response.writeHead(503); response.end(); return; }
+      response.setHeader("Content-Type", "application/octet-stream");
+      if (brickReplyMode === "delayed") {
+        const timer = setTimeout(() => response.end(volume), 5000);
+        response.on("close", () => clearTimeout(timer));
+      } else {
+        response.end(volume);
+      }
+      return;
+    }
+    if (name === "/export-detail.bin") { response.end(exportDetailBrick); return; }
+    if (name === "/export-overview.bin") { response.end(exportOverviewBrick); return; }
     if (name === "/rgb.bin" || name === "/rgba.bin") {
       response.end(colorVolumes[name.slice(1, -4)]); return;
     }
@@ -239,7 +261,8 @@ async function main() {
         const ranges = channels === 3 ? [] : [[0, 8]];
         renderer.setRenderOptimizations({ alphaEpsilon: 0, opacityAdaptiveSampling: false });
         renderer.setDataset({ ...manifest, id: interpretation, baseURL: location.origin + `/${interpretation}/`, volume: { ...manifest.volume,
-          componentCount: channels, channelInterpretation: interpretation, componentRanges: ranges },
+          size: [28, 28, 28], componentCount: channels, channelInterpretation: interpretation, componentRanges: ranges },
+          levels: [{ level: 0, size: [28, 28, 28], brickCount: [1, 1, 1], firstBrick: 0 }],
           brickMetadata: { values: [0, channels === 3 ? 0 : 8, byteLength, ...ranges.flat()] },
           bricks: undefined });
         const deadline = performance.now() + 10000;
@@ -290,6 +313,8 @@ async function main() {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.locator(".dataset-button").last().waitFor();
+    const exportButton = page.getByRole("button", { name: "Export dataset as NRRD" });
+    assert.ok(await exportButton.isDisabled(), "Export must start disabled without a dataset");
     const catalogOrder = () => page.locator(".dataset-button").evaluateAll(buttons => buttons.map(button => button.dataset.datasetId));
     assert.deepEqual(await catalogOrder(), ["large", "small", "no-spacing", manifest.id, "unknown"], "Catalog must default to description order");
     await page.selectOption("#dataset-sort-direction", "descending");
@@ -304,6 +329,49 @@ async function main() {
     assert.deepEqual(await catalogOrder(), ["small", manifest.id, "large", "no-spacing", "unknown"]);
     await page.locator(`[data-dataset-id="${manifest.id}"]`).click();
     await page.locator("#info-button:not([disabled])").waitFor();
+    const exportDialog = page.getByRole("dialog", { name: "Export dataset" });
+    const exportLevel = exportDialog.getByLabel("Level of detail");
+    async function startExport(lod = "0") {
+      await exportButton.click();
+      assert.equal(await exportLevel.inputValue(), "0", "LoD 0 should be selected by default");
+      await exportLevel.selectOption(lod);
+      await exportDialog.getByRole("button", { name: "Download NRRD" }).click();
+    }
+    const [download] = await Promise.all([page.waitForEvent("download"), startExport()]);
+    assert.equal(download.suggestedFilename(), "Subbrick-test.nrrd");
+    const nrrd = fs.readFileSync(await download.path());
+    const headerEnd = nrrd.indexOf("\n\n");
+    const header = nrrd.toString("ascii", 0, headerEnd);
+    assert.match(header, /^NRRD0005\n/);
+    assert.match(header, /\ndimension: 3\nsizes: 56 28 28\n/);
+    assert.doesNotMatch(header, /data file:/i);
+    const rows = [];
+    for (let z = 2; z < 30; z++) for (let y = 2; y < 30; y++) {
+      const start = (z * 32 + y) * 32 + 2;
+      rows.push(volume.subarray(start, start + 28));
+      rows.push(exportDetailBrick.subarray(start, start + 28));
+    }
+    assert.deepEqual(nrrd.subarray(headerEnd + 2), Buffer.concat(rows), "Download must contain the cropped original brick bytes");
+    let extraDownloads = 0;
+    page.on("download", () => extraDownloads++);
+    brickReplyMode = "delayed";
+    await startExport();
+    await page.getByRole("button", { name: "Cancel NRRD export" }).click();
+    await page.getByText("Export cancelled.", { exact: true }).waitFor();
+    brickReplyMode = "unavailable";
+    await startExport();
+    await page.locator("#dataset-export-status").filter({ hasText: "Export failed: HTTP 503" }).waitFor();
+    await exportButton.waitFor();
+    assert.equal(extraDownloads, 0, "A cancelled or failed export must never download a partial file");
+    brickReplyMode = "normal";
+    const [retryDownload] = await Promise.all([page.waitForEvent("download"), startExport()]);
+    assert.deepEqual(fs.readFileSync(await retryDownload.path()), nrrd, "Retry after an export failure must recover");
+    const [coarseDownload] = await Promise.all([page.waitForEvent("download"), startExport("1")]);
+    assert.equal(coarseDownload.suggestedFilename(), "Subbrick-test-lod1.nrrd");
+    const coarse = fs.readFileSync(await coarseDownload.path());
+    const coarseEnd = coarse.indexOf("\n\n");
+    assert.match(coarse.toString("ascii", 0, coarseEnd), /\nsizes: 28 14 14\n/);
+    assert.deepEqual(coarse.subarray(coarseEnd + 2), Buffer.alloc(28 * 14 * 14, 137));
     let sortingRequests = 0;
     const countSortingRequests = request => {
       if (/\/(datasets\.json|test\.lz4)(\?|$)/.test(request.url())) sortingRequests++;
@@ -330,6 +398,9 @@ async function main() {
     await page.locator("#info-button").click();
     await page.locator(".provenance-list").scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(screenshots, "desktop-info.png") });
+    await exportButton.click();
+    await exportDialog.screenshot({ path: path.join(screenshots, "desktop-nrrd-lod.png") });
+    await exportDialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.setViewportSize({ width: 393, height: 852 });
     assert.ok(await page.locator(".dataset-sort-controls").evaluate(element => element.scrollWidth <= element.clientWidth), "Sort controls overflow on mobile");
     await page.screenshot({ path: path.join(screenshots, "mobile-catalog-sort.png") });
@@ -338,6 +409,10 @@ async function main() {
     await page.locator(".provenance-list").scrollIntoViewIfNeeded();
     assert.ok(await page.locator("#dataset-info").evaluate(element => element.scrollWidth <= element.clientWidth + 1), "Provenance overflows on mobile");
     await page.screenshot({ path: path.join(screenshots, "mobile-info.png") });
+    await exportButton.click();
+    await exportDialog.screenshot({ path: path.join(screenshots, "mobile-nrrd-lod.png") });
+    await page.keyboard.press("Escape");
+    assert.ok(await exportDialog.isHidden(), "Escape must dismiss LoD selection without downloading");
     console.log("WebGPU RGB/RGBA pixel tests (desktop/mobile, no TF/ISO, alpha epsilon), scalar pipelines, subbrick occupancy and provenance passed:", result.reports.join(", "));
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 }

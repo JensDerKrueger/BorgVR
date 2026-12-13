@@ -274,7 +274,79 @@ p {
   right: 18px;
   z-index: 3;
   display: flex;
+  align-items: flex-start;
   gap: 8px;
+}
+
+#dataset-export {
+  flex: none;
+}
+
+#dataset-export:not(.active) .export-cancel-icon,
+#dataset-export.active .export-start-icon {
+  display: none;
+}
+
+.dataset-export-status {
+  max-width: min(230px, calc(100vw - 176px));
+  padding: 8px 10px;
+  border: 1px solid rgba(190, 249, 255, 0.28);
+  border-radius: 8px;
+  background: rgba(5, 16, 22, 0.88);
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.dataset-export-dialog {
+  width: min(360px, calc(100% - 32px));
+  padding: 18px;
+  border: 1px solid rgba(190, 249, 255, 0.28);
+  border-radius: 8px;
+  background: #10232c;
+  color: var(--text);
+}
+
+.dataset-export-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.dataset-export-dialog form {
+  display: grid;
+  gap: 8px;
+}
+
+.dataset-export-dialog h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+
+.dataset-export-dialog label {
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.dataset-export-dialog select,
+.dataset-export-actions button {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(190, 249, 255, 0.28);
+  border-radius: 6px;
+  background: #0a1921;
+  color: var(--text);
+  font: inherit;
+}
+
+.dataset-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.dataset-export-actions button[type="submit"] {
+  background: rgba(55, 211, 240, 0.18);
 }
 
 .icon-button.active {

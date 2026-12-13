@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>BorgVR WebGPU</title>
     <link rel="icon" href="./assets/borgvr.jpg">
-    <link rel="stylesheet" href="./styles/main.css?v=20261102-catalog-sort">
+    <link rel="stylesheet" href="./styles/main.css?v=20261213-nrrd-lod">
   </head>
   <body>
     <main class="app-shell">
@@ -46,9 +46,25 @@
         <canvas id="render-canvas"></canvas>
         <div id="measurement-label-overlay" class="measurement-label-overlay" aria-hidden="true"></div>
         <div class="viewer-toolbar">
+          <output id="dataset-export-status" class="dataset-export-status" role="status" hidden></output>
           <button id="info-button" class="icon-button" type="button" aria-label="Show dataset information" title="Dataset information" disabled>i</button>
           <button id="status-button" class="icon-button" type="button" aria-label="Show renderer status" title="Renderer status">S</button>
+          <button id="dataset-export" class="icon-button" type="button" aria-label="Export dataset as NRRD" title="Export dataset as NRRD" disabled>
+            <svg class="export-start-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+            <svg class="export-cancel-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+          </button>
         </div>
+        <dialog id="dataset-export-dialog" class="dataset-export-dialog" aria-labelledby="dataset-export-title">
+          <form id="dataset-export-form">
+            <h2 id="dataset-export-title">Export dataset</h2>
+            <label for="dataset-export-level">Level of detail</label>
+            <select id="dataset-export-level" autofocus></select>
+            <div class="dataset-export-actions">
+              <button id="dataset-export-dismiss" type="button">Cancel</button>
+              <button type="submit">Download NRRD</button>
+            </div>
+          </form>
+        </dialog>
         <div id="viewer-empty" class="viewer-empty">
           <div class="viewer-empty-content">
             <img src="./assets/borgvr.jpg" alt="" aria-hidden="true">
@@ -209,7 +225,7 @@
       </section>
     </main>
 
-    <script type="module" src="./src/app.js?v=20261102-catalog-sort"></script>
+    <script type="module" src="./src/app.js?v=20261213-nrrd-lod"></script>
   </body>
 </html>
 
