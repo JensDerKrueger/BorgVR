@@ -5,8 +5,14 @@ import UniformTypeIdentifiers
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   var saveOpenDatasetState: (() -> Void)?
+#if !BORGVR_DISABLE_ASSISTANT
+  var saveAssistantConversation: (() -> Void)?
+#endif
 
   func applicationWillTerminate(_ notification: Notification) {
+#if !BORGVR_DISABLE_ASSISTANT
+    saveAssistantConversation?()
+#endif
     saveOpenDatasetState?()
   }
 
@@ -86,7 +92,9 @@ struct macOSApp: App {
   @StateObject private var scriptRunner: BorgVRScriptRunner
   @StateObject private var updateChecker: AppStoreUpdateChecker
   @StateObject private var mcpController: BorgVRMCPServerController
+#if !BORGVR_DISABLE_ASSISTANT
   @StateObject private var voiceAgent = VoiceAgentController()
+#endif
   @StateObject private var session: ScreenBorgVRSession
   @AppStorage("sharePlayDisplayNameOnboardingCompleted")
   private var sharePlayDisplayNameOnboardingCompleted = false
@@ -220,11 +228,16 @@ struct macOSApp: App {
         .environmentObject(session)
         .environmentObject(updateChecker)
         .environmentObject(mcpController)
+#if !BORGVR_DISABLE_ASSISTANT
         .environmentObject(voiceAgent)
+#endif
         .frame(minWidth: 980, minHeight: 680)
         .onAppear {
           settingsFiles.applySettings = { operation in try session.mutateSettings { try operation() } }
           appDelegate.saveOpenDatasetState = { saveOpenDatasetState() }
+#if !BORGVR_DISABLE_ASSISTANT
+          appDelegate.saveAssistantConversation = voiceAgent.applicationWillTerminate
+#endif
           presentSharePlayDisplayNameOnboardingIfNeeded()
           sharePlay.startObservingSessions(
             appModel: appModel,
@@ -244,6 +257,7 @@ struct macOSApp: App {
             commandService: commandService
           )
           mcpController.configure(commandService: commandService, logger: appModel.logger)
+#if !BORGVR_DISABLE_ASSISTANT
           voiceAgent.configure(service: commandService, isReady: {
             !appModel.volumeBrush.isOpeningState && !appModel.volumeBrush.isRestoringPersonalState &&
               !appModel.volumeBrush.isWaitingForSharedState
@@ -262,16 +276,21 @@ struct macOSApp: App {
               default: return nil
             }
           }
+#endif
           applyMCPConfiguration()
         }
         .onDisappear {
+#if !BORGVR_DISABLE_ASSISTANT
           voiceAgent.disconnect()
+#endif
           saveOpenDatasetState()
         }
+#if !BORGVR_DISABLE_ASSISTANT
         .onChange(of: appModel.datasetSessionState) { _, _ in voiceAgent.invalidateContext() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
           voiceAgent.speech.cancel()
         }
+#endif
         .onChange(of: appSettings.logLevel) { _, newValue in
           appModel.setLogLevel(newValue)
         }
@@ -333,7 +352,9 @@ struct macOSApp: App {
 
     DockableUtilityWindow(panel: .renderControls, width: 720, height: 260) {
       DetachedPanelContent(panel: .renderControls)
+#if !BORGVR_DISABLE_ASSISTANT
         .environmentObject(voiceAgent)
+#endif
         .environmentObject(appModel)
         .environmentObject(renderingParameters)
         .environmentObject(appSettings)
@@ -376,10 +397,17 @@ struct macOSApp: App {
         .environmentObject(appModel)
     }
 
+#if !BORGVR_DISABLE_ASSISTANT
     BorgVRUtilityWindow(title: LocalizedStringKey(voiceAgentText("AI Assistant")), id: VoiceAgentView.windowID,
                         width: 580, height: 580) {
       VoiceAgentView(agent: voiceAgent)
     }
+
+    BorgVRUtilityWindow(title: LocalizedStringKey(VoiceKnowledgeWindow.title), id: VoiceKnowledgeWindow.windowID,
+                        width: 1280, height: 770) {
+      VoiceKnowledgeWindow(agent: voiceAgent).frame(minWidth: 550, minHeight: 480)
+    }
+#endif
 
     Window("Script Log", id: "ScriptLogView") {
       ScriptLogView()

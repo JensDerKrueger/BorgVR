@@ -363,7 +363,9 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
   func waitUntilRendered(after frame: UInt64, timeout: TimeInterval) async throws {
     let bridge = session.runtimeState.mcpRenderBridge
     let clock = ContinuousClock()
-    let deadline = clock.now + .seconds(timeout)
+    let start = clock.now
+    let deadline = start + .seconds(timeout)
+    defer { RenderOperationTiming.current?.record(.frameWait, duration: start.duration(to: clock.now)) }
     while bridge.completedFrameCount <= frame {
       if clock.now >= deadline { throw BorgVRMCPCommandError.timeout }
       try Task.checkCancellation()
@@ -377,6 +379,12 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
   ) async throws -> BorgVRMCPIsoSurfaceExport {
     throw BorgVRMCPCommandError.isoSurfaceUnavailable
   }
+
+#if !BORGVR_DISABLE_ASSISTANT
+  func captureRenderPreview(maxWidth: Int, previous: RenderPreviewFrame?) async throws -> RenderPreviewFrame? {
+    try await session.runtimeState.renderPreviewCapture.next(maxWidth: maxWidth, previous: previous, wake: {})
+  }
+#endif
 
   func captureScreenshot(includeAlpha: Bool, maxWidth: Int?) async throws -> BorgVRMCPImage {
     if !BorgVRCommandExecutionContext.executingAction {

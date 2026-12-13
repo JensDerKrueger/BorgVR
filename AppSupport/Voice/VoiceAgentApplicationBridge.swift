@@ -78,6 +78,8 @@ protocol VoiceAgentApplicationBridge: AnyObject {
   var changes: AnyPublisher<VoiceAgentApplicationChange, Never> { get }
   func stateSnapshot() throws -> [String: Any]
   func sweepView() -> AssistantSweepView?
+  func captureSweepPreview(maxWidth: Int, previous: (any AssistantPreviewFrame)?) async throws -> (any AssistantPreviewFrame)?
+  func decodeSweepPreview(_ png: Data) -> (any AssistantPreviewFrame)?
   func executeTool(name: String, arguments: [String: Any], validateContext: @escaping () throws -> Void) async throws -> [String: Any]
   func executeFileTool(name: String, arguments: [String: Any], select: (VoiceAgentFileSelection) async -> URL?,
                        validateContext: @escaping () throws -> Void, willCommit: () -> Void) async throws -> [String: Any]
@@ -96,6 +98,8 @@ protocol VoiceAgentApplicationBridge: AnyObject {
 }
 
 extension VoiceAgentApplicationBridge {
+  func captureSweepPreview(maxWidth: Int, previous: (any AssistantPreviewFrame)?) async throws -> (any AssistantPreviewFrame)? { nil }
+  func decodeSweepPreview(_ png: Data) -> (any AssistantPreviewFrame)? { nil }
   var importUpdates: AnyPublisher<VoiceAgentImportStatus?, Never> { Just(nil).eraseToAnyPublisher() }
   func cancelImport(id: UUID) {}
   func resolveImportFileSelection(id: UUID, url: URL?) {}

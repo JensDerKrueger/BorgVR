@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import ImageIO
+import Metal
 import UniformTypeIdentifiers
 import Security
 import AVFoundation
@@ -33,9 +34,13 @@ struct VoiceAgentTests {
     try rejects { try VoiceAgentEndpoint.validateToken(String(repeating: "a", count: 64) + "\r\nInjected") }
     let ramp = VoiceAgentPreviewOpacity(.smoothstep, low: 0.25, high: 0.5)!
     let upperEdge = VoiceAgentPreviewOpacity(.smoothstep, low: 1, high: 1.04)!
-    let grayRamp: [UInt8] = [0, 0, 0, 128, 255, 255, 255, 255, 255]
-    try expect(ramp.samples(count: 9, rainbow: false) == grayRamp.map { SIMD4(repeating: $0) },
-               "The visible preview must use the same Smoothstep ramp in all four channels")
+    let alphaRamp: [UInt8] = [0, 0, 0, 128, 255, 255, 255, 255, 255]
+    try expect(ramp.samples(count: 9, rainbow: false) == alphaRamp.map { SIMD4(repeating: $0) },
+               "The grayscale preview must match alpha in all three RGB channels")
+    let band = VoiceAgentPreviewOpacity(.band, low: 0.25, high: 0.75)!
+    let alphaBand: [UInt8] = [0, 255, 255, 0, 0]
+    try expect(band.samples(count: 5, rainbow: false) == alphaBand.map { SIMD4(repeating: $0) },
+               "The grayscale band must match alpha in all three RGB channels")
     try expect(ramp.samples(count: 9, rainbow: true)[3] == SIMD4(0, 128, 64, 128),
                "A colored Smoothstep must ramp RGB together with opacity")
     try expect(upperEdge.samples(count: 9, rainbow: false).allSatisfy { $0 == .zero },
@@ -334,6 +339,41 @@ struct VoiceAgentTests {
     try store.save(archive, owner: settings.archiveOwnerID)
     try expect(try store.load(owner: settings.archiveOwnerID)?.transcript.first?.text == "Keep a local record.",
                "Local opt-in conversation did not round-trip")
+
+    // This profile has no token, so requests finish locally without contacting a provider.
+    settings.selectProfile(secondCloud.id)
+    settings.savesConversation = true
+    let lifecycleStore = isolatedConversationStore("lifecycle")
+    defer { try? lifecycleStore.remove() }
+    let agent = VoiceAgentController(settings: settings, conversationStore: lifecycleStore)
+    agent.configure(bridge: bridge)
+    func savedMessages() throws -> [String]? {
+      try lifecycleStore.load(owner: settings.archiveOwnerID)?.transcript.map(\.text)
+    }
+    await agent.submit("Save this on close.")
+    try expect(try savedMessages() == nil, "A request wrote the conversation before close")
+    agent.chatDidClose()
+    try expect(try savedMessages() == ["Save this on close."], "Idle close did not save the conversation")
+
+    var archiveWhileBusy: [String]?
+    let closeDuringRequest = agent.$busy.filter { $0 }.prefix(1).sink { _ in
+      agent.chatDidClose()
+      archiveWhileBusy = try? savedMessages()
+    }
+    await agent.submit("Finish this before saving.")
+    closeDuringRequest.cancel()
+    try expect(archiveWhileBusy == ["Save this on close."], "Closing mid-request saved an incomplete conversation")
+    try expect(try savedMessages() == ["Save this on close.", "Finish this before saving."],
+               "The closed chat was not saved when its request ended")
+
+    await agent.submit("Save this on quit.")
+    try expect(try savedMessages()?.count == 2, "A finished request saved without a close or quit")
+    agent.applicationWillTerminate()
+    try expect(try savedMessages()?.last == "Save this on quit.", "Quitting did not save the conversation")
+    agent.newConversation()
+    agent.applicationWillTerminate()
+    try expect(try savedMessages() == nil, "Quitting resurrected a discarded conversation")
+
     for profile in settings.profiles { try settings.removeProfile(profile.id) }
     let empty = VoiceAgentSettings(defaults: defaults, tokenAccount: account)
     try expect(empty.profiles.isEmpty && empty.selectedProfileID == nil && !empty.hasToken,
@@ -452,6 +492,38 @@ struct VoiceAgentTests {
     try expect(!requests.hasOutstandingRequest && tfCommits == 1 &&
                (try service.transferFunction(channel: 0)).samples == curve.map { $0.map(UInt8.init) },
                "Cancelling a pending screenshot did not leave the current TF in place")
+
+    guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 8, height: 4, mipmapped: false)
+    descriptor.usage = [.shaderRead]
+    guard let texture = device.makeTexture(descriptor: descriptor) else { throw Failure.failed("No preview fixture texture") }
+    let pixels = [UInt8](repeating: 255, count: 8 * 4 * 4)
+    pixels.withUnsafeBytes {
+      texture.replace(region: MTLRegionMake2D(0, 0, 8, 4), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 8 * 4)
+    }
+    app.wakeRenderPreview = {
+      guard let buffer = queue.makeCommandBuffer(),
+            let preview = app.renderPreviewCapture.encode(from: texture, on: buffer, pagingComplete: true) else {
+        app.renderPreviewCapture.invalidate()
+        return
+      }
+      buffer.commit()
+      buffer.waitUntilCompleted()
+      app.renderPreviewCapture.complete(preview, succeeded: buffer.status == .completed, pagingComplete: true)
+    }
+    defer { app.wakeRenderPreview = nil }
+    guard let before = try await bridge.captureSweepPreview(maxWidth: 4, previous: nil),
+          let after = try await bridge.captureSweepPreview(maxWidth: 4, previous: before) else {
+      throw Failure.failed("The bridge did not deliver the renderer preview")
+    }
+    let delta = try await before.compare(to: after, color: true, useGPU: true, verify: true)
+    try expect(after.isRaw && after.width == 4 && after.height == 2 && after.coverage == 8 && delta.usedGPU &&
+               delta.matchedReference == true && delta.fraction == 0 && !requests.hasOutstandingRequest,
+               "The raw bridge used the screenshot path or lost its size or comparison")
+    let png = try after.png()
+    let decoded = bridge.decodeSweepPreview(png)
+    try expect(decoded?.isRaw == false && decoded?.width == 4 && decoded?.coverage == 8,
+               "The bridge could not round-trip the selected preview as PNG")
   }
 
   private static func testImportWorkflow(fixture: URL, service: BorgVRScreenCommandService, model: AppModel) async throws {

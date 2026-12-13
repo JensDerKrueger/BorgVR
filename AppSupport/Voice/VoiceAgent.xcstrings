@@ -321,6 +321,14 @@
         "es": { "stringUnit": { "state": "translated", "value": "No he cambiado nada porque no he podido determinar con fiabilidad qué acción realizar." } }
       }
     },
+    "The matching view was already active. I left the transfer function unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Die passende Ansicht war bereits aktiv. Ich habe die Transferfunktion unverändert gelassen." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "La vue correspondante était déjà active. Je n’ai pas modifié la fonction de transfert." } },
+        "es": { "stringUnit": { "state": "translated", "value": "La vista adecuada ya estaba activa. He dejado la función de transferencia sin cambios." } }
+      }
+    },
     "Confirmed changes: %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -1015,6 +1023,22 @@
         "de": { "stringUnit": { "state": "translated", "value": "Die Verbindung zum Agenten ist fehlgeschlagen. Prüfen Sie Server, Zugangsschlüssel, Zertifikat und Netzwerkzugriff." } },
         "fr": { "stringUnit": { "state": "translated", "value": "Impossible de se connecter à l’assistant. Vérifiez le serveur, le jeton, le certificat et l’accès au réseau." } },
         "es": { "stringUnit": { "state": "translated", "value": "No se ha podido conectar con el asistente. Comprueba el servidor, el token, el certificado y el acceso a la red." } }
+      }
+    },
+    "The model server did not respond in time. No changes were confirmed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Der Modellserver hat nicht rechtzeitig geantwortet. Es wurden keine Änderungen bestätigt." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Le serveur du modèle n’a pas répondu à temps. Aucune modification n’a été confirmée." } },
+        "es": { "stringUnit": { "state": "translated", "value": "El servidor del modelo no respondió a tiempo. No se confirmó ningún cambio." } }
+      }
+    },
+    "The model server did not respond in time. Earlier changes were kept, but the final check could not be completed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Der Modellserver hat nicht rechtzeitig geantwortet. Die bereits ausgeführten Änderungen bleiben erhalten, aber die abschließende Prüfung konnte nicht beendet werden." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Le serveur du modèle n’a pas répondu à temps. Les modifications déjà effectuées ont été conservées, mais la vérification finale n’a pas pu être menée à bien." } },
+        "es": { "stringUnit": { "state": "translated", "value": "El servidor del modelo no respondió a tiempo. Se conservaron los cambios ya realizados, pero no se pudo completar la comprobación final." } }
       }
     },
     "The request exceeds the AI model's context. Start a new conversation or shorten the request.": {

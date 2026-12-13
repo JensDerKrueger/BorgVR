@@ -14,7 +14,9 @@ struct ModeSelectionView: View {
   @Environment(SharedAppModel.self) private var sharedAppModel
   @EnvironmentObject private var storedAppModel: StoredAppModel
   @EnvironmentObject private var serverController: BackgroundServerController
+#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
+#endif
 
   /// An environment value that provides a closure to open new windows.
   @Environment(\.openWindow) private var openWindow
@@ -136,7 +138,9 @@ struct ModeSelectionView: View {
         .buttonStyle(.borderedProminent)
       }
 
+#if !BORGVR_DISABLE_ASSISTANT
       VoiceAgentButton(agent: voiceAgent)
+#endif
 
       // Footer
       HStack(spacing: 5) {

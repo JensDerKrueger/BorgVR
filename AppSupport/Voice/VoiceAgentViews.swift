@@ -206,6 +206,9 @@ struct VoiceAgentView: View {
       .padding()
       .navigationTitle(voiceAgentText("AI Assistant"))
       .toolbar {
+        ToolbarItem(placement: .primaryAction) {
+          VoiceKnowledgeButton(agent: agent, iconOnly: true)
+        }
         ToolbarItem(placement: .cancellationAction) {
           Button(voiceAgentText("Close")) { speech.cancel(); dismiss() }
         }
@@ -289,6 +292,7 @@ struct VoiceAgentView: View {
       if let preview = agent.editStateDeletion { agent.resolveEditStateDeletion(id: preview.id, accepted: false) }
       if let preview = agent.volumeEditApproval { agent.resolveVolumeEditApproval(id: preview.id, accepted: false) }
       if let selection = agent.fileSelection { agent.resolveFileSelection(id: selection.id, url: nil) }
+      agent.chatDidClose()
     }
     .onChange(of: settings.enabled) { _, enabled in if !enabled { dismiss() } }
   }
@@ -461,6 +465,8 @@ struct VoiceAgentSettingsView: View {
     VStack(alignment: .leading, spacing: 16) {
       Toggle(voiceAgentText("Enable AI assistant"), isOn: $settings.enabled)
       profileList
+      VoiceKnowledgeButton(agent: agent)
+        .buttonStyle(.bordered)
       Divider()
       DisclosureGroup(voiceAgentText("Assistant options")) {
         Toggle(voiceAgentText("Save and restore the assistant conversation"), isOn: $settings.savesConversation)

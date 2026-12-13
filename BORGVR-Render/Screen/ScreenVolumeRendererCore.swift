@@ -21,6 +21,9 @@ struct ScreenVolumeEncodedFrame {
   let drawable: CAMetalDrawable
   let interactionDepthTexture: MTLTexture
   let textureToClip: simd_float4x4
+#if !BORGVR_DISABLE_ASSISTANT
+  var renderPreview: RenderPreviewCapture.Encoded?
+#endif
 }
 
 @MainActor
@@ -230,6 +233,9 @@ final class ScreenVolumeRendererCore {
 
   func detach() {
     detached = true
+#if !BORGVR_DISABLE_ASSISTANT
+    appModel.renderPreviewCapture.invalidate()
+#endif
     // An in-progress worker retains its source and sandbox access until it returns.
     if !updatingDataset { clearDatasetResources(resetSharedState: false) }
   }
@@ -388,7 +394,7 @@ final class ScreenVolumeRendererCore {
       annotations: frame.annotations,
       measurementsVisible: frameState.measurementsVisible
     )
-    return ScreenVolumeEncodedFrame(
+    let encodedFrame = ScreenVolumeEncodedFrame(
       datasetKey: loadedDatasetKey,
       requestID: requestID,
       renderedVolume: renderedVolume,
@@ -397,10 +403,24 @@ final class ScreenVolumeRendererCore {
       interactionDepthTexture: interactionDepthTexture,
       textureToClip: currentTextureToClip
     )
+#if !BORGVR_DISABLE_ASSISTANT
+    var previewFrame = encodedFrame
+    previewFrame.renderPreview = appModel.renderPreviewCapture.encode(from: drawable.texture, on: commandBuffer,
+      pagingComplete: screenshotPagingComplete && renderedVolume)
+    return previewFrame
+#else
+    return encodedFrame
+#endif
   }
 
   func completeFrame(_ frame: ScreenVolumeEncodedFrame) -> Int {
     screenshotPagingComplete = false
+#if !BORGVR_DISABLE_ASSISTANT
+    defer {
+      appModel.renderPreviewCapture.complete(frame.renderPreview,
+        succeeded: frame.commandBuffer.status == .completed, pagingComplete: screenshotPagingComplete)
+    }
+#endif
     guard isCurrentDatasetRequest(frame.requestID),
           loadedDatasetRequestID == frame.requestID,
           frame.commandBuffer.status == .completed else { return 0 }

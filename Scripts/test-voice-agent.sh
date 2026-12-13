@@ -11,9 +11,16 @@ xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
   "$ROOT/AppSupport/Voice/VoiceAgentAnnotationPolicy.swift" \
   "$ROOT/Tests/VoiceAgentPolicyTests.swift" -o "$TEMP/policy-tests"
 "$TEMP/policy-tests"
+PREVIEW="$ROOT/BORGVR-Render/Preview"
+xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
+  "$PREVIEW/RenderPreview.swift" "$PREVIEW/RenderOperationTiming.swift" \
+  "$ROOT/Tests/RenderPreviewTests.swift" -o "$TEMP/render-preview-tests"
+"$TEMP/render-preview-tests"
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
   "$ROOT/AppSupport/Voice/VoiceAgentProtocol.swift" "$ROOT/AppSupport/Voice/VoiceAgentAnnotationPolicy.swift" \
-  "$ROOT/AppSupport/Voice/BorgVRAssistantCore.swift" "$ROOT/AppSupport/Voice/VoiceAgentModelClient.swift" \
+  "$ROOT/AppSupport/Voice/BorgVRAssistantCore.swift" "$ROOT/AppSupport/Voice/BorgVRVoicePreview.swift" \
+  "$PREVIEW/RenderPreview.swift" "$PREVIEW/RenderOperationTiming.swift" \
+  "$ROOT/AppSupport/Voice/VoiceAgentModelClient.swift" \
   "$ROOT/Tests/AssistantCoreTests.swift" -o "$TEMP/assistant-core-tests"
 "$TEMP/assistant-core-tests" "$ROOT/AppSupport/Voice/assistant-knowledge.json"
 if [ "$#" -eq 0 ]; then

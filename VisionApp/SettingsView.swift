@@ -41,13 +41,17 @@ private enum VisionSettingsPage: String, CaseIterable, Identifiable {
   case importSettings
   case sharePlay
   case mcp
+#if !BORGVR_DISABLE_ASSISTANT
   case voiceAgent
+#endif
 
   var id: String { rawValue }
 
   var title: LocalizedStringKey {
     switch self {
+#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent: LocalizedStringKey(voiceAgentText("AI Assistant"))
+#endif
       case .general: "settings_tab_general"
       case .interface: "User Interface"
       case .rendering: "settings_tab_rendering"
@@ -63,7 +67,9 @@ private enum VisionSettingsPage: String, CaseIterable, Identifiable {
 
   var systemImage: String {
     switch self {
+#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent: "mic"
+#endif
       case .general: "gearshape"
       case .interface: "slider.horizontal.3"
       case .rendering: "paintpalette"
@@ -85,7 +91,9 @@ struct SettingsView: View {
   @EnvironmentObject var storedAppModel: StoredAppModel
   @EnvironmentObject private var updateChecker: AppStoreUpdateChecker
   @EnvironmentObject private var mcpController: BorgVRMCPServerController
+#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
+#endif
 
   // Temporary state for input validation
   @State private var tempPixelError: String = ""
@@ -719,9 +727,11 @@ struct SettingsView: View {
         }
           }
 
+#if !BORGVR_DISABLE_ASSISTANT
           if selectedSettingsPage == .voiceAgent {
             Form { Section(voiceAgentText("AI Assistant")) { VoiceAgentSettingsView(agent: voiceAgent) } }
           }
+#endif
 
           if selectedSettingsPage == .mcp {
         Form {

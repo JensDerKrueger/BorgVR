@@ -157,6 +157,21 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     #endif
   }
 
+  func captureSweepPreview(maxWidth: Int, previous: (any AssistantPreviewFrame)?) async throws -> (any AssistantPreviewFrame)? {
+    let reference = (previous as? BorgVRVoicePreview)?.image.frame
+    let frame: RenderPreviewFrame?
+    #if os(visionOS)
+    frame = try await (service as? VisionBorgVRCommandService)?.captureRenderPreview(maxWidth: maxWidth, previous: reference)
+    #else
+    frame = try await (service as? BorgVRScreenCommandService)?.captureRenderPreview(maxWidth: maxWidth, previous: reference)
+    #endif
+    return frame.map { BorgVRVoicePreview(image: .raw($0)) }
+  }
+
+  func decodeSweepPreview(_ png: Data) -> (any AssistantPreviewFrame)? {
+    RenderPreviewImage.decodePNG(png).map { BorgVRVoicePreview(image: $0) }
+  }
+
   func executeTool(name: String, arguments: [String: Any], validateContext: @escaping () throws -> Void) async throws -> [String: Any] {
     try validateContext()
     switch name {

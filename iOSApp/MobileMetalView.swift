@@ -48,6 +48,7 @@ struct MobileMetalView: UIViewRepresentable {
     let view = MTKView()
     view.device = MTLCreateSystemDefaultDevice()
     view.colorPixelFormat = .bgra8Unorm_srgb
+    view.framebufferOnly = false
     view.depthStencilPixelFormat = .depth32Float
     view.clearDepth = 0
     view.isOpaque = false

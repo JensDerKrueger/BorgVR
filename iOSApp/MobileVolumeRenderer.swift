@@ -41,6 +41,9 @@ final class MobileVolumeRenderer: NSObject, MTKViewDelegate, UIGestureRecognizer
 
   func attach(to view: MTKView) {
     core.attach(to: view)
+#if !BORGVR_DISABLE_ASSISTANT
+    appModel.wakeRenderPreview = { [weak view] in view?.draw() }
+#endif
     installInteractionGestures(on: view)
     appModel.renderScreenshotHandler = { [weak self, weak view] id, requestedURL, _, maxWidth, completion in
       Task { @MainActor in

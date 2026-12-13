@@ -71,7 +71,9 @@ struct RenderView: View {
   @EnvironmentObject private var serverController: BackgroundServerController
   @EnvironmentObject private var sharePlay: SharePlayCoordinator
   @EnvironmentObject private var session: ScreenBorgVRSession
+#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
+#endif
 
   @State private var presentedSheet: RenderSheet?
   @State private var showRenderControls = true
@@ -534,7 +536,9 @@ struct RenderView: View {
         }
 
         VolumeEditSynchronizationStatus(model: appModel.volumeBrush)
+#if !BORGVR_DISABLE_ASSISTANT
         VoiceAgentButton(agent: voiceAgent)
+#endif
         interactionModePicker(compact: usesCompactInteractionModeLabels)
         .onChange(of: appModel.interactionMode) { _, mode in
           appModel.volumeBrush.context.finish(source: "touch")

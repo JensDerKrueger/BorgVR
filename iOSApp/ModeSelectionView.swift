@@ -7,7 +7,9 @@ struct ModeSelectionView: View {
   @EnvironmentObject private var appModel: AppModel
   @EnvironmentObject private var appSettings: AppSettings
   @EnvironmentObject private var serverController: BackgroundServerController
+#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
+#endif
   @State private var showingAbout = false
 
   var body: some View {
@@ -172,7 +174,9 @@ struct ModeSelectionView: View {
       }
       .buttonStyle(.bordered)
 
+#if !BORGVR_DISABLE_ASSISTANT
       VoiceAgentButton(agent: voiceAgent, fullWidth: true)
+#endif
     }
     .controlSize(.large)
   }

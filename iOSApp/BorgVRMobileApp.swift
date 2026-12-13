@@ -10,7 +10,9 @@ struct BorgVRMobileApp: App {
   @StateObject private var serverController: BackgroundServerController
   @StateObject private var updateChecker: AppStoreUpdateChecker
   @StateObject private var mcpController: BorgVRMCPServerController
+#if !BORGVR_DISABLE_ASSISTANT
   @StateObject private var voiceAgent = VoiceAgentController()
+#endif
   @StateObject private var session: ScreenBorgVRSession
   @AppStorage("sharePlayDisplayNameOnboardingCompleted")
   private var sharePlayDisplayNameOnboardingCompleted = false
@@ -63,6 +65,9 @@ struct BorgVRMobileApp: App {
     WindowGroup {
       ContentView()
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+#if !BORGVR_DISABLE_ASSISTANT
+          voiceAgent.applicationWillTerminate()
+#endif
           saveOpenDatasetState()
         }
         .volumeEditSelectionDialog(model: appModel.volumeBrush)
@@ -108,11 +113,13 @@ struct BorgVRMobileApp: App {
         .environmentObject(serverController)
         .environmentObject(updateChecker)
         .environmentObject(mcpController)
-        .environmentObject(voiceAgent)
         .environmentObject(session)
+#if !BORGVR_DISABLE_ASSISTANT
+        .environmentObject(voiceAgent)
         .sheet(isPresented: $voiceAgent.isPresented) {
           VoiceAgentView(agent: voiceAgent)
         }
+#endif
         .onAppear {
           settingsFiles.applySettings = { operation in try session.mutateSettings { try operation() } }
           presentSharePlayDisplayNameOnboardingIfNeeded()
@@ -166,7 +173,9 @@ struct BorgVRMobileApp: App {
           serverController.restartIfRunning(using: appSettings)
         }
         .onChange(of: appSettings.enableMCPServer) { _, _ in applyMCPConfiguration() }
+#if !BORGVR_DISABLE_ASSISTANT
         .onChange(of: appModel.datasetSessionState) { _, _ in voiceAgent.invalidateContext() }
+#endif
         .onChange(of: appSettings.mcpServerPort) { _, _ in applyMCPConfiguration() }
         .onChange(of: appSettings.mcpAllowRemoteConnections) { _, _ in applyMCPConfiguration() }
         .onChange(of: appSettings.mcpAccessToken) { _, _ in applyMCPConfiguration() }
@@ -189,7 +198,9 @@ struct BorgVRMobileApp: App {
     .onChange(of: scenePhase, initial: true) { _, phase in
       BorgVRVolumeEditGPUAvailability.setApplicationActive(phase == .active)
       if phase == .background {
+#if !BORGVR_DISABLE_ASSISTANT
         voiceAgent.disconnect()
+#endif
         saveOpenDatasetState()
       }
     }
@@ -210,6 +221,7 @@ struct BorgVRMobileApp: App {
       }
     )
     mcpController.configure(commandService: service, logger: appModel.logger)
+#if !BORGVR_DISABLE_ASSISTANT
     voiceAgent.configure(service: service, isReady: {
       !appModel.volumeBrush.isOpeningState && !appModel.volumeBrush.isRestoringPersonalState &&
         !appModel.volumeBrush.isWaitingForSharedState
@@ -228,6 +240,7 @@ struct BorgVRMobileApp: App {
         default: return nil
       }
     }
+#endif
     applyMCPConfiguration()
   }
 

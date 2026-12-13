@@ -56,6 +56,13 @@ struct VoiceAgentPolicyTests {
               "TF preview size or endpoints changed")
     _ = try VoiceAgentPolicy.encoded(preview, limit: VoiceAgentPolicy.maximumResultBytes)
     try check(rows.count == 65536, "TF preview changed the original table")
+    let ramp = VoiceAgentPreviewOpacity(.smoothstep, low: 0.25, high: 0.75)!
+    let colored = ramp.samples(count: 5, rainbow: true, tint: SIMD3(204, 102, 51))
+    try check(colored == [SIMD4(0, 0, 0, 0), SIMD4(0, 0, 0, 0), SIMD4(102, 51, 26, 128),
+                          SIMD4(204, 102, 51, 255), SIMD4(204, 102, 51, 255)],
+              "The tint did not use the same smooth ramp as opacity or retained the rainbow palette")
+    try check(ramp.samples(count: 5, rainbow: false, tint: SIMD3(repeating: 255)) == ramp.samples(count: 5, rainbow: false),
+              "The default white tint changed the grayscale preview")
     try check(VoiceAgentPolicy.allowed.contains("open_dataset") && VoiceAgentPolicy.reads.contains("search_datasets") &&
               VoiceAgentPolicy.allowed.contains("edit_volume") && !VoiceAgentPolicy.reads.contains("edit_volume") &&
               VoiceAgentPolicy.reads.contains("wait_volume_edits") &&
@@ -140,6 +147,10 @@ struct VoiceAgentPolicyTests {
               "Confirmed changes were confused with uncertain completion")
     try check(VoiceAgentPolicy.failure(code: "context_limit", changesApplied: true, completionUncertain: true) == .completionUncertain,
               "An uncertain final mutation must take precedence over earlier confirmed changes")
+    try check(VoiceAgentPolicy.transportFailure(URLError(.timedOut), changesApplied: true) == .changesAppliedModelRequestTimedOut &&
+              VoiceAgentPolicy.transportFailure(URLError(.timedOut), changesApplied: false) == .modelRequestTimedOut &&
+              VoiceAgentPolicy.transportFailure(URLError(.notConnectedToInternet), changesApplied: true) == .connection,
+              "Timeouts were confused with connection failures or lost the confirmed changes")
     for value in [Double.nan, Double.infinity, -Double.infinity] {
       try check(VoiceAgentSpeechRate.normalized(value) == 1, "Invalid speech rate changed the default")
     }

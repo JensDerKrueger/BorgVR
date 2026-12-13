@@ -274,17 +274,10 @@ final class VoiceAgentSettings: ObservableObject {
     defaults.set(data, forKey: "assistant.knowledgePack")
   }
 
-  func knowledge() throws -> AssistantKnowledge {
-    if let customKnowledge {
-      do { return try AssistantKnowledge.load(customKnowledge) }
-      catch { throw AssistantRunFailure.knowledgeInvalid }
-    }
-    guard let url = Bundle.main.url(forResource: "assistant-knowledge", withExtension: "json") else {
-      throw AssistantRunFailure.knowledgeMissing
-    }
-    do { return try AssistantKnowledge.load(Data(contentsOf: url)) }
-    catch { throw AssistantRunFailure.knowledgeInvalid }
-  }
+  static let bundledKnowledge = Bundle.main.url(forResource: "assistant-knowledge", withExtension: "json")
+    .flatMap { try? Data(contentsOf: $0) }
+
+  var knowledgeData: Data? { customKnowledge ?? Self.bundledKnowledge }
 
   private func changeArchiveOwner() {
     archiveOwnerID = UUID()

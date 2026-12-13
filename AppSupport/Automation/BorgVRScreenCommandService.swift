@@ -309,7 +309,9 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
   func waitUntilRendered(after frame: UInt64, timeout: TimeInterval) async throws {
     let appModel = session.runtimeState
     let clock = ContinuousClock()
-    let deadline = clock.now + .seconds(timeout)
+    let start = clock.now
+    let deadline = start + .seconds(timeout)
+    defer { RenderOperationTiming.current?.record(.frameWait, duration: start.duration(to: clock.now)) }
     while appModel.completedRenderFrameCount <= frame ||
           appModel.lastCompletedFrameDatasetKey != appModel.activeDatasetRenderKey {
       if clock.now >= deadline { throw BorgVRMCPCommandError.timeout }
@@ -367,6 +369,14 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
     }
   }
 
+#if !BORGVR_DISABLE_ASSISTANT
+  func captureRenderPreview(maxWidth: Int, previous: RenderPreviewFrame?) async throws -> RenderPreviewFrame? {
+    let model = session.runtimeState
+    guard let wake = model.wakeRenderPreview else { return nil }
+    return try await model.renderPreviewCapture.next(maxWidth: maxWidth, previous: previous, wake: wake)
+  }
+#endif
+
   func captureScreenshot(includeAlpha: Bool, maxWidth: Int?) async throws -> BorgVRMCPImage {
     if !BorgVRCommandExecutionContext.executingAction {
       return try await session.performAction(.captureScreenshot(path: nil, includeAlpha: includeAlpha, maxWidth: maxWidth), source: .mcp) {
@@ -401,22 +411,24 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
       Task { @MainActor in appModel.cancelRenderScreenshot(id: requestID, error: CancellationError()) }
     }
     try Task.checkCancellation()
-    let data = try Data(contentsOf: url)
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let width = properties[kCGImagePropertyPixelWidth] as? Int,
-          let height = properties[kCGImagePropertyPixelHeight] as? Int else {
-      throw BorgVRMCPCommandError.screenshotUnavailable
+    return try RenderOperationTiming.measure(.pngRead) {
+      let data = try Data(contentsOf: url)
+      guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+        throw BorgVRMCPCommandError.screenshotUnavailable
+      }
+      let capture = appModel.screenshotCache.lookup(requestID)
+      let image = BorgVRMCPImage(
+        pngData: data,
+        width: width,
+        height: height,
+        renderedFrame: capture?.renderedFrame ?? appModel.completedRenderFrameCount,
+        screenshotID: capture == nil ? nil : requestID
+      )
+      return includeAlpha ? image : try image.composited(over: session.settingsState.resolvedAutomationBackground)
     }
-    let capture = appModel.screenshotCache.lookup(requestID)
-    let image = BorgVRMCPImage(
-      pngData: data,
-      width: width,
-      height: height,
-      renderedFrame: capture?.renderedFrame ?? appModel.completedRenderFrameCount,
-      screenshotID: capture == nil ? nil : requestID
-    )
-    return includeAlpha ? image : try image.composited(over: session.settingsState.resolvedAutomationBackground)
   }
 
   func screenshotPositions(id: UUID) -> BorgVRScreenshotPositions? {

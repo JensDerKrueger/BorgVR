@@ -5,4 +5,4 @@ Xcode: Manage Devices -> + -> Pair Nearby devices -> Vision Pro
 
 Reboot Vision Pro
 
-Einstellungen -> Datenschutz und Sicherheit -> Entwicklermodus
+Einstellungen  -> Datenschutz und Sicherheit -> Entwicklermodus

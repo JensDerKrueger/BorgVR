@@ -43,6 +43,20 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
     let value: BORGVRDatasetProtocol
   }
 
+  private struct ScreenshotWaitTiming {
+    let id: UUID
+    let timing: RenderOperationTiming
+    var pagingBlocked: Bool
+    var previous = ContinuousClock.now
+
+    @MainActor mutating func advance(pagingBlocked: Bool) {
+      let now = ContinuousClock.now
+      timing.record(self.pagingBlocked ? .paging : .frameWait, duration: previous.duration(to: now))
+      previous = now
+      self.pagingBlocked = pagingBlocked
+    }
+  }
+
   private weak var view: MTKView?
   private let appModel: AppModel
   private let appSettings: AppSettings
@@ -53,6 +67,7 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
   private let core: ScreenVolumeRendererCore
   private var frameInFlight = false
   private let screenshotRequests = ScreenScreenshotRequestQueue()
+  private var screenshotWaitTiming: ScreenshotWaitTiming?
 
   init(
     session: ScreenBorgVRSession,
@@ -85,6 +100,9 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
   func attach(to view: MTKView) {
     self.view = view
     core.attach(to: view)
+#if !BORGVR_DISABLE_ASSISTANT
+    appModel.wakeRenderPreview = { [weak view] in view?.draw() }
+#endif
     appModel.renderScreenshotHandler = { [weak self] id, url, accessURL, maxWidth, completion in
       Task { @MainActor in
         guard let self else {
@@ -207,6 +225,7 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
           self.sharePlay.datasetRendererDidLoad()
         }
         let missingBrickCount = self.core.completeFrame(frame)
+        self.screenshotWaitTiming?.advance(pagingBlocked: missingBrickCount > 0)
         self.appModel.recordCompletedRenderFrame(
           datasetKey: frame.datasetKey,
           missingBrickCount: missingBrickCount
@@ -285,6 +304,9 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
       completion(.failure(BorgVRMCPCommandError.screenshotUnavailable))
       return
     }
+    if let timing = RenderOperationTiming.current {
+      screenshotWaitTiming = .init(id: id, timing: timing, pagingBlocked: appModel.lastMissingBrickCount > 0)
+    }
     appModel.screenshotCache.begin(id)
     guard let view else {
       cancelScreenshot(id: id, error: AppModelError.rendererUnavailable)
@@ -355,15 +377,26 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
   private func finishScreenshotCapture(_ capture: ScreenshotCapture?) {
     guard let capture,
           let request = screenshotRequests.complete(id: capture.id) else { return }
-    defer {
-      storedAppModel.stopAccessingDataDirectory(request.accessURL)
+    let timing = screenshotWaitTiming?.id == capture.id ? screenshotWaitTiming?.timing : nil
+    if let timing {
+      timing.completedScreenshotWaits += 1
+      screenshotWaitTiming = nil
     }
+    defer { storedAppModel.stopAccessingDataDirectory(request.accessURL) }
 
     do {
-      let png = try MetalScreenshotEncoder.pngData(from: capture.readback.color, maxWidth: request.maxWidth)
-      try png.write(to: request.url, options: .atomic)
-      if let positions = capture.readback.positionReadback?.positions() {
-        appModel.screenshotCache.store(positions, id: request.id, renderedFrame: appModel.completedRenderFrameCount)
+      try RenderOperationTiming.local.withValue(timing) {
+        let png = try RenderOperationTiming.measure(.pngEncode) {
+          try MetalScreenshotEncoder.pngData(from: capture.readback.color, maxWidth: request.maxWidth)
+        }
+        try RenderOperationTiming.measure(.pngWrite) {
+          try png.write(to: request.url, options: .atomic)
+        }
+        RenderOperationTiming.measure(.positions) {
+          if let positions = capture.readback.positionReadback?.positions() {
+            appModel.screenshotCache.store(positions, id: request.id, renderedFrame: appModel.completedRenderFrameCount)
+          }
+        }
       }
       appModel.logger.info(
         String(
@@ -385,17 +418,20 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
 
   private func finishScreenshotRequest(id: UUID, result: Result<URL, Error>) {
     guard let request = screenshotRequests.complete(id: id) else { return }
+    if screenshotWaitTiming?.id == id { screenshotWaitTiming = nil }
     storedAppModel.stopAccessingDataDirectory(request.accessURL)
     request.completion(result)
   }
 
   private func cancelScreenshot(id: UUID, error: Error) {
     guard let request = screenshotRequests.cancel(id: id) else { return }
+    if screenshotWaitTiming?.id == id { screenshotWaitTiming = nil }
     storedAppModel.stopAccessingDataDirectory(request.accessURL)
     request.completion(.failure(error))
   }
 
   private func cancelAllScreenshots(error: Error) {
+    screenshotWaitTiming = nil
     for request in screenshotRequests.cancelAll() {
       storedAppModel.stopAccessingDataDirectory(request.accessURL)
       request.completion(.failure(error))

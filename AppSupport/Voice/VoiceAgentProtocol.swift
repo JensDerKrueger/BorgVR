@@ -32,6 +32,7 @@ enum VoiceAgentError: LocalizedError, Equatable {
   case configuration, protocolViolation, contextChanged, timedOut, imageTooLarge
   case permissions, speechUnavailable, connection, commandFailed
   case modelDeclined
+  case modelRequestTimedOut, changesAppliedModelRequestTimedOut
   case contextLimit, changesAppliedContextLimit, changesAppliedVerificationFailed, completionUncertain
 
   var errorDescription: String? {
@@ -47,6 +48,8 @@ enum VoiceAgentError: LocalizedError, Equatable {
       case .connection: key = "The agent connection failed. Check the server, token, certificate and network access."
       case .commandFailed: key = "The command could not be completed. Inspect the visualization before continuing."
       case .modelDeclined: key = "The model declined this request. No further action was taken."
+      case .modelRequestTimedOut: key = "The model server did not respond in time. No changes were confirmed."
+      case .changesAppliedModelRequestTimedOut: key = "The model server did not respond in time. Earlier changes were kept, but the final check could not be completed."
       case .contextLimit: key = "The request exceeds the AI model's context. Start a new conversation or shorten the request."
       case .changesAppliedContextLimit: key = "Changes were applied, but the AI model's context was exhausted before the final check. Inspect the visualization and start a new conversation."
       case .changesAppliedVerificationFailed: key = "Changes were applied, but the final check could not be completed. Inspect the visualization before continuing."
@@ -127,6 +130,11 @@ struct VoiceAgentEndpoint: Equatable {
 
 enum VoiceAgentPolicy {
   static let commandHistoryTool = "get_command_history"
+  static func transportFailure(_ error: URLError, changesApplied: Bool) -> VoiceAgentError {
+    guard error.code == .timedOut else { return .connection }
+    return changesApplied ? .changesAppliedModelRequestTimedOut : .modelRequestTimedOut
+  }
+
   static func failure(code: String?, changesApplied: Bool, completionUncertain: Bool) -> VoiceAgentError {
     if completionUncertain { return .completionUncertain }
     if code == "context_limit" { return changesApplied ? .changesAppliedContextLimit : .contextLimit }
@@ -444,13 +452,14 @@ struct VoiceAgentPreviewOpacity: Sendable {
     }
   }
 
-  func samples(count: Int, rainbow: Bool) -> [SIMD4<UInt8>] {
+  func samples(count: Int, rainbow: Bool, tint: SIMD3<UInt8>? = nil) -> [SIMD4<UInt8>] {
     guard count >= 2 else { return [] }
     return (0..<count).map { index in
       let x = Double(index) / Double(count - 1)
       let opacity = UInt8((alpha(at: Float(x)) * 255).rounded())
-      let gray = shape == .smoothstep ? opacity : UInt8((255 * x).rounded())
-      var sample = SIMD4<UInt8>(gray, gray, gray, opacity)
+      func ramp(_ value: UInt8) -> UInt8 { UInt8((UInt16(value) * UInt16(opacity) + 127) / 255) }
+      if let tint { return SIMD4(ramp(tint.x), ramp(tint.y), ramp(tint.z), opacity) }
+      var sample = SIMD4<UInt8>(repeating: opacity)
       if rainbow {
         let hue = 4 * (1 - x), sector = Int(hue)
         let f = UInt8((255 * (hue - Double(sector))).rounded())
@@ -462,7 +471,6 @@ struct VoiceAgentPreviewOpacity: Sendable {
           default: (sample.x, sample.y, sample.z) = (0, 0, 255)
         }
         if shape == .smoothstep {
-          func ramp(_ value: UInt8) -> UInt8 { UInt8((UInt16(value) * UInt16(opacity) + 127) / 255) }
           (sample.x, sample.y, sample.z) = (ramp(sample.x), ramp(sample.y), ramp(sample.z))
         }
       }
@@ -487,6 +495,20 @@ struct AssistantConversationState: Codable, Equatable {
     }
     guard !notes.isEmpty else { return nil }
     self.notes = notes
+  }
+
+  private static let standaloneToolReceipt = try? NSRegularExpression(
+    pattern: #"\A(?:tool result: |tool call |tool |command |operation )?`?([a-z][a-z0-9_.]*)`?:? (?:was )?(?:applied|completed|executed|succeeded)(?: successfully)?(?: \(source: assistant\)| by (?:the )?assistant)?(?:; visual result not yet verified)?\.?\z"#,
+    options: .caseInsensitive)
+
+  func withoutToolReceipts(operations: Set<String>) -> Self? {
+    // Only strip standalone receipts from prose; a note that includes a finding may still be useful.
+    guard let receipt = Self.standaloneToolReceipt else { return self }
+    return Self(notes.filter { note in
+      guard let match = receipt.firstMatch(in: note, range: NSRange(note.startIndex..., in: note)),
+            let operation = Range(match.range(at: 1), in: note) else { return true }
+      return !operations.contains(note[operation].lowercased())
+    })
   }
 }
 
@@ -545,7 +567,7 @@ struct VoiceAgentCommandHistory<Scope: Equatable & Codable>: Codable {
 
   mutating func append(scope: Scope, tool: String, arguments: [String: Any], result: [String: Any]) {
     guard tool != VoiceAgentPolicy.commandHistoryTool, result["not_applied"] as? Bool != true,
-          result["ok"] as? Bool != false, result["error"] == nil,
+          result["ok"] as? Bool != false, result["changed"] as? Bool != false, result["error"] == nil,
           let inputs = try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys]),
           let output = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
           inputs.count <= VoiceAgentPolicy.maximumResultBytes, output.count <= VoiceAgentPolicy.maximumResultBytes

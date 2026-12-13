@@ -86,6 +86,9 @@ class RuntimeAppModel {
   /// The dedicated task that owns the compositor render loop.
   var renderTask: Task<Void, Never>?
   @ObservationIgnored let mcpRenderBridge = VisionMCPRenderBridge()
+#if !BORGVR_DISABLE_ASSISTANT
+  @ObservationIgnored let renderPreviewCapture = RenderPreviewCapture()
+#endif
 
   /**
    Requests an orderly render-loop shutdown and returns the task so callers can
@@ -378,7 +381,12 @@ class RuntimeAppModel {
   private(set) var datasetSessionState = DatasetSessionState.inactive {
     didSet {
       guard oldValue != datasetSessionState else { return }
-      if case .rendering = datasetSessionState {} else { mcpRenderBridge.invalidateScreenshot() }
+      if case .rendering = datasetSessionState {} else {
+        mcpRenderBridge.invalidateScreenshot()
+#if !BORGVR_DISABLE_ASSISTANT
+        renderPreviewCapture.invalidate()
+#endif
+      }
       logger.dev(
         "Dataset session: \(oldValue.logDescription) -> \(datasetSessionState.logDescription)"
       )

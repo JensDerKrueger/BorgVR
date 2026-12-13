@@ -1,0 +1,339 @@
+import SwiftUI
+
+@MainActor
+struct KnowledgeInspector: View {
+  @ObservedObject var session: KnowledgeEditorSession
+  let document: KnowledgeDocument
+  let selection: EditorSelection
+  let operations: KnowledgeOperations?
+  let activity: KnowledgeActivity?
+  let select: (EditorSelection) -> Void
+  let remove: () -> Void
+  @State private var confirmsRemoval = false
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        switch selection {
+          case .node(let id):
+            if let node = document.node(id) { nodeInspector(node) }
+          case .rule(let id):
+            if let rule = document.rule(id) { ruleInspector(rule) }
+        }
+      }
+      .padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .confirmationDialog(ke("Delete selected item?"), isPresented: $confirmsRemoval) {
+      Button(ke("Delete"), role: .destructive) {
+        session.edit { doc in
+          switch selection {
+            case .node(let id): doc.removeNode(id)
+            case .rule(let id): doc.removeRule(id)
+          }
+        }
+        remove()
+      }
+      Button(ke("Cancel"), role: .cancel) {}
+    }
+  }
+
+  private func nodeInspector(_ node: KnowledgeNode) -> some View {
+    let parents = document.parents(of: node.id)
+    let candidates = document.nodes.filter {
+      node.kind.childKinds.contains($0.kind) && !node.children.contains($0.id) &&
+        ($0.kind != .method || document.parents(of: $0.id).isEmpty)
+    }
+    return Group {
+      identity(node.id, subtitle: node.kind.title, icon: node.kind.icon, active: activity?.contains(node.id) == true,
+               canDelete: node.id != document.rootID) { id in
+        try session.edit { try $0.renameNode(node.id, to: id) }
+        select(.node(id))
+      }
+      multiline("Description", text: nodeValue(node, \.description))
+      if !parents.isEmpty {
+        section("Parent nodes") {
+          ForEach(parents) { parent in linkRow(parent.id, icon: parent.kind.icon) { select(.node(parent.id)) } }
+        }
+      }
+      if node.kind.acceptsOperations {
+        let suggestions = (node.kind == .observe || node.kind == .verify)
+          ? operations?.observations.union(document.workflowIDs) : operations?.changes
+        TokenEditor(title: "Operations", values: nodeValue(node, \.operations), suggestions: suggestions)
+      }
+      if node.kind == .method {
+        TokenEditor(title: "Method names", values: nodeValue(node, \.methodNames))
+      }
+      if !node.kind.childKinds.isEmpty {
+        section("Child nodes") {
+          linkedItems(nodeValue(node, \.children), icon: { document.node($0)?.kind.icon ?? "questionmark.circle" },
+                      select: { select(.node($0)) })
+          HStack {
+            IdentifierButton(title: "Add child", icon: "plus", choices: node.kind.childKinds) { id, kind in
+              guard let kind else { return }
+              try session.edit { try $0.addNode(id: id, kind: kind, parent: node.id) }
+              select(.node(id))
+            }
+            if !candidates.isEmpty {
+              Menu {
+                ForEach(candidates) { target in
+                  Button(target.id) { try? session.edit { try $0.link(target.id, to: node.id) } }
+                }
+              } label: { Label(ke("Link existing"), systemImage: "link") }
+            }
+          }
+        }
+      }
+      if node.kind.acceptsRules {
+        let candidates = document.rules.filter { !node.ruleIDs.contains($0.id) }
+        section("Expert rules") {
+          linkedItems(nodeValue(node, \.ruleIDs), icon: {
+            activity?.ruleIDs.contains($0) == true ? "record.circle" : "text.alignleft"
+          }, select: { select(.rule($0)) }, canReorder: false)
+          HStack {
+            IdentifierButton(title: "Add rule", icon: "plus") { id, _ in
+              try session.edit { try $0.addRule(id: id, to: node.id) }
+              select(.rule(id))
+            }
+            if !candidates.isEmpty {
+              Menu {
+                ForEach(candidates) { rule in
+                  Button(rule.id) { nodeValue(node, \.ruleIDs).wrappedValue.append(rule.id) }
+                }
+              } label: { Label(ke("Link existing"), systemImage: "link") }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func ruleInspector(_ rule: KnowledgeRule) -> some View {
+    let linked = document.nodes(using: rule.id)
+    let candidates = document.nodes.filter { $0.kind.acceptsRules && !$0.ruleIDs.contains(rule.id) }
+    let scope = linked.isEmpty ? (rule.operations.isEmpty ? "General rule" : "Operation rule") : "Linked rule"
+    let suggestions = operations.map { $0.observations.union($0.changes).union(document.workflowIDs) }
+    return Group {
+      identity(rule.id, subtitle: ke(scope), icon: "text.alignleft", active: activity?.ruleIDs.contains(rule.id) == true,
+               canDelete: true) { id in
+        try session.edit { try $0.renameRule(rule.id, to: id) }
+        select(.rule(id))
+      }
+      multiline("Rule text", text: ruleValue(rule, \.text), height: 176)
+      TokenEditor(title: "Operations", values: ruleValue(rule, \.operations), suggestions: suggestions)
+      section("Linked nodes") {
+        ForEach(linked) { node in
+          HStack {
+            linkRow(node.id, icon: node.kind.icon) { select(.node(node.id)) }
+            actionButton("minus.circle", "Remove link") {
+              nodeValue(node, \.ruleIDs).wrappedValue.removeAll { $0 == rule.id }
+            }
+          }
+        }
+        if !candidates.isEmpty {
+          Menu {
+            ForEach(candidates) { node in
+              Button(node.id) { nodeValue(node, \.ruleIDs).wrappedValue.append(rule.id) }
+            }
+          } label: { Label(ke("Link existing"), systemImage: "link") }
+        }
+      }
+    }
+  }
+
+  private func identity(_ id: String, subtitle: String, icon: String, active: Bool, canDelete: Bool,
+                        rename: @escaping (String) throws -> Void) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      HStack {
+        Label(subtitle, systemImage: active ? "record.circle" : icon)
+          .foregroundStyle(active ? Color.teal : Color.secondary)
+          .font(.caption.weight(.semibold))
+        Spacer()
+        IdentifierButton(title: "Rename identifier", icon: "pencil", initial: id, iconOnly: true) { name, _ in try rename(name) }
+        if canDelete { actionButton("trash", "Delete") { confirmsRemoval = true } }
+      }
+      Text(verbatim: id).font(.system(.headline, design: .monospaced)).textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .lineLimit(2)
+    }
+  }
+
+  private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Divider()
+      Text(ke(title)).font(.subheadline.weight(.semibold))
+      content()
+    }
+  }
+
+  private func multiline(_ title: String, text: Binding<String>, height: CGFloat = 120) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(ke(title)).font(.subheadline.weight(.semibold))
+      TextEditor(text: text).font(.callout)
+        .frame(minHeight: height)
+        .padding(4)
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.28)) }
+        .accessibilityLabel(ke(title))
+    }
+  }
+
+  private func linkedItems(_ items: Binding<[String]>, icon: @escaping (String) -> String, select: @escaping (String) -> Void,
+                           canReorder: Bool = true) -> some View {
+    ForEach(Array(items.wrappedValue.enumerated()), id: \.offset) { index, id in
+      HStack(spacing: 7) {
+        linkRow(id, icon: icon(id)) { select(id) }
+        if canReorder && items.wrappedValue.count > 1 {
+          actionButton("arrow.up", "Move up") { move(items, from: index, to: index - 1) }.disabled(index == 0)
+          actionButton("arrow.down", "Move down") { move(items, from: index, to: index + 1) }.disabled(index == items.wrappedValue.count - 1)
+        }
+        actionButton("minus.circle", "Remove link") {
+          if items.wrappedValue.indices.contains(index) { items.wrappedValue.remove(at: index) }
+        }
+      }
+    }
+  }
+
+  private func move(_ items: Binding<[String]>, from: Int, to: Int) {
+    guard items.wrappedValue.indices.contains(from), items.wrappedValue.indices.contains(to) else { return }
+    items.wrappedValue.swapAt(from, to)
+  }
+
+  private func linkRow(_ id: String, icon: String, select: @escaping () -> Void) -> some View {
+    Button(action: select) {
+      Label(id, systemImage: icon)
+        .font(.system(.caption, design: .monospaced))
+        .lineLimit(1).truncationMode(.middle)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(Color.accentColor)
+    .help(id)
+  }
+
+  private func nodeValue<T>(_ node: KnowledgeNode, _ path: WritableKeyPath<KnowledgeNode, T>) -> Binding<T> {
+    Binding(get: { session.document?.node(node.id)?[keyPath: path] ?? node[keyPath: path] }, set: { value in
+      session.edit { doc in
+        if let index = doc.nodes.firstIndex(where: { $0.id == node.id }) { doc.nodes[index][keyPath: path] = value }
+      }
+    })
+  }
+
+  private func ruleValue<T>(_ rule: KnowledgeRule, _ path: WritableKeyPath<KnowledgeRule, T>) -> Binding<T> {
+    Binding(get: { session.document?.rule(rule.id)?[keyPath: path] ?? rule[keyPath: path] }, set: { value in
+      session.edit { doc in
+        if let index = doc.rules.firstIndex(where: { $0.id == rule.id }) { doc.rules[index][keyPath: path] = value }
+      }
+    })
+  }
+}
+
+private func actionButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
+  Button(action: action) { Image(systemName: icon).frame(minWidth: 22, minHeight: 24) }
+    .buttonStyle(.plain).help(ke(title)).accessibilityLabel(ke(title))
+}
+
+struct IdentifierButton: View {
+  let title: String
+  let icon: String
+  var initial = ""
+  var choices: [NodeKind] = []
+  var iconOnly = false
+  let accept: (String, NodeKind?) throws -> Void
+
+  @State private var shown = false
+  @State private var text = ""
+  @State private var kind: NodeKind?
+  @State private var error: String?
+
+  var body: some View {
+    Button {
+      text = initial
+      kind = choices.first
+      error = nil
+      shown = true
+    } label: {
+      if iconOnly { Image(systemName: icon).frame(minWidth: 22, minHeight: 24) }
+      else { Label(ke(title), systemImage: icon).lineLimit(1) }
+    }
+    .help(ke(title))
+    .accessibilityLabel(ke(title))
+    .popover(isPresented: $shown, arrowEdge: .bottom) {
+      VStack(alignment: .leading, spacing: 12) {
+        Text(ke(title)).font(.headline)
+        if choices.count > 1 {
+          Picker(ke("Type"), selection: $kind) {
+            ForEach(choices, id: \.self) { Text($0.title).tag(Optional($0)) }
+          }
+        }
+        TextField(ke("Identifier"), text: $text).textFieldStyle(.roundedBorder).onSubmit(commit)
+          #if os(iOS) || os(visionOS)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          #endif
+        if let error { Text(verbatim: error).font(.caption).foregroundStyle(.red) }
+        HStack {
+          Button(ke("Cancel")) { shown = false }
+          Spacer()
+          Button(ke("Confirm"), action: commit).buttonStyle(.borderedProminent)
+            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }
+      .padding(16)
+      .frame(idealWidth: 300)
+    }
+  }
+
+  private func commit() {
+    do {
+      try accept(text.trimmingCharacters(in: .whitespacesAndNewlines), kind)
+      shown = false
+    } catch { self.error = error.localizedDescription }
+  }
+}
+
+private struct TokenEditor: View {
+  let title: String
+  @Binding var values: [String]
+  var suggestions: Set<String>?
+  @State private var entry = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(ke(title)).font(.subheadline.weight(.semibold))
+      ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+        HStack {
+          Text(verbatim: value).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+          Spacer(minLength: 4)
+          actionButton("minus.circle", "Remove") {
+            if values.indices.contains(index) { values.remove(at: index) }
+          }
+        }
+      }
+      HStack(spacing: 7) {
+        TextField(ke("Add value"), text: $entry).textFieldStyle(.roundedBorder)
+          #if os(iOS) || os(visionOS)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          #endif
+          .onSubmit { insert(entry) }
+        actionButton("plus.circle", "Add value") { insert(entry) }.disabled(entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        if let suggestions {
+          let available = suggestions.subtracting(values).sorted()
+          if !available.isEmpty {
+            Menu {
+              ForEach(available, id: \.self) { value in Button(value) { insert(value) } }
+            } label: { Image(systemName: "list.bullet") }
+            .help(ke("Choose operation")).accessibilityLabel(ke("Choose operation"))
+          }
+        }
+      }
+    }
+  }
+
+  private func insert(_ value: String) {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !values.contains(trimmed) else { return }
+    values.append(trimmed)
+    entry = ""
+  }
+}

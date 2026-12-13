@@ -254,11 +254,16 @@ struct MCPVisualizationTests {
     _ = try await tool("reset_state", ["scope": "all"])
     let samples = (0..<256).map { [$0, 255-$0, 32, $0] }
     let afterReset = try await tool("set_transfer_function", ["channel": 0, "samples": samples])
-    try expect(afterReset["isError"] as? Bool != true, "256-entry TF after reset failed: \(afterReset)")
+    try expect((afterReset["structuredContent"] as? [String: Any])?["changed"] as? Bool == true,
+      "256-entry TF after reset failed or reported no change")
     let afterResetTF = try service.transferFunction(channel: 0)
     try expect(afterResetTF.samples.count == TransferFunction1D.defaultEntryCount &&
       afterResetTF.samples.first == [0, 255, 32, 0] && afterResetTF.samples.last == [255, 0, 32, 255],
       "256-entry TF after reset did not resample/update correctly")
+    let repeated = try await tool("set_transfer_function", ["channel": 0, "samples": samples])
+    let unchangedTF = try service.transferFunction(channel: 0)
+    try expect((repeated["structuredContent"] as? [String: Any])?["changed"] as? Bool == false &&
+               unchangedTF == afterResetTF, "An identical resampled ramp was reported as a change")
     let rejected = try await tool("set_transfer_function", ["samples": [[true, 1, 2, 3]]])
     try expect(rejected["isError"] as? Bool == true, "Boolean RGBA entry accepted")
     _ = try await tool("set_transfer_function", ["channel": 1, "samples": [[255, 0, 32, 100]]])
@@ -267,10 +272,16 @@ struct MCPVisualizationTests {
     let componentTool = "set_transfer_function_component"
     let points = [[0.25, 0.0], [0.75, 1.0]]
     let componentResult = try await tool(componentTool, ["channel": 0, "component": 2, "points": points])
-    let componentReceipt = componentResult["structuredContent"] as? [String: Int]
+    let componentReceipt = componentResult["structuredContent"] as? [String: Any]
     let rampTF = try service.transferFunction(channel: 0)
-    try expect(componentReceipt == ["channel": 0, "component": 2, "pointCount": 2, "sampleCount": rampTF.samples.count],
+    try expect(componentReceipt?.count == 5 && componentReceipt?["channel"] as? Int == 0 &&
+      componentReceipt?["component"] as? Int == 2 && componentReceipt?["pointCount"] as? Int == 2 &&
+      componentReceipt?["sampleCount"] as? Int == rampTF.samples.count && componentReceipt?["changed"] as? Bool == true,
       "The component setter should return a compact receipt")
+    let repeatComponent = try await tool(componentTool, ["channel": 0, "component": 2, "points": points])
+    let unchangedRamp = try service.transferFunction(channel: 0)
+    try expect((repeatComponent["structuredContent"] as? [String: Any])?["changed"] as? Bool == false &&
+               unchangedRamp == rampTF, "An identical component write was reported as a change")
     try expect(rampTF.samples.count == afterResetTF.samples.count, "The component setter must keep full TF resolution")
     for (index, row) in rampTF.samples.enumerated() {
       let original = afterResetTF.samples[index]

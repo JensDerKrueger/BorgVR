@@ -858,7 +858,7 @@ extension BorgVRMCPCommandService {
   }
 
   @discardableResult
-  func setTransferFunctionComponent(channel: Int, component: Int, points: [[Double]]) throws -> Int {
+  func setTransferFunctionComponent(channel: Int, component: Int, points: [[Double]]) throws -> (sampleCount: Int, changed: Bool) {
     guard (0...3).contains(component), !points.isEmpty,
           points.count <= TransferFunction1D.maximumEntryCount else {
       throw BorgVRMCPCommandError.invalidArgument("Provide a component in 0...3 and 1...65536 control points.")
@@ -874,6 +874,7 @@ extension BorgVRMCPCommandService {
     var samples = try transferFunction(channel: channel).validatedSamples()
     let end = points.count - 1
     var upper = 1
+    var changed = false
     for index in samples.indices {
       let position = Double(index) / Double(max(1, samples.count - 1))
       let value: Double
@@ -887,10 +888,14 @@ extension BorgVRMCPCommandService {
         let weight = (position - a[0]) / (b[0] - a[0])
         value = a[1] + (b[1] - a[1]) * weight
       }
-      samples[index][component] = UInt8((value * 255).rounded())
+      let sample = UInt8((value * 255).rounded())
+      if samples[index][component] != sample {
+        samples[index][component] = sample
+        changed = true
+      }
     }
-    try setTransferFunction(.init(channel: channel, samples: samples))
-    return samples.count
+    if changed { try setTransferFunction(.init(channel: channel, samples: samples)) }
+    return (samples.count, changed)
   }
 
   func saveTransferFunction(channel: Int, to url: URL, overwrite: Bool = false) throws {

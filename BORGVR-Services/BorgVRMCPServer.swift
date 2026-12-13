@@ -563,8 +563,18 @@ final class BorgVRMCPToolRouter {
               } }) else {
           throw BorgVRMCPCommandError.invalidArgument("samples must contain 1...65536 RGBA rows of four integer bytes (0...255).")
         }
-        try service.setTransferFunction(.init(channel: channel, samples: rows.map { $0.map(\.uint8Value) }))
-        return structuredToolResult(try service.transferFunction(channel: channel))
+        let current = try service.transferFunction(channel: channel)
+        let proposed = BorgVRMCPTransferFunction(channel: channel, samples: rows.map { $0.map(\.uint8Value) })
+        let samples = try proposed.validatedSamples(count: current.samples.count)
+        let changed = samples != (try current.validatedSamples())
+        if changed { try service.setTransferFunction(.init(channel: channel, samples: samples)) }
+        let actual = changed ? try service.transferFunction(channel: channel) : current
+        struct Receipt: Encodable {
+          let channel: Int
+          let samples: [[UInt8]]
+          let changed: Bool
+        }
+        return structuredToolResult(Receipt(channel: channel, samples: actual.samples, changed: changed))
       case "set_transfer_function_component":
         guard arguments["channel"] != nil else {
           throw BorgVRMCPCommandError.invalidArgument("Provide a zero-based channel.")
@@ -577,10 +587,17 @@ final class BorgVRMCPToolRouter {
               rows.allSatisfy({ $0.count == 2 && $0.allSatisfy { CFGetTypeID($0) != CFBooleanGetTypeID() } }) else {
           throw BorgVRMCPCommandError.invalidArgument("Provide a component in 0...3 and [position, value] point pairs.")
         }
-        let count = try service.setTransferFunctionComponent(channel: channel, component: Int(component),
+        let result = try service.setTransferFunctionComponent(channel: channel, component: Int(component),
           points: rows.map { $0.map(\.doubleValue) })
-        return structuredToolResult(["channel": channel, "component": Int(component),
-          "pointCount": rows.count, "sampleCount": count])
+        struct Receipt: Encodable {
+          let channel: Int
+          let component: Int
+          let pointCount: Int
+          let sampleCount: Int
+          let changed: Bool
+        }
+        return structuredToolResult(Receipt(channel: channel, component: Int(component),
+          pointCount: rows.count, sampleCount: result.sampleCount, changed: result.changed))
       case "load_transfer_function":
         let channel = try channel(in: arguments)
         try service.loadTransferFunction(channel: channel, from: fileURL("input_path", in: arguments))

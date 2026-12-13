@@ -39,7 +39,9 @@ struct VisionApp: App {
   @StateObject private var settingsFiles = SettingsFileController()
   @State private var immersiveSpaceTransitionTask: Task<Void, Never>?
 
+#if !BORGVR_DISABLE_ASSISTANT
   @StateObject private var voiceAgent = VoiceAgentController()
+#endif
 
   @Environment(\.openImmersiveSpace) private var openImmersiveSpace
   @Environment(\.scenePhase) private var scenePhase
@@ -78,6 +80,9 @@ struct VisionApp: App {
         .onAppear {
           settingsFiles.applySettings = { operation in try session.mutateSettings { try operation() } }
           appDelegate.saveOpenDatasetState = { saveOpenDatasetState() }
+#if !BORGVR_DISABLE_ASSISTANT
+          appDelegate.saveAssistantConversation = voiceAgent.applicationWillTerminate
+#endif
         }
         .modifier(DatasetControlsPresentation())
         .trackView(name: "MainView")
@@ -166,7 +171,9 @@ struct VisionApp: App {
     .environment(sharedAppModel)
     .environmentObject(storedAppModel)
     .environmentObject(serverController)
+#if !BORGVR_DISABLE_ASSISTANT
     .environmentObject(voiceAgent)
+#endif
     .environmentObject(mcpController)
     .environmentObject(session)
     .windowResizability(.contentSize)
@@ -174,7 +181,9 @@ struct VisionApp: App {
     .onChange(of: scenePhase, initial: true) { _, phase in
       BorgVRVolumeEditGPUAvailability.setApplicationActive(phase == .active)
       if phase == .background {
+#if !BORGVR_DISABLE_ASSISTANT
         voiceAgent.disconnect()
+#endif
         saveOpenDatasetState()
       }
     }
@@ -182,7 +191,9 @@ struct VisionApp: App {
       if available { sharedAppModel.resumePendingDatasetLoad() }
     }
     .onChange(of: runtimeAppModel.datasetSessionState) { _, newValue in
+#if !BORGVR_DISABLE_ASSISTANT
       voiceAgent.invalidateContext()
+#endif
       if case .opening = newValue {
         sharedAppModel.objectsHidden = false
         sharedAppModel.measurementsHidden = false
@@ -201,19 +212,30 @@ struct VisionApp: App {
     .environment(sharedAppModel)
     .environmentObject(storedAppModel)
     .environmentObject(serverController)
+#if !BORGVR_DISABLE_ASSISTANT
     .environmentObject(voiceAgent)
+#endif
     .environmentObject(mcpController)
     .environmentObject(session)
     .windowResizability(.contentSize)
     .defaultSize(width: runtimeAppModel.windowSize.width, height: runtimeAppModel.windowSize.height)
     .defaultLaunchBehavior(.suppressed)
 
+#if !BORGVR_DISABLE_ASSISTANT
     Window(voiceAgentText("AI Assistant"), id: VoiceAgentView.windowID) {
       VoiceAgentView(agent: voiceAgent)
     }
     .windowResizability(.contentSize)
     .defaultSize(width: 600, height: 580)
     .defaultLaunchBehavior(.suppressed)
+
+    Window(VoiceKnowledgeWindow.title, id: VoiceKnowledgeWindow.windowID) {
+      VoiceKnowledgeWindow(agent: voiceAgent).frame(minWidth: 640, minHeight: 510)
+    }
+    .windowResizability(.contentMinSize)
+    .defaultSize(width: 1280, height: 780)
+    .defaultLaunchBehavior(.suppressed)
+#endif
 
     Window("Import", id: "ImportDataset") {
       ConverterView()
@@ -446,6 +468,7 @@ struct VisionApp: App {
       }
     )
     mcpController.configure(commandService: service, logger: runtimeAppModel.logger)
+#if !BORGVR_DISABLE_ASSISTANT
     voiceAgent.configure(service: service, isReady: {
       !runtimeAppModel.volumeBrush.isOpeningState && !runtimeAppModel.volumeBrush.isRestoringPersonalState &&
         !runtimeAppModel.volumeBrush.isWaitingForSharedState
@@ -464,6 +487,7 @@ struct VisionApp: App {
         default: return nil
       }
     }
+#endif
     applyMCPConfiguration()
   }
 
