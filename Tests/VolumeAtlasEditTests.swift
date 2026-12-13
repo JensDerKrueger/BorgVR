@@ -180,6 +180,37 @@ private final class PackedBrushFixture: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
 
 @main
 private enum VolumeAtlasEditTests {
+  private static func gradientVisibility() throws {
+    let range = BORGVRComponentRange(minValue: 126, maxValue: 130)
+    func brick(_ bounds: Data?) -> BrickMetadata {
+      BrickMetadata(offset: 8, size: 10, minValue: 126, maxValue: 130,
+        componentRanges: [range], gradientBounds: bounds)
+    }
+    var samples = [SIMD4<UInt8>](repeating: .zero, count: 256)
+    samples[128].w = 255
+    let tf = try TransferFunction1D(samples: samples)
+    tf.updateRanges(minValue: 0, maxValue: 255, rangeMax: 255)
+    var pixels = [SIMD4<UInt8>](repeating: .zero, count: 256 * 256)
+    pixels[200 * 256 + 128].w = 255
+    pixels[10 * 256 + 60].w = 255
+    tf.updateVisibility2D(pixels: pixels, revision: 1)
+    let low = brick(Data([8, 15]))
+    try expect(tf.isBrickEmpty(brickMetadata: low, component: 0), "Disjoint 2D regions survived")
+    try expect(!tf.isBrickEmpty(brickMetadata: brick(Data([199, 199])), component: 0),
+      "Lost the bilinear filter margin")
+    try expect(!tf.isBrickEmpty(brickMetadata: brick(nil), component: 0), "Missing bounds hid a V5 brick")
+    let old = TransferFunction1D(copyFrom: tf)
+    pixels[10 * 256 + 128].w = 100
+    tf.updateVisibility2D(pixels: pixels, revision: 2)
+    try expect(tf.emptinessSignificantChange(old) && old.isBrickEmpty(brickMetadata: low, component: 0)
+      && !tf.isBrickEmpty(brickMetadata: low, component: 0), "Gradient-only change missed")
+    tf.updateEmptinessThreshold(alphaEpsilon: 0.5)
+    tf.updateVisibility2D(pixels: pixels, revision: 2)
+    try expect(tf.isBrickEmpty(brickMetadata: low, component: 0), "2D alpha threshold ignored")
+    tf.updateVisibility2D(pixels: nil, revision: 3)
+    try expect(!tf.isBrickEmpty(brickMetadata: low, component: 0), "2D bounds leaked into 1D mode")
+  }
+
   static func main() async throws {
     let boundsMetadata = BORGVRMetaData(width: 64, height: 128, depth: 256, componentCount: 1,
       bytePerComponent: 1, voxelSpacingX: 1, voxelSpacingY: 1, voxelSpacingZ: 1,
@@ -191,6 +222,7 @@ private enum VolumeAtlasEditTests {
     let extent = VolumeRenderResources.unclippedRenderingExtent(for: boundsMetadata)
     try expect(simd_length(extent - SIMD3<Float>(58, 122, 250) / 256) < 0.00001,
       "Bounding box must match anisotropic render bounds, excluding the border")
+    try gradientVisibility()
     try datasetTransferFunctionFiles()
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
       print("SKIP: Metal device unavailable for atlas edit regression")

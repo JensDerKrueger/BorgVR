@@ -155,6 +155,11 @@ struct BorgVRFrameSnapshot: Sendable {
   let transferFunctions: [BorgVRTransferFunctionSnapshot]
   var transferFunctions2D: [TransferFunction2D] = []
 
+  func visibilityPixels2D(overlap: Int) -> [[SIMD4<UInt8>]] {
+    // Central differences plus interpolation need two voxels of overlap.
+    visualization.renderMode.is2D && overlap >= 2 ? transferFunctions2D.map(\.pixels) : []
+  }
+
   var visibilityFunctions: [BorgVRTransferFunctionSnapshot] {
     guard visualization.renderMode.is2D, !transferFunctions2D.isEmpty else { return transferFunctions }
     return transferFunctions2D.enumerated().map { channel, tf in

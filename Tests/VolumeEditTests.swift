@@ -221,6 +221,16 @@ private func testEditHistograms() throws {
   }
   try check(bins?[0, 0, 0] == 2 && bins?[0, 255, 0] == 1 && bins?[0, 0, 147] == 2,
             "Incorrect pulse gradient bins")
+  func rampBounds(_ row: [UInt8]) -> [UInt8] {
+    var bounds = [UInt8](repeating: 0, count: 2)
+    Array(repeating: row, count: 16).flatMap { $0 }.withUnsafeBytes {
+      BorgVRHistogramBuilder.gradientBounds($0.baseAddress!, metadata: pulse, into: &bounds)
+    }
+    return bounds
+  }
+  try check(rampBounds([0, 0, 255, 255]) == [147, 148], "Expected outward-rounded gradient bins")
+  try check(rampBounds([0, 255, 255, 0]) == [0, 148], "Opposite gradients can cancel between voxels")
+  try check(rampBounds([42, 42, 42, 42]) == [0, 0], "Constant brick has a nonzero gradient")
   pulse.updateComponentRanges([BORGVRComponentRange(minValue: 200, maxValue: 200)])
   let constant = try [UInt8](repeating: 200, count: 5).withUnsafeBytes {
     try BorgVRHistogramBuilder.compute(pulse, raw: $0.baseAddress)
@@ -234,6 +244,8 @@ private func testEditHistograms() throws {
       try raw.withUnsafeBytes { try BorgVRHistogramBuilder.compute(m, raw: $0.baseAddress) }
     }
     m.setHistogram(try dense())
+    try m.setGradientBounds(BorgVRHistogramBuilder.gradientBounds(m, source: source))
+    try check(m.brickMetadata.allSatisfy { $0.gradientBounds?.count == 4 }, "Missing channel or LoD gradient bounds")
     let bricked = try BorgVRHistogramBuilder.compute(m, source: source)
     try check(bricked != nil && bricked == m.histogram, "Histogram counted padding or missed a brick face")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("histogram-\(UUID())")
@@ -254,9 +266,12 @@ private func testEditHistograms() throws {
       try compare()
     }
     try waitForEditOperation { edited.shutdown(completion: $0) }
+    let gradients = edited.visibilityMetadata(index: 0)?.gradientBounds
+    try check(gradients?.count == 4, "Missing edited brick gradients")
     try check(FileManager.default.fileExists(atPath: cache.path), "Edit histogram not saved")
     if overlap == 0 { try Data([1]).write(to: cache) }
     edited = try BorgVREditableVolumeData(source: source, directory: dir, logger: nil)
+    try check(edited.visibilityMetadata(index: 0)?.gradientBounds == gradients, "Sidecar lost gradient bounds")
     try compare()
     try waitForEditOperation { edited.brush([.init(center: .zero, radius: 10)], mode: .restore, completion: $0) }
     try check(edited.currentHistogram == m.histogram, "Restore did not restore original histogram")
@@ -858,7 +873,10 @@ private func editCachePayloads(_ url: URL, index: Int) throws -> [Range<Int>] {
   while offset + 96 <= data.count, data.subdata(in: offset..<(offset + 8)) == Data("BVBRK02\n".utf8) {
     let length = integer(offset + 8), id = integer(offset + 16)
     try check(length >= 96 && length <= data.count - offset, "Invalid recovery fixture record")
-    if id == index { result.append((offset + 96 + integer(offset + 56) * 16)..<(offset + length)) }
+    if id == index {
+      let payloadSize = integer(offset + 40)
+      result.append((offset + length - payloadSize)..<(offset + length))
+    }
     offset += length
   }
   return result

@@ -227,11 +227,15 @@ private final class VolumeEditExportWriter {
     metadata.updateComponentRanges(minima.indices.map {
       BORGVRComponentRange(minValue: minima[$0], maxValue: maxima[$0])
     })
-    if metadata.supportsHistogram {
+    if metadata.channelInterpretation == .independentChannels {
       // The export has its own ranges and UUID; derive bins from the actual written voxels.
       let exported = try BORGVRFileData(filename: url.path, metadata: metadata)
-      metadata.setHistogram(try BorgVRHistogramBuilder.compute(metadata, source: exported,
+      try metadata.setGradientBounds(BorgVRHistogramBuilder.gradientBounds(metadata, source: exported,
         checkCancellation: checkCancellation))
+      if metadata.supportsHistogram {
+        metadata.setHistogram(try BorgVRHistogramBuilder.compute(metadata, source: exported,
+          checkCancellation: checkCancellation))
+      }
     }
     try file.write(contentsOf: metadata.toData())
     try file.seek(toOffset: 0)
@@ -496,7 +500,8 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
 
   private func eraseBounds(_ previous: BrickMetadata?, channels: BorgVRVolumeEditChannels = .all) -> BrickMetadata? {
     guard let previous else { return nil }
-    if previous.componentRanges.allSatisfy({ $0.minValue == 0 }) { return previous }
+    // Even when zero is already in the value range, an edit can introduce new gradients.
+    if previous.gradientBounds == nil && previous.componentRanges.allSatisfy({ $0.minValue == 0 }) { return previous }
     // Erase can only lower values. Include zero and intermediate values from
     // filtering/LOD averaging, but never expand the previous upper bounds.
     let m = getMetadata()
@@ -1198,6 +1203,19 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
   }
 
   private func commit(_ result: BorgVRMaterializedEditBrick) {
+    var result = result
+    let metadata = getMetadata()
+    if !result.matchesOriginal, metadata.channelInterpretation == .independentChannels,
+       result.bytes.count == (try? metadata.voxelBrickByteCount()) {
+      var bounds = Data(count: 2 * metadata.componentCount)
+      result.bytes.withUnsafeBufferPointer { input in
+        bounds.withUnsafeMutableBytes { raw in
+          BorgVRHistogramBuilder.gradientBounds(input.baseAddress!, metadata: metadata,
+            into: raw.bindMemory(to: UInt8.self).baseAddress!)
+        }
+      }
+      result.gradientBounds = bounds
+    }
     let startPersistence = lock.withLock { () -> Bool in
       guard !stopped, !resetting else { return false }
       guard shouldCommit(result) else { return false }
@@ -1225,7 +1243,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
             offset: 0, size: result.bytes.count,
             minValue: result.componentRanges.map(\.minValue).min() ?? 0,
             maxValue: result.componentRanges.map(\.maxValue).max() ?? 0,
-            componentRanges: result.componentRanges)
+            componentRanges: result.componentRanges, gradientBounds: result.gradientBounds)
         }
         publish([result.index])
       }

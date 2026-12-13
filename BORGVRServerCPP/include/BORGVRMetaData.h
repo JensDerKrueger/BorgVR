@@ -109,6 +109,7 @@ private:
 
   int version_ = kVersion;
   std::vector<uint8_t> histogramBlock_;
+  std::vector<uint8_t> gradientBounds_;
   int width_ = 0;
   int height_ = 0;
   int depth_ = 0;

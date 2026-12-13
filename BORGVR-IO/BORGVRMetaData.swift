@@ -467,6 +467,15 @@ final class BrickMetadata: Codable, CustomStringConvertible {
   let valueRange: BORGVRComponentRange
   /// Scalar component ranges, no ranges for RGB, or the alpha range for RGBA.
   let componentRanges: [BORGVRComponentRange]
+  /// Outward-rounded, interleaved minimum/maximum bins in the 2D TF gradient domain.
+  fileprivate(set) var gradientBounds: Data?
+
+  func gradientRange(component: Int) -> ClosedRange<UInt8>? {
+    guard let bounds = gradientBounds, component >= 0, component < bounds.count / 2 else { return nil }
+    let i = bounds.startIndex + 2 * component
+    guard bounds[i] <= bounds[i+1] else { return nil }
+    return bounds[i]...bounds[i+1]
+  }
 
   /**
    Initializes a new `BrickMetadata` with all fields.
@@ -480,7 +489,8 @@ final class BrickMetadata: Codable, CustomStringConvertible {
        size: Int,
        minValue: Int,
        maxValue: Int,
-       componentRanges: [BORGVRComponentRange]) {
+       componentRanges: [BORGVRComponentRange], gradientBounds: Data? = nil) {
+    self.gradientBounds = gradientBounds
     self.offset = offset
     self.size = size
     self.valueRange = BORGVRComponentRange(minValue: minValue, maxValue: maxValue)
@@ -1016,6 +1026,7 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
 
   func cacheExportMetadata(sourceDescription: String) -> BORGVRMetaData {
     let copy = copyProperties()
+    copy.storedVersion = storedVersion
     copy.histogram = histogram
     copy.uniqueID = uniqueID
     copy.brickMetadata = brickMetadata
@@ -1161,6 +1172,27 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
     brickMetadata.append(BrickMetadata(offset: offset, size: size, componentRanges: componentRanges))
   }
 
+  private var gradientBytesPerBrick: Int {
+    formatVersion == 6 && channelInterpretation == .independentChannels ? 2 * componentCount : 0
+  }
+
+  func setGradientBounds(_ packed: Data) throws {
+    let width = gradientBytesPerBrick
+    let (length, overflow) = width.multipliedReportingOverflow(by: brickMetadata.count)
+    guard !overflow, packed.count == length else {
+      throw BORGVRError.invalidValue(context: "brick gradient bounds", reason: "incorrect byte count")
+    }
+    guard width > 0 else { return }
+    for i in stride(from: packed.startIndex, to: packed.endIndex, by: 2) where packed[i] > packed[i+1] {
+      throw BORGVRError.invalidValue(context: "brick gradient bounds", reason: "inverted range")
+    }
+    var start = packed.startIndex
+    for brick in brickMetadata {
+      brick.gradientBounds = Data(packed[start..<(start + width)])
+      start += width
+    }
+  }
+
   /**
    Serializes the `BORGVRMetaData` into a `Data` object.
 
@@ -1208,6 +1240,11 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
     for brick in brickMetadata {
       data.append(brick.toData(type: componentType, width: bytesPerComponent,
         interpretation: channelInterpretation))
+    }
+    if gradientBytesPerBrick > 0 {
+      // Synthetic metadata without sampled voxels must not exclude any gradients.
+      let unknown = Data((0..<gradientBytesPerBrick).map { UInt8($0 % 2 == 0 ? 0 : 255) })
+      for brick in brickMetadata { data.append(brick.gradientBounds ?? unknown) }
     }
     return data
   }
@@ -1358,6 +1395,11 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
         type: componentType, width: bytesPerComponent)
       try validate(brick: brickMeta, fullBrickByteCount: fullBrickByteCount, brickDataUpperBound: brickDataUpperBound)
       self.brickMetadata.append(brickMeta)
+    }
+    if gradientBytesPerBrick > 0 {
+      // The record-size check above also bounds this smaller product.
+      try setGradientBounds(reader.readData(length: metadataCount * gradientBytesPerBrick,
+                                            context: "brick gradient bounds"))
     }
     self.levelMetadata = levelResult.levels
   }

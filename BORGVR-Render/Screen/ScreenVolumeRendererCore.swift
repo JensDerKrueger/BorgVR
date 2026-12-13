@@ -292,6 +292,7 @@ final class ScreenVolumeRendererCore {
       if let metadata = dataset?.getMetadata(), metadata.channelInterpretation == .independentChannels {
         try renderTransferFunctions?.synchronize(
           with: frame.visibilityFunctions,
+          visibility2D: frame.visibilityPixels2D(overlap: metadata.overlap),
           componentRanges: metadata.componentRanges,
           rangeMax: metadata.rangeMax,
           alphaEpsilon: frame.settings.alphaEpsilon

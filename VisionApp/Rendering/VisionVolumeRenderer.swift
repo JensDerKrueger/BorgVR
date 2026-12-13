@@ -291,6 +291,7 @@ final actor VisionVolumeRenderer {
     if metadata.channelInterpretation == .independentChannels {
       try renderTransferFunctions.synchronize(
         with: initialFrameSnapshot.visibilityFunctions,
+        visibility2D: initialFrameSnapshot.visibilityPixels2D(overlap: metadata.overlap),
         componentRanges: metadata.componentRanges,
         rangeMax: metadata.rangeMax,
         alphaEpsilon: initialFrameSnapshot.settings.alphaEpsilon
@@ -1975,6 +1976,7 @@ extension VisionVolumeRenderer {
       if metadata.channelInterpretation == .independentChannels {
         try renderTransferFunctions.synchronize(
           with: frameSnapshot.visibilityFunctions,
+          visibility2D: frameSnapshot.visibilityPixels2D(overlap: metadata.overlap),
           componentRanges: metadata.componentRanges,
           rangeMax: metadata.rangeMax,
           alphaEpsilon: frameSnapshot.settings.alphaEpsilon

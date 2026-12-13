@@ -57,6 +57,101 @@ enum BorgVRHistogramBuilder {
     return try BorgVRHistogram2D(counts: result.counts, metadata: m)
   }
 
+  /// One pair of outward-rounded gradient bins per brick and scalar channel, including all LoDs.
+  /// Work on the stored voxels, so downsampling, border extension and the atlas agree.
+  static func gradientBounds(_ m: BORGVRMetaData, source: BORGVRDatasetProtocol,
+                             checkCancellation: () throws -> Void = {}) throws -> Data {
+    guard m.channelInterpretation == .independentChannels, !m.brickMetadata.isEmpty else { return Data() }
+    let bytes = try m.voxelBrickByteCount()
+    let count = m.brickMetadata.count, width = m.componentCount * 2
+    let workers = min(count, ProcessInfo.processInfo.activeProcessorCount, max(1, (128 << 20) / bytes))
+    let error = Reduction(0)
+    var bounds = Data(count: width * count)
+    try bounds.withUnsafeMutableBytes { raw in
+      let out = raw.bindMemory(to: UInt8.self)
+      DispatchQueue.concurrentPerform(iterations: workers) { worker in
+        let scratch = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes)
+        defer { scratch.deallocate() }
+        do {
+          for index in stride(from: worker, to: count, by: workers) {
+            try checkCancellation()
+            if error.lock.withLock({ error.failure != nil }) { return }
+            let brick = m.brickMetadata[index]
+            if brick.componentRanges.allSatisfy({ $0.minimum == $0.maximum }) { continue }
+            try source.getBrick(index: index, outputBuffer: scratch)
+            gradientBounds(scratch, metadata: m, into: out.baseAddress! + index * width)
+          }
+        } catch let failure {
+          error.lock.withLock { error.failure = failure }
+        }
+      }
+      if let failure = error.failure { throw failure }
+    }
+    return bounds
+  }
+
+  static func gradientBounds(_ bytes: UnsafeRawPointer, metadata m: BORGVRMetaData,
+                             into output: UnsafeMutablePointer<UInt8>) {
+    let n = m.brickSize, channels = m.componentCount
+    guard n > 2 else {
+      for c in 0..<channels { output[2*c] = 0; output[2*c+1] = 255 }
+      return
+    }
+    let row = n * channels, slice = row * n
+    // Include the one-voxel interpolation halo. With less than two overlap voxels
+    // the renderer cannot rely on local central differences at every brick face.
+    let inset = min(n / 2, max(1, m.overlap - 1))
+    func scan(_ sample: (Int) -> Double) {
+      for c in 0..<channels {
+        let range = m.componentRanges[c]
+        let span = range.maximum - (m.componentType == .unsignedInteger ? 0 : range.minimum)
+        var low = SIMD3<Double>(repeating: .infinity), high = -low
+        var maxSquared = 0.0
+        for z in inset..<(n-inset) {
+          for y in inset..<(n-inset) {
+            var i = z * slice + y * row + inset * channels + c
+            for _ in inset..<(n-inset) {
+              let dx = sample(i + channels) - sample(i - channels)
+              let dy = sample(i + row) - sample(i - row)
+              let dz = sample(i + slice) - sample(i - slice)
+              low.x = min(low.x, dx); low.y = min(low.y, dy); low.z = min(low.z, dz)
+              high.x = max(high.x, dx); high.y = max(high.y, dy); high.z = max(high.z, dz)
+              maxSquared = max(maxSquared, dx*dx + dy*dy + dz*dz)
+              i += channels
+            }
+          }
+        }
+        // Trilinear sampling interpolates vectors before computing their length.
+        // The distance from the origin to the component box is a safe lower bound;
+        // the smallest voxel magnitude alone would incorrectly exclude cancellations.
+        let dx = max(0, low.x, -high.x), dy = max(0, low.y, -high.y), dz = max(0, low.z, -high.z)
+        func bin(_ squared: Double, _ rounding: FloatingPointRoundingRule) -> UInt8 {
+          let scaled = sqrt(squared) / span * (255 / sqrt(3.0))
+          return UInt8(min(255, max(0, scaled.rounded(rounding))))
+        }
+        if !span.isFinite || !maxSquared.isFinite {
+          output[2*c] = 0; output[2*c+1] = 255
+        } else if span <= 0 {
+          output[2*c] = 0; output[2*c+1] = 0
+        } else {
+          output[2*c] = bin(dx*dx + dy*dy + dz*dz, .down)
+          output[2*c+1] = bin(maxSquared, .up)
+        }
+      }
+    }
+    switch (m.componentType, m.bytesPerComponent) {
+      case (.unsignedInteger, 1): scan { Double(bytes.load(fromByteOffset: $0, as: UInt8.self)) }
+      case (.unsignedInteger, 2): scan { Double(bytes.loadUnaligned(fromByteOffset: $0 * 2, as: UInt16.self)) }
+      case (.unsignedInteger, 4): scan { Double(bytes.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self)) }
+      case (.signedInteger, 1): scan { Double(bytes.load(fromByteOffset: $0, as: Int8.self)) }
+      case (.signedInteger, 2): scan { Double(bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) }
+      case (.signedInteger, 4): scan { Double(bytes.loadUnaligned(fromByteOffset: $0 * 4, as: Int32.self)) }
+      case (.floatingPoint, 4): scan { Double(bytes.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self)) }
+      case (.floatingPoint, 8): scan { bytes.loadUnaligned(fromByteOffset: $0 * 8, as: Double.self) }
+      default: preconditionFailure("Unvalidated gradient component type")
+    }
+  }
+
   static func brickCount(_ m: BORGVRMetaData) -> Int {
     let grid = m.levelMetadata[0].totalBricks
     return grid.x * grid.y * grid.z

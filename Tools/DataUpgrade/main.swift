@@ -27,9 +27,10 @@ func upgrade(input: URL, output: URL, inPlace: Bool) throws {
   if metadata.channelInterpretation == .independentChannels && !metadata.supportsHistogram {
     throw BORGVRError.other("Cannot histogram non-finite ranges or more than 128 scalar channels.")
   }
-  let histogram = try BorgVRHistogramBuilder.compute(metadata,
-    source: BORGVRFileData(filename: temp.path, metadata: metadata))
+  let source = try BORGVRFileData(filename: temp.path, metadata: metadata)
+  let histogram = try BorgVRHistogramBuilder.compute(metadata, source: source)
   metadata.setHistogram(histogram)
+  try metadata.setGradientBounds(BorgVRHistogramBuilder.gradientBounds(metadata, source: source))
   let handle = try FileHandle(forUpdating: temp)
   defer { try? handle.close() }
   guard let offset = try handle.read(upToCount: 8), offset.count == 8 else {
@@ -42,6 +43,7 @@ func upgrade(input: URL, output: URL, inPlace: Bool) throws {
   try handle.close()
   let saved = try BORGVRMetaData(filename: temp.path)
   guard saved.formatVersion == 6, saved.hasSameStoredVolume(as: metadata),
+        zip(saved.brickMetadata, metadata.brickMetadata).allSatisfy({ $0.gradientBounds == $1.gradientBounds }),
         saved.histogram == histogram else { throw BORGVRError.other("Upgrade verification failed.") }
   if inPlace {
     let current = try URL(fileURLWithPath: input.path).resourceValues(forKeys: keys)
@@ -53,7 +55,7 @@ func upgrade(input: URL, output: URL, inPlace: Bool) throws {
   } else {
     try fm.moveItem(at: temp, to: output)
   }
-  print("v\(version) -> v6: \(output.path) (\(histogram == nil ? "color" : "value/gradient histogram"), \(start.duration(to: .now)))")
+  print("v\(version) -> v6: \(output.path) (\(histogram == nil ? "color" : "value/gradient histogram and brick gradient ranges"), \(start.duration(to: .now)))")
 }
 
 let args = CommandLine.arguments

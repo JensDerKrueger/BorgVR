@@ -48,15 +48,16 @@ final class BorgVRVolumeEditBrickCache {
     let flags: UInt64
     let digest: Data
     let ranges: [BORGVRComponentRange]
+    let gradientBounds: Data?
     var original: Bool { flags & 1 != 0 }
     var compressed: Bool { flags & 2 != 0 }
     var summary: Summary {
       .init(revision: revision, matchesOriginal: original,
         metadata: .init(offset: 0, size: rawByteCount,
           minValue: ranges.lazy.map(\.minValue).min() ?? 0,
-          maxValue: ranges.lazy.map(\.maxValue).max() ?? 0, componentRanges: ranges))
+          maxValue: ranges.lazy.map(\.maxValue).max() ?? 0, componentRanges: ranges, gradientBounds: gradientBounds))
     }
-    var payloadOffset: UInt64 { offset + UInt64(BorgVRVolumeEditBrickCache.recordHeaderSize + ranges.count * 16) }
+    var payloadOffset: UInt64 { offset + UInt64(length - storedByteCount) }
   }
 
   private struct Reader {
@@ -254,12 +255,17 @@ final class BorgVRVolumeEditBrickCache {
         }
         if count > 0 && count < payload.count { payload = Data(output.prefix(count)); compressed = true }
       }
-      let flags: UInt64 = (brick.matchesOriginal ? 1 : 0) | (compressed ? 2 : 0)
+      let bounds = brick.gradientBounds
+      if let bounds, bounds.count != 2 * brick.componentRanges.count {
+        throw BorgVRVolumeEditError.invalidBufferSize
+      }
+      let flags: UInt64 = (brick.matchesOriginal ? 1 : 0) | (compressed ? 2 : 0) | (bounds == nil ? 0 : 4)
       let file = try openStorage()
       let entry = Entry(offset: dataEnd,
-        length: Self.recordHeaderSize + brick.componentRanges.count * 16 + payload.count,
+        length: Self.recordHeaderSize + brick.componentRanges.count * 16 + (bounds?.count ?? 0) + payload.count,
         index: brick.index, revision: brick.revision, rawByteCount: brick.matchesOriginal ? 0 : brick.bytes.count,
-        storedByteCount: payload.count, flags: flags, digest: Self.digest(payload), ranges: brick.componentRanges)
+        storedByteCount: payload.count, flags: flags, digest: Self.digest(payload),
+        ranges: brick.componentRanges, gradientBounds: bounds)
       do {
         // Overwrite only the old TOC, never previously stored brick payloads.
         if hasStoredTable { try file.truncate(atOffset: dataEnd); hasStoredTable = false }
@@ -398,10 +404,11 @@ final class BorgVRVolumeEditBrickCache {
       do {
         let fixed = try readExactly(Self.recordHeaderSize - 8)
         var fixedReader = Reader(data: fixed)
-        // Range count is the last integer, before the 32-byte digest.
-        fixedReader.offset = 48
+        // Optional gradient pairs follow the value ranges in both records and the TOC.
+        fixedReader.offset = 40
+        let flags = try fixedReader.integer()
         let rangeCount = try fixedReader.count(maximum: BORGVRMetaData.maximumComponentCount)
-        let ranges = try readExactly(rangeCount * 16)
+        let ranges = try readExactly(rangeCount * (flags & 4 == 0 ? 16 : 18))
         var reader = Reader(data: fixed + ranges)
         entry = try Self.decodeEntry(&reader, offset: offset)
         guard UInt64(entry.length) <= fileSize - offset else { break }
@@ -436,11 +443,12 @@ final class BorgVRVolumeEditBrickCache {
     for range in entry.ranges {
       appendInteger(UInt64(range.minValue), to: &data); appendInteger(UInt64(range.maxValue), to: &data)
     }
+    if let bounds = entry.gradientBounds { data.append(bounds) }
     return data
   }
 
   private static func decodeEntry(_ reader: inout Reader, offset: UInt64) throws -> Entry {
-    let length = try reader.count(maximum: maximumRecordSize + recordHeaderSize + BORGVRMetaData.maximumComponentCount * 16)
+    let length = try reader.count(maximum: maximumRecordSize + recordHeaderSize + BORGVRMetaData.maximumComponentCount * 18)
     let index = try reader.count(maximum: Int.max)
     let revision = try reader.integer()
     let raw = try reader.count(maximum: maximumRecordSize)
@@ -448,7 +456,7 @@ final class BorgVRVolumeEditBrickCache {
     let flags = try reader.integer()
     let components = try reader.count(maximum: BORGVRMetaData.maximumComponentCount)
     let digest = try reader.bytes(32)
-    guard components <= reader.remaining / 16, flags & ~3 == 0,
+    guard components <= reader.remaining / 16, flags & ~7 == 0,
       flags & 1 == 0 || (raw == 0 && stored == 0),
       flags & 2 == 0 ? raw == stored : (stored > 0 && stored < raw) else { throw BorgVRVolumeEditError.corruptJournal }
     var ranges: [BORGVRComponentRange] = []
@@ -457,11 +465,15 @@ final class BorgVRVolumeEditBrickCache {
       guard high >= low else { throw BorgVRVolumeEditError.corruptJournal }
       ranges.append(.init(minValue: low, maxValue: high))
     }
-    guard length == recordHeaderSize + components * 16 + stored else {
+    let bounds = flags & 4 == 0 ? nil : try reader.bytes(components * 2)
+    if let bounds {
+      for c in 0..<components where bounds[2*c] > bounds[2*c+1] { throw BorgVRVolumeEditError.corruptJournal }
+    }
+    guard length == recordHeaderSize + components * 16 + (bounds?.count ?? 0) + stored else {
       throw BorgVRVolumeEditError.corruptJournal
     }
     return Entry(offset: offset, length: length, index: index, revision: revision, rawByteCount: raw,
-      storedByteCount: stored, flags: flags, digest: digest, ranges: ranges)
+      storedByteCount: stored, flags: flags, digest: digest, ranges: ranges, gradientBounds: bounds)
   }
 
   private static func appendInteger(_ value: UInt64, to data: inout Data) {

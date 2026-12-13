@@ -465,6 +465,20 @@ void BORGVRMetaData::parseFromBytes(const uint8_t* data, size_t size) {
     if (rangeCount > 0) validate_union(brickRange, bm.componentRanges);
     brickMetadata_.push_back(bm);
   }
+  gradientBounds_.clear();
+  if (version_ == 6 && scalar) {
+    const size_t width = 2 * static_cast<size_t>(componentCount_);
+    if (metadataCount > br.remaining() / width) {
+      throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "Truncated brick gradient bounds.");
+    }
+    gradientBounds_.resize(metadataCount * width);
+    for (size_t i = 0; i < gradientBounds_.size(); i += 2) {
+      gradientBounds_[i] = br.read_u8("minimum gradient");
+      gradientBounds_[i+1] = br.read_u8("maximum gradient");
+      if (gradientBounds_[i] > gradientBounds_[i+1])
+        throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "Inverted brick gradient bounds.");
+    }
+  }
 }
 
 std::vector<uint8_t> BORGVRMetaData::toBytes() const {
@@ -528,6 +542,7 @@ std::vector<uint8_t> BORGVRMetaData::toBytes() const {
     }
   }
 
+  out.insert(out.end(), gradientBounds_.begin(), gradientBounds_.end());
   return out;
 }
 

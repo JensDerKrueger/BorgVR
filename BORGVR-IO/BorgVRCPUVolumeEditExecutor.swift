@@ -13,6 +13,7 @@ struct BorgVRMaterializedEditBrick {
   let componentRanges: [BORGVRComponentRange]
   /// A true result permits removing the override and using the original brick again.
   let matchesOriginal: Bool
+  var gradientBounds: Data?
 }
 
 protocol BorgVRVolumeEditExecutor {

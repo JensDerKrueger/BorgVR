@@ -24,6 +24,43 @@ enum TransferFunction1DError: Error, LocalizedError {
   }
 }
 
+/// Summed-area table of visible 2D texels. Built once per LUT revision and
+/// threshold, shared by value with the asynchronous brick visibility snapshots.
+private struct TransferVisibility2D {
+  let revision: UInt64
+  let threshold: Float
+  private let sums: [Int32]
+  private static let width = 257
+
+  init(pixels: [SIMD4<UInt8>], revision: UInt64, threshold: Float) {
+    self.revision = revision
+    self.threshold = threshold
+    let stride = Self.width
+    var sums = [Int32](repeating: 0, count: stride * stride)
+    for y in 0..<256 {
+      var row: Int32 = 0
+      for x in 0..<256 {
+        let opacity = pixels[y * 256 + x].w
+        if opacity > 0 && Float(opacity) / 255 >= threshold { row += 1 }
+        let i = (y + 1) * stride + x + 1
+        sums[i] = sums[i - stride] + row
+      }
+    }
+    self.sums = sums
+  }
+
+  func isEmpty(range: BORGVRComponentRange, maximum: Float, gradient: ClosedRange<UInt8>) -> Bool {
+    // Match the Metal LUT's [0,255] center coordinates with a one-texel safety margin.
+    let scale = 255 / maximum
+    let left = max(0, Int((Float(range.minValue) * scale).rounded(.down)) - 1)
+    let right = min(256, Int((Float(range.maxValue) * scale).rounded(.up)) + 2)
+    guard left < right else { return false }
+    let top = max(0, Int(gradient.lowerBound) - 1) * Self.width
+    let bottom = min(256, Int(gradient.upperBound) + 2) * Self.width
+    return sums[bottom + right] - sums[bottom + left] == sums[top + right] - sums[top + left]
+  }
+}
+
 /**
  A 1D transfer function used for volume rendering.
 
@@ -63,6 +100,7 @@ class TransferFunction1D: Equatable {
   /// The maximum index whose alpha contributes to the brick visibility test.
   private(set) var maxIndex: Int = -1
   private var alphaEpsilon: Float = 0
+  private var visibility2D: TransferVisibility2D?
 
   /// Raw scalar width of one TF texel, used by the linear-filter support bounds.
   private var bias: Float = 1.0
@@ -106,6 +144,7 @@ class TransferFunction1D: Equatable {
     self.minIndex = other.minIndex
     self.maxIndex = other.maxIndex
     self.alphaEpsilon = other.alphaEpsilon
+    self.visibility2D = other.visibility2D
     self.texture = nil
     self.textureNeedsUpload = true
     self.device = nil
@@ -561,6 +600,16 @@ class TransferFunction1D: Equatable {
   }
 
   /// Changes only brick classification; sample data and the GPU texture stay unchanged.
+  func updateVisibility2D(pixels: [SIMD4<UInt8>]?, revision: UInt64) {
+    guard let pixels, pixels.count == 256 * 256 else {
+      visibility2D = nil
+      return
+    }
+    if visibility2D?.revision != revision || visibility2D?.threshold != alphaEpsilon {
+      visibility2D = TransferVisibility2D(pixels: pixels, revision: revision, threshold: alphaEpsilon)
+    }
+  }
+
   func updateEmptinessThreshold(alphaEpsilon: Float) {
     let epsilon = alphaEpsilon.isFinite ? min(max(alphaEpsilon, 0), 1) : 0
     guard self.alphaEpsilon != epsilon else { return }
@@ -654,7 +703,9 @@ class TransferFunction1D: Equatable {
     return other.data.count != data.count ||
       other.minIndex != minIndex ||
       other.maxIndex != maxIndex ||
-      other.bias != bias
+      other.bias != bias ||
+      other.visibility2D?.revision != visibility2D?.revision ||
+      other.visibility2D?.threshold != visibility2D?.threshold
   }
 
   /**
@@ -671,6 +722,9 @@ class TransferFunction1D: Equatable {
       return false
     }
     let range = brickMetadata.componentRanges[component]
+    if let visibility2D, let gradient = brickMetadata.gradientRange(component: component) {
+      return visibility2D.isEmpty(range: range, maximum: bias * Float(data.count), gradient: gradient)
+    }
     let minBrickValue = range.minValue
     let maxBrickValue = range.maxValue
     // Normalized texture sampling places texel centers at (index + 0.5) / count.
@@ -813,6 +867,7 @@ final class RenderTransferFunctionSet {
 
   func synchronize(
     with snapshots: [BorgVRTransferFunctionSnapshot],
+    visibility2D: [[SIMD4<UInt8>]] = [],
     componentRanges: [BORGVRComponentRange],
     rangeMax: Int,
     alphaEpsilon: Float = 0
@@ -834,6 +889,9 @@ final class RenderTransferFunctionSet {
         revisions[snapshot.channel] = snapshot.revision
       }
       transferFunctions[snapshot.channel].updateEmptinessThreshold(alphaEpsilon: alphaEpsilon)
+      transferFunctions[snapshot.channel].updateVisibility2D(
+        pixels: visibility2D.indices.contains(snapshot.channel) ? visibility2D[snapshot.channel] : nil,
+        revision: snapshot.revision)
       let range = componentRanges[snapshot.channel]
       transferFunctions[snapshot.channel].updateRanges(
         minValue: range.minValue,

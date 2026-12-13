@@ -164,12 +164,25 @@ absent). Its header uses the same codec byte and two 64-bit lengths as the metad
 blocks. The payload is raw or LZ4-compressed little-endian UInt64 counts in channel, Y, X
 order, X fastest. Each plane must sum to width x height x depth.
 
-Edits keep the original bounds. BorgVR updates the distribution in the background using
+For independent scalar channels, v6 ends with a mandatory gradient table after the brick
+records, even with `--no-histogram`. Each brick, in stored order across all LoDs, has one
+pair of UInt8 bins (lower, upper) per channel. The bounds use the Y scale above, rounded
+outward. The upper bound is the largest sampled magnitude. The lower bound uses the distance
+to the box enclosing all gradient vectors, since interpolating opposing gradients can produce
+a smaller magnitude than at any voxel. Include one voxel of interpolation support around
+the brick core. Direct RGB/RGBA datasets have no gradient table.
+
+Both 2D modes test the value/gradient rectangle against a summed-area table of visible
+transfer-function texels. V5, pending edits without bounds, and overlaps below two voxels
+use the conservative value projection instead. No missing table is calculated on open.
+
+Edits keep the original channel normalization and store updated brick gradient bounds
+in the edit cache. BorgVR updates the distribution in the background using
 the affected LoD 0 regions and their gradient neighbours. Each edit state stores its
 revision-specific `histogram.cache` next to the mask; missing or invalid caches are rebuilt
 from the original histogram and edit journal. An edited export gets its own bounds and histogram.
 
-To upgrade an extended v5 file or recompute a v6 histogram on macOS, close the dataset and run:
+To upgrade an extended v5 file or recompute v6 histograms and brick bounds on macOS, close the dataset and run:
 
 ```sh
 Scripts/build-data-upgrader.sh /tmp/borgvr_v5_to_v6

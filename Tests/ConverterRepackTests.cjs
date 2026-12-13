@@ -6,7 +6,7 @@ const { spawnSync } = require("node:child_process");
 
 async function main() {
   const executable = process.argv[2];
-  assert.ok(executable, "Usage: node Tests/ConverterRepackTests.cjs CONVERTER");
+  assert.ok(executable, "Usage: node Tests/ConverterRepackTests.cjs CONVERTER [V5_UPGRADER]");
   const converter = path.resolve(executable);
   const lz4Source = fs.readFileSync(path.join(__dirname, "../web/src/lz4.js"), "utf8");
   const { decodeAppleLZ4 } = await import(`data:text/javascript;base64,${Buffer.from(lz4Source).toString("base64")}`);
@@ -95,6 +95,15 @@ async function main() {
       assert.ok(position >= 8 && size > 0 && position + size <= base, "Invalid brick payload address");
       return { position, size, aggregate, ranges };
     });
+    if (interpretation === 0) {
+      for (const brick of bricks) {
+        brick.gradients = Array.from({ length: channels }, () => {
+          const low = bytes.readUInt8(offset++), high = bytes.readUInt8(offset++);
+          assert.ok(low <= high);
+          return [low, high];
+        });
+      }
+    }
     assert.equal(offset, bytes.length, "Unexpected trailing metadata");
     return { bytes, base, dimensions, channels, width, interpretation, spacingBytes, brickSize, overlap,
       aggregate, ranges, compression, stringsStart, uuid, description, metaDescription, provenance, meta,
@@ -163,6 +172,24 @@ async function main() {
       assert.deepEqual(brick.ranges, expected, "Regenerated per-brick ranges disagree with actual samples");
       if (data.interpretation === 0) {
         assert.deepEqual(brick.aggregate, [Math.min(...ranges.map(range => range[0])), Math.max(...ranges.map(range => range[1]))]);
+        const n = data.brickSize, margin = Math.max(1, data.overlap - 1);
+        for (let c = 0; c < data.channels; ++c) {
+          const [lo, hi] = brick.gradients[c];
+          const sample = i => raw.readUIntLE((i * data.channels + c) * data.width, data.width);
+          let maximum = 0;
+          for (let z = margin; z < n - margin; ++z) {
+            for (let y = margin; y < n - margin; ++y) {
+              for (let x = margin; x < n - margin; ++x) {
+                const i = (z * n + y) * n + x;
+                const magnitude = Math.hypot(...[1, n, n*n].map(d => sample(i+d) - sample(i-d)));
+                const bin = magnitude * 255 / (Math.sqrt(3) * (data.ranges[c][1] || 1));
+                assert.ok(lo <= bin + 1e-8 && hi >= bin - 1e-8, "Gradient outside recorded bounds");
+                maximum = Math.max(maximum, bin);
+              }
+            }
+          }
+          assert.equal(hi, Math.ceil(maximum));
+        }
       }
     }
   }
@@ -183,6 +210,22 @@ async function main() {
     run(["N", nrrd, skipped, "Initial fixture", "4", "1", "--no-histogram"]);
     const without = metadata(skipped, false);
     assert.deepEqual(without.bytes.subarray(0, without.base), sourceBytes.subarray(0, before.base));
+    assert.deepEqual(without.bricks, before.bricks, "Disabling the histogram changed the brick ranges");
+    if (process.argv[3]) {
+      const legacy = filename("v5.data"), upgraded = filename("v6.data");
+      const bytes = without.bytes.subarray(0, without.bytes.length - 2 * without.channels * without.brickCount);
+      bytes.writeBigInt64LE(5n, without.base + 6);
+      fs.writeFileSync(legacy, bytes);
+      const result = spawnSync(process.argv[3], [legacy, upgraded], { encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      const updated = metadata(upgraded);
+      assert.equal(updated.uuid, without.uuid);
+      assert.deepEqual(updated.bytes.subarray(0, updated.base), bytes.subarray(0, without.base));
+      assert.deepEqual(updated.bricks, before.bricks);
+      assert.deepEqual(updated.histogram, before.histogram);
+      assert.deepEqual(fs.readFileSync(legacy), bytes);
+      console.log("V5 upgrade: unchanged UUID and payload, matching histogram and brick gradient bounds.");
+    }
     assert.deepEqual(exported(source).payload, raw, "Fixture import is not lossless");
     const coarse = exported(source, 1).payload;
 

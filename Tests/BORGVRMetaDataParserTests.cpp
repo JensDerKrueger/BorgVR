@@ -185,6 +185,13 @@ int main(int argc, char** argv) {
       std::ofstream destination(entry.path().string() + ".cpp", std::ios::binary);
       destination.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
       auto invalid = bytes;
+      invalid.pop_back();
+      expect_rejection("truncated brick gradient bounds", invalid);
+      invalid = bytes;
+      invalid[invalid.size() - 2] = 100;
+      invalid.back() = 99;
+      expect_rejection("inverted brick gradient bounds", invalid);
+      invalid = bytes;
       write_i64(invalid, brick_count_offset(bytes) + 17, 8);
       expect_rejection("wrong histogram size", invalid);
       write_i64(bytes, 14, 7);

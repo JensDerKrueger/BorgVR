@@ -85,12 +85,19 @@ private enum BORGVRMetaDataParserTests {
     counts[0] = 300
     counts[12345] = 212
     m.setHistogram(try BorgVRHistogram2D(counts: counts, metadata: m))
+    let bounds = Data((0..<m.brickMetadata.count).flatMap { [UInt8($0 % 64), 201] })
+    try m.setGradientBounds(bounds)
     let withHistogram = m.toData()
     let decoded = try BORGVRMetaData(fromData: withHistogram)
     guard decoded.formatVersion == 6, decoded.histogram?.counts == counts,
-          decoded.brickMetadata.count == m.brickMetadata.count else {
+          decoded.brickMetadata.count == m.brickMetadata.count,
+          decoded.brickMetadata.first?.gradientRange(component: 0) == 0...201 else {
       throw TestFailure.expectedRejection("v6 histogram round trip")
     }
+    var inverted = withHistogram
+    inverted[inverted.count - 2] = 220
+    try expectRejection("inverted gradient bounds", data: inverted)
+    try expectRejection("missing gradient table", data: withHistogram.dropLast(bounds.count))
     var badLength = withHistogram
     writeInt64(8, to: &badLength, at: brickCountOffset(in: withHistogram) + 17)
     try expectRejection("wrong histogram length", data: badLength)
@@ -273,10 +280,11 @@ private func testVersion5(in directory: URL) throws {
       m.meta = String(repeating: "DICOM metadata: äöü\n", count: 5000)
       m.compressMetadataText = compress
       var bytes = m.toData()
-      // The extended v5 envelope is identical to v6 with an empty extension.
+      // V5 ends after the value ranges, with no gradient table.
+      bytes.removeLast(2 * m.componentCount * m.brickMetadata.count)
       writeInt64(5, to: &bytes, at: 6)
       let parsed = try BORGVRMetaData(fromData: bytes)
-      guard parsed.formatVersion == 5, parsed.histogram == nil,
+      guard parsed.formatVersion == 5, parsed.histogram == nil, parsed.brickMetadata[0].gradientBounds == nil,
             parsed.componentType == type, parsed.valueRange == range,
             parsed.brickMetadata[0].valueRange == range, parsed.componentRanges == [range, range],
             parsed.provenance == m.provenance, parsed.meta == m.meta else {
@@ -410,6 +418,7 @@ private func verifyCPPFixtures(in directory: URL) throws {
     let swift = try BORGVRMetaData(fromData: Data(contentsOf: url))
     let cpp = try BORGVRMetaData(fromData: Data(contentsOf: url.appendingPathExtension("cpp")))
     guard cpp.formatVersion == swift.formatVersion, cpp.histogram == swift.histogram,
+          cpp.brickMetadata.map(\.gradientBounds) == swift.brickMetadata.map(\.gradientBounds),
           cpp.componentType == swift.componentType, cpp.channelInterpretation == swift.channelInterpretation,
           cpp.bytesPerComponent == swift.bytesPerComponent,
           cpp.valueRange == swift.valueRange, cpp.componentRanges == swift.componentRanges,
