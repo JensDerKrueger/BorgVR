@@ -90,6 +90,12 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
             sharedAppModel.clipMax = maximum
             sharedAppModel.lastTranslationClipping = .zero
             sharedAppModel.synchronize(kind: .stateOnly)
+          case .setTransferFunction2D(let channel, let tf):
+            guard sharedAppModel.activeTransferFunctions.indices.contains(channel) else {
+              throw BorgVRSessionCommandError.invalidTransferFunction
+            }
+            sharedAppModel.transferFunctions2D[channel] = tf
+            sharedAppModel.synchronize(kind: .full)
           case .setTransferFunction(let snapshot):
             guard sharedAppModel.transferFunctions.indices.contains(snapshot.channel),
                   sharedAppModel.transferFunctions[snapshot.channel].data.count ==
@@ -207,6 +213,7 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
                 for transferFunction in sharedAppModel.transferFunctions {
                   transferFunction.reset()
                 }
+                sharedAppModel.transferFunctions2D = Array(repeating: .initial, count: sharedAppModel.transferFunctions.count)
                 sharedAppModel.resetIsoValue()
                 sharedAppModel.renderMode = .transferFunction1D
                 sharedAppModel.brickVis = false
@@ -219,9 +226,12 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
                 sharedAppModel.resetClipBoundsToVolume()
                 sharedAppModel.synchronize(kind: .stateOnly)
               case .transferFunction:
-                sharedAppModel.transferFunction(
-                  channel: runtimeAppModel.selectedTransferFunctionChannel
-                ).reset()
+                let channel = runtimeAppModel.selectedTransferFunctionChannel
+                if sharedAppModel.renderMode.is2D {
+                  sharedAppModel.transferFunctions2D[channel] = .initial
+                } else {
+                  sharedAppModel.transferFunction(channel: channel).reset()
+                }
                 sharedAppModel.synchronize(kind: .full)
               case .lighting:
                 applyVisionDefaultLighting(to: sharedAppModel)
@@ -302,6 +312,7 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
         return BorgVRFrameSnapshot(
           visualization: visualization,
           transferFunctions: transferFunctions,
+          transferFunctions2D: Array(sharedAppModel.transferFunctions2D.prefix(transferFunctions.count)),
           annotations: BorgVRRenderAnnotationsSnapshot(
             markers: sharedAppModel.volumeMarkers,
             meshAssets: sharedAppModel.sceneMeshAssets,

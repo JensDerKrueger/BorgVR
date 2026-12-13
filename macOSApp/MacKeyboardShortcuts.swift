@@ -60,6 +60,8 @@ enum MacRenderShortcut: String, CaseIterable {
   case transferFunctionRendering = "shift+1"
   case lightingRendering = "shift+2"
   case isoRendering = "shift+3"
+  case transfer2DRendering = "shift+4"
+  case lighting2DRendering = "shift+5"
   case screenshot = "s"
   case extractIsosurface = "x"
   case reset = "r"
@@ -85,6 +87,8 @@ enum MacRenderShortcut: String, CaseIterable {
       case .transferFunctionRendering: "⇧1"
       case .lightingRendering: "⇧2"
       case .isoRendering: "⇧3"
+      case .transfer2DRendering: "⇧4"
+      case .lighting2DRendering: "⇧5"
       case .toggleControls: "Tab"
       case .translateLeft: "\u{2190}"
       case .translateRight: "\u{2192}"
@@ -96,7 +100,7 @@ enum MacRenderShortcut: String, CaseIterable {
 
   var modifiers: EventModifiers {
     switch self {
-      case .transferFunctionRendering, .lightingRendering, .isoRendering: .shift
+      case .transferFunctionRendering, .lightingRendering, .isoRendering, .transfer2DRendering, .lighting2DRendering: .shift
       default: []
     }
   }
@@ -106,6 +110,8 @@ enum MacRenderShortcut: String, CaseIterable {
       case .transferFunctionRendering: "1"
       case .lightingRendering: "2"
       case .isoRendering: "3"
+      case .transfer2DRendering: "4"
+      case .lighting2DRendering: "5"
       case .toggleControls: .tab
       case .translateLeft: .leftArrow
       case .translateRight: .rightArrow
@@ -147,6 +153,8 @@ enum MacRenderShortcut: String, CaseIterable {
         case "1": self = .transferFunctionRendering; return
         case "2": self = .lightingRendering; return
         case "3": self = .isoRendering; return
+        case "4": self = .transfer2DRendering; return
+        case "5": self = .lighting2DRendering; return
         default: break
       }
     }

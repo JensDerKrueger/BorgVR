@@ -806,6 +806,18 @@ private struct BorgVRMenuCommands: Commands {
         shortcut: .isoRendering,
         isSelected: renderingParameters.renderMode == .isoValue
       )
+      selectionCommand(
+        "2D transfer function",
+        systemImage: "square.on.circle",
+        shortcut: .transfer2DRendering,
+        isSelected: renderingParameters.renderMode == .transferFunction2D
+      )
+      selectionCommand(
+        "2D transfer function + lighting",
+        systemImage: "lightbulb.max",
+        shortcut: .lighting2DRendering,
+        isSelected: renderingParameters.renderMode == .transferFunction2DLighting
+      )
 
       Divider()
 
@@ -1072,6 +1084,8 @@ private struct BorgVRMenuCommands: Commands {
       case .transferFunctionRendering: return visibility.renderModeIDs.contains(0)
       case .lightingRendering: return visibility.renderModeIDs.contains(1)
       case .isoRendering: return visibility.renderModeIDs.contains(2)
+      case .transfer2DRendering: return visibility.renderModeIDs.contains(3)
+      case .lighting2DRendering: return visibility.renderModeIDs.contains(4)
       case .model: return visibility.allowsInteraction("model")
       case .clipping: return visibility.allowsInteraction("clipping")
       case .transferInteraction: return visibility.allowsInteraction("transferEditing")

@@ -22,7 +22,7 @@ private enum SettingsArchiveTests {
       "screenFieldOfView": 45.0, "parallelProjection": false,
       "showDatasetBoundingBox": false,
       "foveationSamplingStrength": 1.0,
-      "uiRenderModes": 7, "uiInteractionModes": 127, "uiPanelButtons": 31,
+      "uiRenderModes": 31, "uiInteractionModes": 127, "uiPanelButtons": 31,
       "showModeResetButtons": true, "showPanelButtons": true, "showPerformanceButton": true,
       "sampleJitter": false, "atlasCompression": 0, "alphaEpsilon": 0.0, "subbrickSkipping": true, "opacityAdaptiveSampling": true, "atlasSizeMB": 512, "mcpAccessToken": "token",
       "webServerCertificateData": Data([1, 2, 3]), "oversamplingMode": "dynamic"
@@ -125,7 +125,7 @@ private enum SettingsArchiveTests {
       interface["uiPanelButtons"] as? Int == 0 && interface["showPanelButtons"] as? Bool == false &&
       interface["showModeResetButtons"] as? Bool == false && interface["showPerformanceButton"] as? Bool == false,
       "Interface visibility did not round-trip")
-    for (key, maximum) in [("uiRenderModes", 7), ("uiInteractionModes", 127), ("uiPanelButtons", 31)] {
+    for (key, maximum) in [("uiRenderModes", 31), ("uiInteractionModes", 127), ("uiPanelButtons", 31)] {
       try reject([key: -1])
       try reject([key: maximum + 1])
       try reject([key: true])
@@ -170,7 +170,7 @@ private enum SettingsArchiveTests {
     let automationBackup = try store.export(includeCredentials: true)
     defaults.set("keep-this-token", forKey: "mcpAccessToken")
     try store.resetForAutomation()
-    try expect(defaults.integer(forKey: "uiRenderModes") == 7 && defaults.integer(forKey: "uiInteractionModes") == 127 &&
+    try expect(defaults.integer(forKey: "uiRenderModes") == 31 && defaults.integer(forKey: "uiInteractionModes") == 127 &&
       defaults.integer(forKey: "uiPanelButtons") == 31 && defaults.bool(forKey: "showPanelButtons"),
       "Settings reset did not restore interface visibility")
     try expect(defaults.double(forKey: "foveationSamplingStrength") == 1,
@@ -205,9 +205,9 @@ private enum SettingsArchiveTests {
 
   static func verifyInterfaceVisibility() throws {
     let all = InterfaceVisibility()
-    try expect(all.renderModeIDs == [0, 1, 2] && all.interactionModes.count == 7 &&
+    try expect(all.renderModeIDs == [0, 1, 2, 3, 4] && all.interactionModes.count == 7 &&
       all.hasPanels && all.showsResets, "Default interface unexpectedly hides controls")
-    for mask in 1...7 {
+    for mask in 1...31 {
       let original = InterfaceVisibility(renderModes: mask)
       for active in all.renderModeIDs {
         let displayed = original.displayedRenderModeIDs(active: active, inSharePlay: true)

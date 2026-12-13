@@ -25,11 +25,14 @@ final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
   private var editsBlocked = false
   private var predictions: [(id: UUID, mode: BorgVRVolumeBrushMode, samples: [BorgVRVolumeBrushSample], channels: BorgVRVolumeEditChannels)] = []
   var didRecord: (@Sendable () -> Void)?
+  private let histogramChanged: (@Sendable () -> Void)?
   private let backgroundWorkChanged: @Sendable (Bool) -> Void
 
   init(original: BORGVRDatasetProtocol, catalog: BorgVRVolumeEditCatalog, logger: LoggerBase?,
+       histogramChanged: (@Sendable () -> Void)? = nil,
        backgroundWorkChanged: @escaping @Sendable (Bool) -> Void) {
     self.original = original; self.catalog = catalog; self.logger = logger
+    self.histogramChanged = histogramChanged
     self.backgroundWorkChanged = backgroundWorkChanged
   }
 
@@ -48,7 +51,7 @@ final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
         } else {
           let directory = try catalog.directory(for: state.id)
           let next = try BorgVREditableVolumeData(source: original, directory: directory, logger: logger,
-            backgroundWorkChanged: backgroundWorkChanged, initialSnapshot: snapshot,
+            histogramChanged: histogramChanged, backgroundWorkChanged: backgroundWorkChanged, initialSnapshot: snapshot,
             persistOriginalSnapshot: state.kind != .sharePlay)
           candidate = next
           if let snapshot, !snapshot.mask.isOriginal || state.kind != .sharePlay { try catalog.save(state) }
@@ -74,7 +77,8 @@ final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
         if previousClosed, !lock.withLock({ stopped }), let state = previous.1 {
           do {
             let restored = try BorgVREditableVolumeData(source: original,
-              directory: catalog.directory(for: state.id), logger: logger, backgroundWorkChanged: backgroundWorkChanged)
+              directory: catalog.directory(for: state.id), logger: logger,
+              histogramChanged: histogramChanged, backgroundWorkChanged: backgroundWorkChanged)
             install(restored, state: state, preserveAppearance: false)
           } catch {
             lock.withLock { current = nil; self.state = nil }

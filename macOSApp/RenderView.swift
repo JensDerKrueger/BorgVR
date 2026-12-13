@@ -380,6 +380,10 @@ struct RenderView: View {
         setRenderMode(.transferFunction1D)
       case .lightingRendering:
         setRenderMode(.transferFunction1DLighting)
+      case .transfer2DRendering:
+        setRenderMode(.transferFunction2D)
+      case .lighting2DRendering:
+        setRenderMode(.transferFunction2DLighting)
       case .isoRendering:
         setRenderMode(.isoValue)
       case .screenshot:
@@ -562,7 +566,8 @@ struct RenderView: View {
     return DatasetStateSavePlan(
       transferFunctionURLs: renderingParameters.renderMode == .isoValue ? [] :
         appModel.transferFunctionFileURL().map {
-          DatasetTransferFunctionStorage.fileURLs(baseURL: $0, componentCount: renderingParameters.componentCount)
+          DatasetTransferFunctionStorage.fileURLs(baseURL: $0, componentCount: renderingParameters.componentCount,
+            twoDimensional: renderingParameters.renderMode.is2D)
         } ?? [],
       viewStateURL: appModel.viewStateFileURL(),
       objectURL: hasObjects ? appModel.objectFileURL() : nil,

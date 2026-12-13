@@ -944,7 +944,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     switch command {
       case .setTransform, .rotate: return "transform"
       case .setClipping: return "clipping"
-      case .setTransferFunction: return "transfer_function"
+      case .setTransferFunction, .setTransferFunction2D: return "transfer_function"
       case .setLighting: return "lighting"
       case .setRenderMode, .setNormalizedIsoValue, .setBackground, .setScreenProjection,
            .setBoundingBox, .setRenderOptimizations, .restoreDatasetViewState: return "rendering"

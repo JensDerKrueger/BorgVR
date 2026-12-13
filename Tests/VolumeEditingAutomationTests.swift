@@ -56,12 +56,15 @@ func runVolumeEditingAutomationTests() async throws {
   defer { try? FileManager.default.removeItem(at: root) }
   let sourceURL = root.appendingPathComponent("original.data")
   let source = try makeEditExportSource(EditTestDataset(bytesPerComponent: 2), compressed: true, url: sourceURL)
+  let baseHistogram = try BorgVRHistogramBuilder.compute(source.getMetadata(), source: source)
+  source.getMetadata().setHistogram(baseHistogram)
   let originalFile = try Data(contentsOf: sourceURL)
   let model = VolumeBrushModel()
   defer { model.close() }
   try require(!model.volumeEditingState().available, "Unopened editor available")
   let edited = model.open(source, datasetURL: sourceURL)
   try await model.waitForStateReady()
+  try require(baseHistogram != nil && model.currentHistogram == baseHistogram, "Missing initial editor histogram")
   try require(model.volumeEditingState().available, "Editor unavailable after open")
   try model.setVolumeBrushChannels(BorgVRVolumeEditingArguments.channels("2"))
   try require(model.channels == .selected([1]) && model.context.settings().channels == .selected([1]) &&
@@ -89,6 +92,12 @@ func runVolumeEditingAutomationTests() async throws {
   try require(model.volumeEditingState().hasEdits, "Journaled edit not reported")
   try await model.waitForVolumeEdits(timeout: 10)
   try require(!model.volumeEditingState().isUpdatingBricks, "Background jobs did not finish")
+  let histogramDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+  while model.currentHistogram == nil || model.currentHistogram == baseHistogram {
+    try require(ContinuousClock.now < histogramDeadline, "Editor never received the edited histogram")
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  try require(model.currentHistogram == edited.currentHistogram, "Editor histogram is not the active revision")
 
   let output = root.appendingPathComponent("edited.data")
   let job = try model.startVolumeExport(to: output, name: "Edited name", description: "Edited description")
@@ -129,6 +138,7 @@ func runVolumeEditingAutomationTests() async throws {
   try await model.editVolume(mode: .erase, samples: samples)
   try await model.discardVolumeEdits()
   try require(!model.volumeEditingState().hasEdits, "Discard retained edits")
+  try require(model.currentHistogram == baseHistogram, "Discard did not reset the editor histogram")
   try require(!FileManager.default.fileExists(atPath: sourceURL.path + ".edits"), "Discard retained sidecar directory")
   try require(try Data(contentsOf: sourceURL) == originalFile, "Original dataset changed")
 
@@ -142,9 +152,10 @@ func runVolumeEditingAutomationTests() async throws {
   try require(model.exportMoveCompleted(.success(uiDestination)), "UI export move was rejected")
   try require(FileManager.default.fileExists(atPath: uiDestination.path), "UI cleanup removed saved output")
 
-  let paused = PausedEditExportSource(source)
+  let paused = PausedEditExportSource(try BORGVRFileData(filename: sourceURL.path))
   _ = model.open(paused, datasetURL: sourceURL)
   try await model.waitForStateReady()
+  try require(model.currentHistogram == nil, "Dataset without histogram inherited the previous background")
   let cancelURL = root.appendingPathComponent("cancelled.data")
   let pending = try model.startVolumeExport(to: cancelURL, name: nil, description: nil)
   let deadline = ContinuousClock.now.advanced(by: .seconds(5))

@@ -153,6 +153,14 @@ struct BorgVRRenderSettingsSnapshot: Sendable {
 struct BorgVRFrameSnapshot: Sendable {
   let visualization: BorgVRVisualizationSnapshot
   let transferFunctions: [BorgVRTransferFunctionSnapshot]
+  var transferFunctions2D: [TransferFunction2D] = []
+
+  var visibilityFunctions: [BorgVRTransferFunctionSnapshot] {
+    guard visualization.renderMode.is2D, !transferFunctions2D.isEmpty else { return transferFunctions }
+    return transferFunctions2D.enumerated().map { channel, tf in
+      BorgVRTransferFunctionSnapshot(channel: channel, samples: tf.projection, revision: tf.revision)
+    }
+  }
   let annotations: BorgVRRenderAnnotationsSnapshot
   let spatialViews: BorgVRSpatialViewsSnapshot
   let settings: BorgVRRenderSettingsSnapshot
@@ -220,6 +228,7 @@ enum BorgVRCommand: Codable, Sendable {
   case setNormalizedIsoValue(Float)
   case setClipping(minimum: SIMD3<Float>, maximum: SIMD3<Float>)
   case setTransferFunction(BorgVRTransferFunctionSnapshot)
+  case setTransferFunction2D(channel: Int, function: TransferFunction2D)
   case setBackground(BorgVRMCPBackgroundState)
   case restoreDatasetViewState(Data)
   case setLighting(
@@ -444,7 +453,11 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
     }
     publishRenderSnapshot()
     refreshAnnotationSnapshot(for: command)
-    if case .reset(.transferFunction) = command {
+    if case .reset(.transferFunction) = command, frameSnapshot().visualization.renderMode.is2D {
+      for (channel, tf) in frameSnapshot().transferFunctions2D.enumerated() {
+        emit(.setTransferFunction2D(channel: channel, function: tf), source: source)
+      }
+    } else if case .reset(.transferFunction) = command {
       for snapshot in transferFunctionSnapshotProvider() { emit(.setTransferFunction(snapshot), source: source) }
     } else {
       emit(command, source: source)
@@ -872,6 +885,10 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
       for transferFunction in transferFunctionSnapshotProvider() {
         emit(.setTransferFunction(transferFunction), source: .userInterface)
       }
+      for (channel, tf) in frame.transferFunctions2D.enumerated()
+        where frame.visualization.renderMode.is2D || tf != .initial {
+        emit(.setTransferFunction2D(channel: channel, function: tf), source: .userInterface)
+      }
       let light = frame.visualization.lighting
       emit(.setLighting(direction: light.direction, ambient: light.ambient,
         diffuse: light.diffuse, specular: light.specular), source: .userInterface)
@@ -1131,6 +1148,8 @@ private extension BorgVRCommand {
            (.setNormalizedIsoValue, .setNormalizedIsoValue),
            (.setClipping, .setClipping):
         true
+      case (.setTransferFunction2D(let current, _), .setTransferFunction2D(let old, _)):
+        current == old
       case (.setTransferFunction(let current), .setTransferFunction(let old)):
         current.channel == old.channel
       case (.upsertObject(let current), .upsertObject(let old)):
@@ -1146,6 +1165,8 @@ private extension BorgVRCommand {
 private extension RenderMode {
   var gscName: String {
     switch self {
+      case .transferFunction2D: "tf2d"
+      case .transferFunction2DLighting: "lighting2d"
       case .transferFunction1D: "tf"
       case .transferFunction1DLighting: "lighting"
       case .isoValue: "iso"
@@ -1259,6 +1280,12 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
             renderingParameters.clipMax = maximum
             renderingParameters.clippingTranslation = .zero
             synchronizeState()
+          case .setTransferFunction2D(let channel, let tf):
+            guard renderingParameters.activeTransferFunctions.indices.contains(channel) else {
+              throw BorgVRSessionCommandError.invalidTransferFunction
+            }
+            renderingParameters.transferFunctions2D[channel] = tf
+            synchronizeFullState()
           case .setTransferFunction(let snapshot):
             guard renderingParameters.transferFunctions.indices.contains(snapshot.channel),
                   renderingParameters.transferFunctions[snapshot.channel].data.count ==
@@ -1381,8 +1408,12 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
                 renderingParameters.clippingTranslation = .zero
                 synchronizeState()
               case .transferFunction:
-                renderingParameters.transferFunction.reset()
-                renderingParameters.objectWillChange.send()
+                if renderingParameters.renderMode.is2D {
+                  renderingParameters.transferFunctions2D[renderingParameters.selectedTransferFunctionChannel] = .initial
+                } else {
+                  renderingParameters.transferFunction.reset()
+                  renderingParameters.objectWillChange.send()
+                }
                 synchronizeFullState()
               case .lighting:
                 let lighting = BorgVRLightingState.default
@@ -1468,6 +1499,7 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
         return BorgVRFrameSnapshot(
           visualization: visualization,
           transferFunctions: transferFunctions,
+          transferFunctions2D: Array(renderingParameters.transferFunctions2D.prefix(transferFunctions.count)),
           annotations: BorgVRRenderAnnotationsSnapshot(
             markers: appModel.volumeMarkers,
             meshAssets: appModel.sceneMeshAssets,

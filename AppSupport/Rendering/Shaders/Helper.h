@@ -315,6 +315,28 @@ inline ComponentGradients computeComponentGradients(
   return ComponentGradients{(xp - xm) * 0.5, (yp - ym) * 0.5, (zp - zm) * 0.5};
 }
 
+inline TransferFunctionSamples sampleTransferFunctions2D(
+    float4 values, ComponentGradients g, float4 bias,
+    texture2d<half> tf1, texture2d<half> tf2, texture2d<half> tf3, texture2d<half> tf4) {
+  // Same central differences and per-channel normalization as the v6 histogram.
+  float4 magnitude = sqrt(g.x*g.x + g.y*g.y + g.z*g.z) * (2.0f / sqrt(3.0f));
+  float4 u = (saturate(values * bias) * 255.0f + 0.5f) / 256.0f;
+  float4 v = (saturate(magnitude * bias) * 255.0f + 0.5f) / 256.0f;
+  constexpr sampler lut(address::clamp_to_edge, filter::linear);
+  TransferFunctionSamples result;
+  result.values[0] = float4(tf1.sample(lut, float2(u.x, v.x)));
+#if VOLUME_COMPONENT_COUNT >= 2
+  result.values[1] = float4(tf2.sample(lut, float2(u.y, v.y)));
+#endif
+#if VOLUME_COMPONENT_COUNT >= 3
+  result.values[2] = float4(tf3.sample(lut, float2(u.z, v.z)));
+#endif
+#if VOLUME_COMPONENT_COUNT >= 4
+  result.values[3] = float4(tf4.sample(lut, float2(u.w, v.w)));
+#endif
+  return result;
+}
+
 /**
  Safely normalizes a vector, returning zero if the length is zero.
 

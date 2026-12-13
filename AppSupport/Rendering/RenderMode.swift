@@ -4,8 +4,22 @@ enum RenderMode: UInt8, Codable, CaseIterable, Identifiable, CustomStringConvert
   case transferFunction1D = 0
   case transferFunction1DLighting = 1
   case isoValue = 2
+  case transferFunction2D = 3
+  case transferFunction2DLighting = 4
+
+  var is2D: Bool { self == .transferFunction2D || self == .transferFunction2DLighting }
 
   var id: UInt8 { rawValue }
+
+  var compactTitle: String {
+    switch self {
+    case .transferFunction1D: "1D"
+    case .transferFunction1DLighting: "1D \u{2600}"
+    case .transferFunction2D: "2D"
+    case .transferFunction2DLighting: "2D \u{2600}"
+    case .isoValue: "ISO"
+    }
+  }
 
   var description: String {
     switch self {
@@ -13,6 +27,10 @@ enum RenderMode: UInt8, Codable, CaseIterable, Identifiable, CustomStringConvert
         return String(localized: "Transfer Function")
       case .transferFunction1DLighting:
         return String(localized: "Transfer function + lighting")
+      case .transferFunction2D:
+        return String(localized: "2D transfer function")
+      case .transferFunction2DLighting:
+        return String(localized: "2D transfer function + lighting")
       case .isoValue:
         return String(localized: "Isovalue")
     }

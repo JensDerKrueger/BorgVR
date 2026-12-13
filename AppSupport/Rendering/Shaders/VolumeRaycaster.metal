@@ -72,6 +72,10 @@ using namespace metal;
 #define VOLUME_SHADER_SUBBRICK_ARGUMENT
 #endif
 
+#ifndef VOLUME_OPACITY_ADAPTIVE_SAMPLING
+#define VOLUME_OPACITY_ADAPTIVE_SAMPLING 0
+#endif
+
 #ifndef VOLUME_VERTEX_SHADER_NAME
 #define VOLUME_VERTEX_SHADER_NAME volumeVertexShader
 #endif
@@ -594,16 +598,16 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_TF_NAME(
  - hashBuffer: Atomic hash table buffer for missing-brick tracking.
  - Returns: The accumulated RGBA color after compositing along the ray.
  */
-template<bool AdaptiveSampling = false>
-inline VolumeFragmentOutput raycastTransferFunctionLighting(
+template<bool AdaptiveSampling, bool TwoDimensions, bool Lit, typename TFTexture>
+inline VolumeFragmentOutput raycastClassifiedVolume(
                                 VertexToFragment in, uint viewIndex,
                                 float markerDepth, float oversampling,
                                 texture3d<float> volumeAtlas,
                                 texture3d<float> secondaryVolumeAtlas,
-                                texture1d<half> transferFunc,
-                                texture1d<half> transferFunc2,
-                                texture1d<half> transferFunc3,
-                                texture1d<half> transferFunc4,
+                                TFTexture transferFunc,
+                                TFTexture transferFunc2,
+                                TFTexture transferFunc3,
+                                TFTexture transferFunc4,
                                 device const FragmentUniformsArray& uniformsArray,
                                 device const LevelData* levelData,
                                 device const uint* brickMeta,
@@ -724,15 +728,21 @@ inline VolumeFragmentOutput raycastTransferFunctionLighting(
           float4 volumeValues = sampleVolumeComponents(
             volumeAtlas, secondaryVolumeAtlas, s, poolCoords
           );
-          TransferFunctionSamples transferSamples = sampleTransferFunctions(
-            volumeValues,
-            uniforms.transferBias,
-            s,
-            transferFunc,
-            transferFunc2,
-            transferFunc3,
-            transferFunc4
-          );
+          ComponentGradients componentGradients;
+          TransferFunctionSamples transferSamples;
+          if constexpr (TwoDimensions) {
+            componentGradients = computeComponentGradients(
+              poolCoords, 1.0 / float3(POOL_SIZE), volumeAtlas, secondaryVolumeAtlas, s
+            );
+            transferSamples = sampleTransferFunctions2D(
+              volumeValues, componentGradients, uniforms.transferBias,
+              transferFunc, transferFunc2, transferFunc3, transferFunc4
+            );
+          } else {
+            transferSamples = sampleTransferFunctions(
+              volumeValues, uniforms.transferBias, s, transferFunc, transferFunc2, transferFunc3, transferFunc4
+            );
+          }
           bool needsLighting = false;
           for (int channel = 0; channel < VOLUME_COMPONENT_COUNT; ++channel) {
             float correctedAlpha = 1.0 - pow(
@@ -743,15 +753,12 @@ inline VolumeFragmentOutput raycastTransferFunctionLighting(
           }
 
           half3 posInView = half3(0.0);
-          ComponentGradients componentGradients;
-          if (needsLighting) {
-            componentGradients = computeComponentGradients(
-              poolCoords,
-              1.0 / float3(POOL_SIZE),
-              volumeAtlas,
-              secondaryVolumeAtlas,
-              s
-            );
+          if (Lit && needsLighting) {
+            if constexpr (!TwoDimensions) {
+              componentGradients = computeComponentGradients(
+                poolCoords, 1.0 / float3(POOL_SIZE), volumeAtlas, secondaryVolumeAtlas, s
+              );
+            }
             posInView = half3((uniforms.modelView * float4((sampleNormCoords - 0.5),1)).xyz);
           }
 
@@ -765,7 +772,7 @@ inline VolumeFragmentOutput raycastTransferFunctionLighting(
             }
             interactionOpacity += contribution;
 
-            if (current.a > 0.01) {
+            if (Lit && current.a > 0.01) {
               float3 normal = componentNormal(
                 componentGradients,
                 channel,
@@ -820,40 +827,44 @@ inline VolumeFragmentOutput raycastTransferFunctionLighting(
                              positionAtOpaqueGeometry);
 }
 
-fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_TF_LIGHTING_NAME(
-                                VertexToFragment in [[stage_in]] VOLUME_SHADER_AMP_PARAMETER,
-                                texture3d<float> volumeAtlas [[texture(TextureIndexVolumeAtlas)]],
-                                texture3d<float> secondaryVolumeAtlas [[texture(TextureIndexVolumeAtlasSecondary)]],
-                                texture1d<half> transferFunc [[texture(TextureIndexTransferFunction)]],
-                                texture1d<half> transferFunc2 [[texture(TextureIndexTransferFunction2)]],
-                                texture1d<half> transferFunc3 [[texture(TextureIndexTransferFunction3)]],
-                                texture1d<half> transferFunc4 [[texture(TextureIndexTransferFunction4)]],
-                                device const FragmentUniformsArray& uniformsArray [[buffer(FragmentBufferIndexUniforms)]],
-                                device const LevelData* levelData [[buffer(FragmentBufferIndexLevelTable)]],
-                                device const uint* brickMeta [[buffer(FragmentBufferIndexBrickMeta)]],
-                                device atomic_uint* hashBuffer [[buffer(FragmentBufferIndexHashTable)]]
-                                VOLUME_SHADER_RATE_MAP_PARAMETER
-                                VOLUME_SHADER_MARKER_PARAMETER
-                                VOLUME_SHADER_SUBBRICK_PARAMETER) {
-  float markerDepth = markerDepthAtFragment(in.position, uint(VOLUME_SHADER_UNIFORM_INDEX)
-                                            VOLUME_SHADER_MARKER_ARGUMENT);
-  float oversampling = effectiveOversampling(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].oversampling,
-                                            uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].foveationSamplingStrength,
-                                             in.position, uint(VOLUME_SHADER_UNIFORM_INDEX)
-                                             VOLUME_SHADER_RATE_MAP_ARGUMENT);
-  #if VOLUME_OPACITY_ADAPTIVE_SAMPLING
-  if (uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].opacityAdaptiveSampling != 0) {
-    return raycastTransferFunctionLighting<true>(
-      in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling,
-      volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT);
-  }
-  #endif
-  return raycastTransferFunctionLighting<false>(
-    in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling,
-    volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT);
+#define CLASSIFIED_FRAGMENT(NAME, TEXTURE, TWO_D, LIT) \
+fragment VolumeFragmentOutput NAME( \
+    VertexToFragment in [[stage_in]] VOLUME_SHADER_AMP_PARAMETER, \
+    texture3d<float> volumeAtlas [[texture(TextureIndexVolumeAtlas)]], \
+    texture3d<float> secondaryVolumeAtlas [[texture(TextureIndexVolumeAtlasSecondary)]], \
+                                TEXTURE<half> transferFunc [[texture(TextureIndexTransferFunction)]], \
+                                TEXTURE<half> transferFunc2 [[texture(TextureIndexTransferFunction2)]], \
+                                TEXTURE<half> transferFunc3 [[texture(TextureIndexTransferFunction3)]], \
+                                TEXTURE<half> transferFunc4 [[texture(TextureIndexTransferFunction4)]], \
+    device const FragmentUniformsArray& uniformsArray [[buffer(FragmentBufferIndexUniforms)]], \
+    device const LevelData* levelData [[buffer(FragmentBufferIndexLevelTable)]], \
+    device const uint* brickMeta [[buffer(FragmentBufferIndexBrickMeta)]], \
+    device atomic_uint* hashBuffer [[buffer(FragmentBufferIndexHashTable)]] \
+    VOLUME_SHADER_RATE_MAP_PARAMETER \
+    VOLUME_SHADER_MARKER_PARAMETER \
+    VOLUME_SHADER_SUBBRICK_PARAMETER) { \
+  float markerDepth = markerDepthAtFragment(in.position, uint(VOLUME_SHADER_UNIFORM_INDEX) \
+                                            VOLUME_SHADER_MARKER_ARGUMENT); \
+  float oversampling = effectiveOversampling(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].oversampling, \
+                                            uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].foveationSamplingStrength, \
+                                             in.position, uint(VOLUME_SHADER_UNIFORM_INDEX) \
+                                             VOLUME_SHADER_RATE_MAP_ARGUMENT); \
+  if (VOLUME_OPACITY_ADAPTIVE_SAMPLING && uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].opacityAdaptiveSampling != 0) { \
+    return raycastClassifiedVolume<true, TWO_D, LIT>( \
+      in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling, \
+      volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4, \
+      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT); \
+  } \
+  return raycastClassifiedVolume<false, TWO_D, LIT>( \
+    in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling, \
+    volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4, \
+    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT); \
 }
+
+CLASSIFIED_FRAGMENT(VOLUME_FRAGMENT_SHADER_TF_LIGHTING_NAME, texture1d, false, true)
+CLASSIFIED_FRAGMENT(volumeFragmentShaderTF2D, texture2d, true, false)
+CLASSIFIED_FRAGMENT(volumeFragmentShaderTF2DLighting, texture2d, true, true)
+#undef CLASSIFIED_FRAGMENT
 
 // MARK: - Isosurface Fragment Shader
 

@@ -18,7 +18,7 @@ struct DetachedPanelContent: View {
         }
 
       case .transferFunctionEditor:
-        DetachedDockablePanel(panel: panel, minWidth: 760, minHeight: 260) {
+        DetachedDockablePanel(panel: panel, minWidth: 760, minHeight: renderingParameters.renderMode.is2D ? 420 : 260) {
           if renderingParameters.renderMode == .isoValue {
             unavailableEditorMessage
           } else {

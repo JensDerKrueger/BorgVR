@@ -16,6 +16,8 @@ struct TransferFunctionEditorView: View {
   var onClose: (() -> Void)?
   @State private var lastPaintPoint: CGPoint?
   @State private var previewRefreshToken: UInt64 = 0
+  @State private var histogram = TransferFunctionHistogram()
+  @State private var histogram2D: BorgVRHistogram2D?
   @State private var transferFunctionCatalog: [TransferFunctionCatalogEntry] = []
   @State private var saveDescription = ""
   @State private var showingSaveDescriptionPrompt = false
@@ -31,7 +33,30 @@ struct TransferFunctionEditorView: View {
     }
   }
 
+  @ViewBuilder
   private var editorContent: some View {
+    if renderingParameters.renderMode.is2D {
+      let channel = renderingParameters.selectedTransferFunctionChannel
+      VStack(spacing: 8) {
+        if renderingParameters.componentCount > 1 { dataChannelPicker }
+        TransferFunction2DEditor(function: Binding(
+          get: { renderingParameters.transferFunctions2D[channel] },
+          set: { tf in
+            try? session.perform(.setTransferFunction2D(channel: channel, function: tf), source: .userInterface)
+          }
+        ), histogram: histogram2D, channel: channel, onClose: onClose)
+        .id(channel)
+      }
+      .onReceive(appModel.volumeBrush.$currentHistogram) { histogram2D = $0 }
+#if os(macOS)
+      .frame(minHeight: 300, idealHeight: 350, maxHeight: usesFlexibleCanvasHeight ? .infinity : 350)
+#endif
+    } else {
+      oneDimensionalEditor
+    }
+  }
+
+  private var oneDimensionalEditor: some View {
     VStack(spacing: 10) {
       if renderingParameters.componentCount > 1 {
         dataChannelPicker
@@ -118,6 +143,7 @@ struct TransferFunctionEditorView: View {
     GeometryReader { geometry in
       CachedTransferFunctionPreview(
         transferFunction: renderingParameters.transferFunction,
+        histogram: histogram,
         revision: renderingParameters.transferFunction.revision,
         refreshToken: previewRefreshToken
       )
@@ -133,6 +159,13 @@ struct TransferFunctionEditorView: View {
             sharePlay.flushSynchronization()
           }
       )
+    }
+    .onReceive(appModel.volumeBrush.$currentHistogram) { source in
+      histogram = TransferFunctionHistogram(source, channel: renderingParameters.selectedTransferFunctionChannel)
+    }
+    .onChange(of: renderingParameters.selectedTransferFunctionChannel) {
+      histogram = TransferFunctionHistogram(appModel.volumeBrush.currentHistogram,
+                                            channel: renderingParameters.selectedTransferFunctionChannel)
     }
   }
 
@@ -501,6 +534,7 @@ struct TransferFunctionEditorView: View {
 private struct CachedTransferFunctionPreview: View {
   private struct CacheKey: Hashable {
     let transferFunctionID: ObjectIdentifier
+    let histogram: TransferFunctionHistogram
     let revision: UInt64
     let refreshToken: UInt64
     let pixelWidth: Int
@@ -508,6 +542,7 @@ private struct CachedTransferFunctionPreview: View {
   }
 
   let transferFunction: TransferFunction1D
+  let histogram: TransferFunctionHistogram
   let revision: UInt64
   let refreshToken: UInt64
 
@@ -522,6 +557,7 @@ private struct CachedTransferFunctionPreview: View {
       )
       let key = CacheKey(
         transferFunctionID: ObjectIdentifier(transferFunction),
+        histogram: histogram,
         revision: revision,
         refreshToken: refreshToken,
         pixelWidth: max(1, Int((size.width * displayScale).rounded())),
@@ -553,6 +589,7 @@ private struct CachedTransferFunctionPreview: View {
     let content = Canvas(opaque: true, colorMode: .nonLinear) { context, canvasSize in
       let rect = CGRect(origin: .zero, size: canvasSize)
       transferFunction.drawCheckerboard(in: context, rect: rect)
+      histogram.draw(in: context, rect: rect, color: .black)
       transferFunction.drawRibbon(
         in: context,
         rect: rect.insetBy(dx: 0, dy: canvasSize.height * 0.38)

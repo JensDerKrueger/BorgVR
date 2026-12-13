@@ -1,0 +1,234 @@
+import SwiftUI
+import simd
+
+/// Both the Metal lookup texture and the histogram use a bottom-left origin.
+enum TF2DPreview {
+  static func histogram(_ histogram: BorgVRHistogram2D?, channel: Int) -> CGImage? {
+    guard let histogram else { return nil }
+    let counts = histogram.counts
+    let n = BorgVRHistogram2D.resolution
+    let base = channel * n * n
+    guard channel >= 0, counts.count >= base + n * n,
+          let peak = counts[base..<(base + n*n)].max(), peak > 0 else { return nil }
+    let scale = 255 / log1p(Double(peak))
+    var bytes = Data(count: n*n)
+    for x in 0..<n {
+      for y in 0..<n {
+        bytes[(n-1-y)*n+x] = UInt8(clamping: Int((log1p(Double(histogram[channel, x, y])) * scale).rounded()))
+      }
+    }
+    guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
+    return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n,
+                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+  }
+
+  static func colors(_ tf: TransferFunction2D) -> CGImage? {
+    let n = TransferFunction2D.resolution
+    let bytes = tf.pixels.withUnsafeBytes { source in
+      var data = Data(capacity: source.count)
+      for y in (0..<n).reversed() {
+        data.append(contentsOf: source[(4*n*y)..<(4*n*(y+1))])
+      }
+      return data
+    }
+    guard let provider = CGDataProvider(data: bytes as CFData),
+          let space = CGColorSpace(name: CGColorSpace.linearSRGB) else { return nil }
+    return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4*n,
+                   space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
+}
+
+struct TF2DViewport {
+  var zoom: Float = 1
+  var center = SIMD2<Float>(repeating: 0.5)
+
+  mutating func setZoom(_ factor: Float) {
+    zoom = simd_clamp(factor, 1, 16)
+    pan(to: center)
+  }
+
+  mutating func pan(to point: SIMD2<Float>) {
+    let radius = SIMD2<Float>(repeating: 0.5 / zoom)
+    center = simd_clamp(point, radius, 1 - radius)
+  }
+
+  func plot(in size: CGSize) -> CGRect {
+    let w = size.width * CGFloat(zoom), h = size.height * CGFloat(zoom)
+    return CGRect(x: size.width / 2 - CGFloat(center.x) * w,
+                  y: size.height / 2 - CGFloat(1 - center.y) * h, width: w, height: h)
+  }
+}
+
+private extension CGRect {
+  func screen(_ p: SIMD2<Float>) -> CGPoint {
+    CGPoint(x: minX + CGFloat(p.x) * width, y: maxY - CGFloat(p.y) * height)
+  }
+
+  func value(_ p: CGPoint) -> SIMD2<Float> {
+    SIMD2(Float((p.x - minX) / max(width, 1)), Float((maxY - p.y) / max(height, 1)))
+  }
+}
+
+struct TransferFunction2DCanvas: View {
+  let shapes: [TF2DPrimitive]
+  let colors: CGImage?
+  let histogram: CGImage?
+  let intensity: Double
+  @Binding var viewport: TF2DViewport
+  @Binding var selection: UUID?
+  @Binding var polygon: [SIMD2<Float>]?
+  let panning: Bool
+  let change: (TF2DPrimitive) -> Void
+
+  private enum Drag {
+    case move(TF2DPrimitive)
+    case resize(TF2DPrimitive, SIMD2<Float>)
+    case vertex(TF2DPrimitive, Int)
+    case pan(TF2DViewport)
+    case draw
+    case idle
+  }
+
+  @State private var drag: Drag?
+  private let corners: [SIMD2<Float>] = [[0,0], [1,0], [1,1], [0,1]]
+
+  var body: some View {
+    GeometryReader { geo in
+      let plot = viewport.plot(in: geo.size)
+      Canvas { context, size in
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.065)))
+        if let histogram, intensity > 0 {
+          context.opacity = intensity
+          context.draw(Image(decorative: histogram, scale: 1), in: plot)
+          context.opacity = 1
+        }
+        if let colors {
+          context.opacity = 0.84
+          context.draw(Image(decorative: colors, scale: 1), in: plot)
+          context.opacity = 1
+        }
+        for i in 1..<8 {
+          let t = Float(i) / 8
+          var grid = Path()
+          grid.move(to: plot.screen([0,t])); grid.addLine(to: plot.screen([1,t]))
+          grid.move(to: plot.screen([t,0])); grid.addLine(to: plot.screen([t,1]))
+          context.stroke(grid, with: .color(.white.opacity(0.13)), lineWidth: 0.6)
+        }
+        for shape in shapes where shape.visible && shape.id != selection {
+          outline(shape, in: plot, selected: false, context: &context)
+        }
+        if let selected = shapes.first(where: { $0.visible && $0.id == selection }) {
+          outline(selected, in: plot, selected: true, context: &context)
+        }
+        if let polygon {
+          var line = Path()
+          line.addLines(polygon.map(plot.screen))
+          context.stroke(line, with: .color(.cyan), lineWidth: 2)
+          for p in polygon { handle(plot.screen(p), context: &context) }
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 6))
+      .contentShape(Rectangle())
+      .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+        .onChanged { value in
+          if drag == nil { drag = begin(value.startLocation, plot: plot) }
+          update(value, plot: plot)
+        }
+        .onEnded { value in
+          if case .draw = drag, (polygon?.count ?? 0) < 64 {
+            polygon?.append(simd_clamp(plot.value(value.location), .zero, SIMD2(repeating: 1)))
+          }
+          drag = nil
+        })
+    }
+  }
+
+  private func handle(_ p: CGPoint, context: inout GraphicsContext) {
+    let path = Path(ellipseIn: CGRect(x: p.x-5, y: p.y-5, width: 10, height: 10))
+    context.fill(path, with: .color(.white))
+    context.stroke(path, with: .color(.black.opacity(0.85)), lineWidth: 1.5)
+  }
+
+  private func outline(_ shape: TF2DPrimitive, in plot: CGRect, selected: Bool, context: inout GraphicsContext) {
+    let points: [SIMD2<Float>]
+    switch shape.shape {
+    case .ellipse:
+      points = (0..<96).map { i in
+        let angle = Float(i) * .pi / 48
+        return SIMD2(cos(angle), sin(angle)) * 0.5 + 0.5
+      }
+    case .rectangle: points = corners
+    case .polygon: points = shape.vertices
+    }
+    func contour(_ scale: Float) -> Path {
+      var path = Path()
+      path.addLines(points.map { plot.screen(shape.world(($0 - 0.5) * scale + 0.5)) })
+      path.closeSubpath()
+      return path
+    }
+    let color: Color = shape.subtract ? .orange : .white
+    let outer = contour(1)
+    context.stroke(outer, with: .color(.black.opacity(0.6)), lineWidth: selected ? 3.5 : 2)
+    context.stroke(outer, with: .color(color.opacity(selected ? 1 : 0.6)),
+                   style: StrokeStyle(lineWidth: selected ? 2 : 1, dash: shape.subtract ? [5,3] : []))
+    if selected {
+      if shape.softness > 0 && shape.shape != .polygon {
+        context.stroke(contour(1 - shape.softness), with: .color(color.opacity(0.8)),
+                       style: StrokeStyle(lineWidth: 1, dash: [3,3]))
+      }
+      for p in shape.shape == .polygon ? shape.vertices : corners {
+        handle(plot.screen(shape.world(p)), context: &context)
+      }
+    }
+  }
+
+  private func begin(_ location: CGPoint, plot: CGRect) -> Drag {
+    if polygon != nil { return .draw }
+    if panning { return .pan(viewport) }
+    let point = plot.value(location)
+    if let shape = shapes.first(where: { $0.id == selection && $0.visible }) {
+      let vertex = shape.shape == .polygon
+      for (i,p) in (vertex ? shape.vertices : corners).enumerated() {
+        let handle = plot.screen(shape.world(p))
+        if hypot(handle.x-location.x, handle.y-location.y) < 14 {
+          return vertex ? .vertex(shape, i) : .resize(shape, p)
+        }
+      }
+      if shape.inset(shape.local(point)) >= 0 { return .move(shape) }
+    }
+    let hit = shapes.last { $0.visible && $0.inset($0.local(point)) >= 0 }
+    selection = hit?.id
+    if let hit { return .move(hit) }
+    return viewport.zoom > 1 ? .pan(viewport) : .idle
+  }
+
+  private func update(_ dragValue: DragGesture.Value, plot: CGRect) {
+    let delta = plot.value(dragValue.location) - plot.value(dragValue.startLocation)
+    guard delta != .zero else { return }
+    switch drag {
+    case .pan(let initial):
+      viewport.pan(to: initial.center - delta)
+    case .move(var shape):
+      shape.center = simd_clamp(shape.center + delta, .zero, SIMD2(repeating: 1))
+      change(shape)
+    case .resize(var shape, let corner):
+      let direction = corner * 2 - 1
+      let size = simd_clamp(shape.size + direction * (shape.axes.transpose * delta),
+                            SIMD2(repeating: 0.004), SIMD2(repeating: 2))
+      shape.center += shape.axes * (direction * (size - shape.size) / 2)
+      shape.size = size
+      change(shape)
+    case .vertex(var shape, let index):
+      var vertices = shape.vertices.map { ($0 - 0.5) * shape.size }
+      vertices[index] += shape.axes.transpose * delta
+      guard let revised = TF2DPrimitive.polygon(vertices), revised.size.max() <= 2 else { return }
+      shape.center += shape.axes * revised.center
+      shape.size = revised.size
+      shape.vertices = revised.vertices
+      change(shape)
+    case .draw, .idle, nil: break
+    }
+  }
+}

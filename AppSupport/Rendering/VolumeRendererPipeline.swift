@@ -26,6 +26,8 @@ enum VolumeRendererPipeline {
   ) throws -> (
     tf: MTLRenderPipelineState,
     tfl: MTLRenderPipelineState,
+    tf2D: MTLRenderPipelineState,
+    tf2DLit: MTLRenderPipelineState,
     iso: MTLRenderPipelineState,
     brick: MTLRenderPipelineState,
     marker: MTLRenderPipelineState,
@@ -152,6 +154,8 @@ enum VolumeRendererPipeline {
       try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) Color/TF",
         fragmentName: metadata.channelInterpretation == .independentChannels ? "volumeFragmentShaderTF" : "volumeFragmentShaderColor")),
       try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) TF Lighting", fragmentName: "volumeFragmentShaderTFLighting")),
+      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) 2D TF", fragmentName: "volumeFragmentShaderTF2D")),
+      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) 2D TF Lighting", fragmentName: "volumeFragmentShaderTF2DLighting")),
       try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) Iso", fragmentName: "volumeFragmentShaderIso")),
       try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) Brick", fragmentName: "volumeFragmentShaderBrickVis")),
       try device.makeRenderPipelineState(descriptor: markerDescriptor),

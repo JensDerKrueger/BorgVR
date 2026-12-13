@@ -43,6 +43,9 @@ final class ScreenVolumeRendererCore {
   private var commandQueue: MTLCommandQueue?
   private var pipelineStateTF: MTLRenderPipelineState?
   private var pipelineStateTFL: MTLRenderPipelineState?
+  private var pipelineStateTF2D: MTLRenderPipelineState?
+  private var pipelineStateTF2DLit: MTLRenderPipelineState?
+  private let renderTF2D = RenderTransferFunction2DSet()
   private var pipelineStateIso: MTLRenderPipelineState?
   private var pipelineStateBrickVis: MTLRenderPipelineState?
   private var pipelineStateMarker: MTLRenderPipelineState?
@@ -288,7 +291,7 @@ final class ScreenVolumeRendererCore {
     do {
       if let metadata = dataset?.getMetadata(), metadata.channelInterpretation == .independentChannels {
         try renderTransferFunctions?.synchronize(
-          with: frame.transferFunctions,
+          with: frame.visibilityFunctions,
           componentRanges: metadata.componentRanges,
           rangeMax: metadata.rangeMax,
           alphaEpsilon: frame.settings.alphaEpsilon
@@ -372,7 +375,11 @@ final class ScreenVolumeRendererCore {
       levelIndex: FragmentBufferIndex.levelTable.rawValue
     )
     do {
-      try renderTransferFunctions?.bind(to: renderEncoder)
+      if frameState.renderMode.is2D && dataset?.getMetadata().channelInterpretation == .independentChannels {
+        try renderTF2D.bind(frame.transferFunctions2D, to: renderEncoder)
+      } else {
+        try renderTransferFunctions?.bind(to: renderEncoder)
+      }
     } catch {
       appModel.logger.error("Failed to bind transfer function: \(error.localizedDescription)")
     }
@@ -448,6 +455,10 @@ final class ScreenVolumeRendererCore {
         return pipelineStateTF
       case .transferFunction1DLighting:
         return pipelineStateTFL
+      case .transferFunction2D:
+        return pipelineStateTF2D
+      case .transferFunction2DLighting:
+        return pipelineStateTF2DLit
       case .isoValue:
         return pipelineStateIso
     }
@@ -456,6 +467,8 @@ final class ScreenVolumeRendererCore {
   private func clearPipelineStates() {
     pipelineStateTF = nil
     pipelineStateTFL = nil
+    pipelineStateTF2D = nil
+    pipelineStateTF2DLit = nil
     pipelineStateIso = nil
     pipelineStateBrickVis = nil
     pipelineStateMarker = nil
@@ -555,6 +568,8 @@ final class ScreenVolumeRendererCore {
   private var pipelinesAreBuilt: Bool {
     pipelineStateTF != nil &&
       pipelineStateTFL != nil &&
+      pipelineStateTF2D != nil &&
+      pipelineStateTF2DLit != nil &&
       pipelineStateIso != nil &&
       pipelineStateBrickVis != nil &&
       pipelineStateMarker != nil &&
@@ -611,6 +626,8 @@ final class ScreenVolumeRendererCore {
     )
     pipelineStateTF = states.tf
     pipelineStateTFL = states.tfl
+    pipelineStateTF2D = states.tf2D
+    pipelineStateTF2DLit = states.tf2DLit
     pipelineStateIso = states.iso
     pipelineStateBrickVis = states.brick
     pipelineStateMarker = states.marker
@@ -1089,7 +1106,7 @@ final class ScreenVolumeRendererCore {
       return
     }
     switch state.renderMode {
-      case .transferFunction1D, .transferFunction1DLighting:
+      case .transferFunction1D, .transferFunction1DLighting, .transferFunction2D, .transferFunction2DLighting:
         volumeAtlas.updateEmptiness(
           transferFunctions: renderTransferFunctions.activeTransferFunctions
         )

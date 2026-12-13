@@ -463,6 +463,13 @@ enum VolumeSubbrickTests {
                   LevelData(bricksX: 1, bricksXTimesBricksY: 1, prevBricks: 1,
                             fractionalBrickLayout: SIMD3(repeating: 1))]
     let requests = device.makeBuffer(length: 64 * 4, options: .storageModeShared)!
+    let colors2D = RenderTransferFunction2DSet()
+    let tf2D = TransferFunction2D([
+      TF2DPrimitive(shape: .rectangle, center: SIMD2(0.75, 0.5), size: SIMD2(0.5, 1),
+                    color: SIMD3(1, 0, 0), endColor: SIMD3(0, 1, 0),
+                    gradient: true, gradientAngle: .pi / 2, opacity: 16 / 255, softness: 0)
+    ])
+    var twoDimensional = false
     func render(_ pipeline: MTLRenderPipelineState, flag: UInt32 = 3, enabled: Bool = true,
                 iso: Float? = nil, adaptive: Bool = false,
                 states: [UInt32]? = nil, visibilityMask: UInt32 = 7) throws -> (color: [SIMD4<Float>], depth: [Float]) {
@@ -484,8 +491,12 @@ enum VolumeSubbrickTests {
       encoder.setFragmentBytes(&flagEnabled, length: 4, index: 6)
       encoder.setFragmentTexture(primary, index: 0)
       encoder.setFragmentTexture(secondary, index: 6)
-      for (c, index) in [1,7,8,9].enumerated() {
-        try transferFunctions[min(c, transferFunctions.count - 1)].bind(to: encoder, index: index)
+      if twoDimensional {
+        try colors2D.bind([tf2D], to: encoder)
+      } else {
+        for (c, index) in [1,7,8,9].enumerated() {
+          try transferFunctions[min(c, transferFunctions.count - 1)].bind(to: encoder, index: index)
+        }
       }
       encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
       encoder.endEncoding(); command.commit(); command.waitUntilCompleted()
@@ -549,7 +560,9 @@ enum VolumeSubbrickTests {
       merged[i].x == 0 && merged[i].z == 0 && merged[i].y > 0 && separate[i].y == 2 * merged[i].y
     }, "Hierarchical leaps must contribute once instead of displaying their fine children")
     levels = originalLevels
-    for name in ["volumeFragmentShaderTF", "volumeFragmentShaderTFLighting", "volumeFragmentShaderIso"] {
+    for name in ["volumeFragmentShaderTF", "volumeFragmentShaderTFLighting", "volumeFragmentShaderIso",
+                 "volumeFragmentShaderTF2D", "volumeFragmentShaderTF2DLighting"] {
+      twoDimensional = name.contains("TF2D")
       d.fragmentFunction = library.makeFunction(name: name)
       let state = try device.makeRenderPipelineState(descriptor: d)
       let iso: Float? = name == "volumeFragmentShaderIso" ? 0.5 : nil

@@ -30,6 +30,7 @@ final class RenderingParameters: ObservableObject {
   @Published var clipMin = SIMD3<Float>(0, 0, 0)
   @Published var clipMax = SIMD3<Float>(1, 1, 1)
   let transferFunctions = (0..<maximumTransferFunctionCount).map { _ in TransferFunction1D() }
+  @Published var transferFunctions2D = Array(repeating: TransferFunction2D.initial, count: 4)
   @Published private(set) var componentCount = 1
   @Published var selectedTransferFunctionChannel = 0
   var transferFunction: TransferFunction1D {
@@ -106,12 +107,17 @@ final class RenderingParameters: ObservableObject {
   }
 
   func saveDatasetTransferFunctions(to urls: [URL], description: String = "") throws {
-    try DatasetTransferFunctionStorage.save(Array(activeTransferFunctions), to: urls, description: description)
+    if renderMode.is2D {
+      try DatasetTransferFunctionStorage.save2D(transferFunctions2D.prefix(componentCount), to: urls)
+    } else {
+      guard urls.allSatisfy({ $0.pathExtension != "tf2d" }) else { throw CocoaError(.fileWriteInvalidFileName) }
+      try DatasetTransferFunctionStorage.save(Array(activeTransferFunctions), to: urls, description: description)
+    }
   }
 
   func saveDatasetTransferFunctions(to baseURL: URL, description: String = "") throws {
     try saveDatasetTransferFunctions(to: DatasetTransferFunctionStorage.fileURLs(
-      baseURL: baseURL, componentCount: componentCount), description: description)
+      baseURL: baseURL, componentCount: componentCount, twoDimensional: renderMode.is2D), description: description)
   }
 
   @discardableResult
@@ -119,7 +125,9 @@ final class RenderingParameters: ObservableObject {
     let loaded = try DatasetTransferFunctionStorage.load(Array(activeTransferFunctions), from:
       DatasetTransferFunctionStorage.fileURLs(baseURL: baseURL, componentCount: componentCount))
     if loaded { updateTransferFunctionRanges(); objectWillChange.send() }
-    return loaded
+    let loaded2D = try DatasetTransferFunctionStorage.load2D(
+      &transferFunctions2D, from: baseURL, componentCount: componentCount)
+    return loaded || loaded2D
   }
 
   @discardableResult
@@ -144,6 +152,7 @@ final class RenderingParameters: ObservableObject {
     clippingTranslation = SIMD3<Float>(0, 0, 0)
     clipMin = SIMD3<Float>(0, 0, 0)
     clipMax = SIMD3<Float>(1, 1, 1)
+    transferFunctions2D = Array(repeating: .initial, count: transferFunctions.count)
     for transferFunction in transferFunctions {
       transferFunction.reset()
     }
@@ -406,6 +415,15 @@ final class RenderingParameters: ObservableObject {
       writer.write(UInt32(data.count))
       writer.writeRaw(data)
     }
+    // Optional trailing block: original 1D-only full packets remain readable.
+    let functions = transferFunctions2D.prefix(componentCount)
+    if renderMode.is2D || functions.contains(where: { $0 != .initial }),
+       let blocks = try? functions.map({ try JSONEncoder().encode($0) }) {
+      for data in blocks {
+        writer.write(UInt32(data.count))
+        writer.writeRaw(data)
+      }
+    }
   }
 
   private func readTransferFunctions(from reader: inout DataReader) throws {
@@ -421,6 +439,15 @@ final class RenderingParameters: ObservableObject {
       let data = try reader.readRaw(Int(length))
       try transferFunctions[index].update(from: data)
     }
+    var functions = Array(repeating: TransferFunction2D.initial, count: transferFunctions.count)
+    if !reader.isAtEnd {
+      for index in 0..<count {
+        let length = Int(try reader.read() as UInt32)
+        guard length <= 1_048_576 else { throw CocoaError(.fileReadTooLarge) }
+        functions[index] = try TransferFunction2D(data: reader.readRaw(length))
+      }
+    }
+    if transferFunctions2D != functions { transferFunctions2D = functions }
   }
 
   private func updateTransferFunctionRanges() {

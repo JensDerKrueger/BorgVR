@@ -24,9 +24,11 @@ enum WebGPUShareLink {
     renderMode: RenderMode,
     normalizedIsoValue: Float
   ) -> URL? {
+    // WebGPU links only support one-dimensional transfer functions.
+    guard let mode = renderModeURLValue(renderMode) else { return nil }
     var queryItems = [
       URLQueryItem(name: "ID", value: datasetID),
-      URLQueryItem(name: "mode", value: renderModeURLValue(renderMode))
+      URLQueryItem(name: "mode", value: mode)
     ]
 
     if renderMode == .isoValue {
@@ -69,8 +71,10 @@ enum WebGPUShareLink {
     return deltaToken.count < nativeToken.count ? deltaToken : nativeToken
   }
 
-  private static func renderModeURLValue(_ renderMode: RenderMode) -> String {
+  private static func renderModeURLValue(_ renderMode: RenderMode) -> String? {
     switch renderMode {
+      case .transferFunction2D, .transferFunction2DLighting:
+        return nil
       case .transferFunction1D:
         return "tf"
       case .transferFunction1DLighting:

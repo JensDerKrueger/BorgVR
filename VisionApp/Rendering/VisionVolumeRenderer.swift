@@ -100,6 +100,9 @@ final actor VisionVolumeRenderer {
   var pipelineStateTF: MTLRenderPipelineState
   /// Render pipeline state for transfer function rendering with lighting.
   var pipelineStateTFL: MTLRenderPipelineState
+  var pipelineStateTF2D: MTLRenderPipelineState
+  var pipelineStateTF2DLit: MTLRenderPipelineState
+  private let renderTF2D = RenderTransferFunction2DSet()
   /// Render pipeline state for isosurface rendering.
   var pipelineStateIso: MTLRenderPipelineState
   /// Render pipeline state for visualizing bricks.
@@ -287,7 +290,7 @@ final actor VisionVolumeRenderer {
     let metadata = dataset.getMetadata()
     if metadata.channelInterpretation == .independentChannels {
       try renderTransferFunctions.synchronize(
-        with: initialFrameSnapshot.transferFunctions,
+        with: initialFrameSnapshot.visibilityFunctions,
         componentRanges: metadata.componentRanges,
         rangeMax: metadata.rangeMax,
         alphaEpsilon: initialFrameSnapshot.settings.alphaEpsilon
@@ -403,6 +406,8 @@ final actor VisionVolumeRenderer {
     do {
       (pipelineStateTF,
        pipelineStateTFL,
+       pipelineStateTF2D,
+       pipelineStateTF2DLit,
        pipelineStateIso,
        pipelineStateBrickVis,
        pipelineStateVolumeMarker,
@@ -532,7 +537,8 @@ extension VisionVolumeRenderer {
                                              borgVRMetaData: BORGVRMetaData,
                                              atlasTexture: MTLTexture,
                                              hasTable: GPUHashtable) throws ->
-  (MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
+  (MTLRenderPipelineState, MTLRenderPipelineState,
+   MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
@@ -582,6 +588,13 @@ extension VisionVolumeRenderer {
     pipelineDescriptorTFL.colorAttachments[1].pixelFormat = .r32Float
     pipelineDescriptorTFL.depthAttachmentPixelFormat = layerRenderer.configuration.depthFormat
     pipelineDescriptorTFL.maxVertexAmplificationCount = layerRenderer.properties.viewCount
+
+    func make2DState(_ name: String) throws -> MTLRenderPipelineState {
+      let descriptor = pipelineDescriptorTFL.copy() as! MTLRenderPipelineDescriptor
+      descriptor.label = name
+      descriptor.fragmentFunction = library.makeFunction(name: name)
+      return try device.makeRenderPipelineState(descriptor: descriptor)
+    }
 
     let pipelineDescriptorIso = MTLRenderPipelineDescriptor()
     pipelineDescriptorIso.label = "Render Pipeline for Lit Isosurfaces"
@@ -805,6 +818,8 @@ extension VisionVolumeRenderer {
     return (
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorTF),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorTFL),
+      try make2DState("volumeFragmentShaderTF2D"),
+      try make2DState("volumeFragmentShaderTF2DLighting"),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorIso),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorBrickVis),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorVolumeMarker),
@@ -1091,7 +1106,7 @@ extension VisionVolumeRenderer {
       volumeAtlas.updateEmptiness(alphaEpsilon: frameSnapshot.settings.alphaEpsilon)
     } else {
       switch frameState.renderMode {
-        case .transferFunction1D, .transferFunction1DLighting:
+        case .transferFunction1D, .transferFunction1DLighting, .transferFunction2D, .transferFunction2DLighting:
           volumeAtlas.updateEmptiness(
             transferFunctions: renderTransferFunctions.activeTransferFunctions
           )
@@ -1959,7 +1974,7 @@ extension VisionVolumeRenderer {
       let metadata = borgData.getMetadata()
       if metadata.channelInterpretation == .independentChannels {
         try renderTransferFunctions.synchronize(
-          with: frameSnapshot.transferFunctions,
+          with: frameSnapshot.visibilityFunctions,
           componentRanges: metadata.componentRanges,
           rangeMax: metadata.rangeMax,
           alphaEpsilon: frameSnapshot.settings.alphaEpsilon
@@ -2084,6 +2099,10 @@ extension VisionVolumeRenderer {
           renderEncoder.setRenderPipelineState(pipelineStateTF)
         case .transferFunction1DLighting:
           renderEncoder.setRenderPipelineState(pipelineStateTFL)
+        case .transferFunction2D:
+          renderEncoder.setRenderPipelineState(pipelineStateTF2D)
+        case .transferFunction2DLighting:
+          renderEncoder.setRenderPipelineState(pipelineStateTF2DLit)
       }
     }
 
@@ -2107,7 +2126,11 @@ extension VisionVolumeRenderer {
     renderEncoder.setVertexBuffer(cubeBuffer, offset: 0, index: VertexBufferIndex.meshPositions.rawValue)
 
     do {
-      try renderTransferFunctions.bind(to: renderEncoder)
+      if frameState.renderMode.is2D && borgData.getMetadata().channelInterpretation == .independentChannels {
+        try renderTF2D.bind(frameSnapshot.transferFunctions2D, to: renderEncoder)
+      } else {
+        try renderTransferFunctions.bind(to: renderEncoder)
+      }
     } catch {
       logger?.error("Failed to bind transfer function texture: \(error)")
     }
@@ -2142,7 +2165,7 @@ extension VisionVolumeRenderer {
       drawable: drawable
     )
 
-    if frameSnapshot.settings.transferFunctionDisplayMode !=
+    if !frameState.renderMode.is2D && frameSnapshot.settings.transferFunctionDisplayMode !=
       TransferFunctionDisplayMode.windowOnly.rawValue {
       renderTransferfunction(renderEncoder, drawable: drawable)
     } else {

@@ -219,20 +219,11 @@ struct RenderView: View {
                 }
               )
             ) {
-              if displayedRenderModeIDs.contains(0) {
-                Text("renderMode_transferFunction1D")
-                  .tag(RenderMode.transferFunction1D)
-                  .disabled(!storedAppModel.interfaceVisibility.renderModeIDs.contains(0))
-              }
-              if displayedRenderModeIDs.contains(1) {
-                Text("renderMode_transferFunction1DLighting")
-                  .tag(RenderMode.transferFunction1DLighting)
-                  .disabled(!storedAppModel.interfaceVisibility.renderModeIDs.contains(1))
-              }
-              if displayedRenderModeIDs.contains(2) {
-                Text("renderMode_isoValue")
-                  .tag(RenderMode.isoValue)
-                  .disabled(!storedAppModel.interfaceVisibility.renderModeIDs.contains(2))
+              ForEach(RenderMode.allCases.filter { displayedRenderModeIDs.contains($0.rawValue) }) { mode in
+                Text(mode.compactTitle)
+                  .accessibilityLabel(mode.description)
+                  .tag(mode)
+                  .disabled(!storedAppModel.interfaceVisibility.renderModeIDs.contains(mode.rawValue))
               }
             }
             .pickerStyle(.segmented)
@@ -448,7 +439,8 @@ struct RenderView: View {
     return DatasetStateSavePlan(
       transferFunctionURLs: sharedAppModel.renderMode == .isoValue ||
         runtimeAppModel.activeDatasetInfo?.channelInterpretation != .independentChannels ? [] : transferFunctionURL.map {
-        DatasetTransferFunctionStorage.fileURLs(baseURL: $0, componentCount: sharedAppModel.componentCount)
+        DatasetTransferFunctionStorage.fileURLs(baseURL: $0, componentCount: sharedAppModel.componentCount,
+            twoDimensional: sharedAppModel.renderMode.is2D)
       } ?? [],
       viewStateURL: DatasetStateStorage.viewStateFileURL(
         datasetID: dataset.uniqueId,

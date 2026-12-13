@@ -66,7 +66,9 @@ struct RenderControlsPanel: View {
         } else if displayedRenderModeIDs.count > 1 {
         Picker("Render Mode", selection: renderModeBinding) {
           ForEach(RenderMode.allCases.filter { displayedRenderModeIDs.contains($0.rawValue) }) { mode in
-            Text(mode.description)
+            Text(mode.compactTitle)
+              .accessibilityLabel(mode.description)
+              .help(mode.description)
               .tag(mode)
               .disabled(!interfaceVisibility.renderModeIDs.contains(mode.rawValue))
           }
@@ -75,7 +77,9 @@ struct RenderControlsPanel: View {
         .help([
           MacRenderShortcut.help("Transfer Function", shortcut: .transferFunctionRendering),
           MacRenderShortcut.help("Transfer function + lighting", shortcut: .lightingRendering),
-          MacRenderShortcut.help("Isovalue", shortcut: .isoRendering)
+          MacRenderShortcut.help("Isovalue", shortcut: .isoRendering),
+          MacRenderShortcut.help("2D transfer function", shortcut: .transfer2DRendering),
+          MacRenderShortcut.help("2D transfer function + lighting", shortcut: .lighting2DRendering)
         ].joined(separator: " · "))
         }
 

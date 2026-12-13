@@ -3,6 +3,42 @@ import Metal
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Marginal distribution of the selected scalar channel, on the same value axis as the TF.
+struct TransferFunctionHistogram: Hashable {
+  let heights: [Double]
+
+  init(_ histogram: BorgVRHistogram2D? = nil, channel: Int = 0) {
+    let n = BorgVRHistogram2D.resolution
+    guard let histogram, (0..<(histogram.counts.count / BorgVRHistogram2D.planeSize)).contains(channel) else {
+      heights = []
+      return
+    }
+    var counts = [UInt64](repeating: 0, count: n)
+    for gradient in 0..<n {
+      for value in 0..<n { counts[value] += histogram[channel, value, gradient] }
+    }
+    // A large background peak should not hide less common structures.
+    let peak = log1p(Double(max(1, counts.max() ?? 0)))
+    heights = counts.map { log1p(Double($0)) / peak }
+  }
+
+  func draw(in context: GraphicsContext, rect: CGRect, color: Color) {
+    guard heights.count > 1, rect.width > 0, rect.height > 0 else { return }
+    let step = rect.width / CGFloat(heights.count - 1)
+    var area = Path()
+    area.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+    for (index, height) in heights.enumerated() {
+      let center = rect.minX + CGFloat(index) * step
+      let y = rect.maxY - CGFloat(height) * rect.height
+      area.addLine(to: CGPoint(x: max(rect.minX, center - step / 2), y: y))
+      area.addLine(to: CGPoint(x: min(rect.maxX, center + step / 2), y: y))
+    }
+    area.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+    area.closeSubpath()
+    context.fill(area, with: .color(color.opacity(0.32)))
+  }
+}
+
 /**
  Extensions for TransferFunction1D that provide various drawing methods
  for visualizing transfer functions in a GraphicsContext.

@@ -1825,6 +1825,10 @@ final class BorgVRScriptRunner: ObservableObject {
     switch value.lowercased() {
       case "tf", "transfer", "transfer_function", "transferfunction", "transferfunction1d":
         mode = .transferFunction1D
+      case "tf2d", "transfer_function_2d":
+        mode = .transferFunction2D
+      case "lighting2d", "transfer_function_2d_lighting":
+        mode = .transferFunction2DLighting
       case "lighting", "transfer_function_lighting", "tflighting", "transferfunction1dlighting":
         mode = .transferFunction1DLighting
       case "iso", "isovalue":
@@ -1845,6 +1849,8 @@ final class BorgVRScriptRunner: ObservableObject {
       case 0: return setRenderMode("tf")
       case 1: return setRenderMode("tflighting")
       case 2: return setRenderMode("iso")
+      case 3: return setRenderMode("tf2d")
+      case 4: return setRenderMode("lighting2d")
       default: return .invalidArguments
     }
   }

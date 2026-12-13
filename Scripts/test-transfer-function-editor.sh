@@ -17,6 +17,9 @@ swiftc \
   "$ROOT/BORGVR-IO/BorgVRSharedConstants.swift" \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1D.swift" \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1DUI.swift" \
+  "$ROOT/BORGVR-Render/Transfer Function 2D/TransferFunction2D.swift" \
+  "$ROOT/BORGVR-Render/Transfer Function 2D/TransferFunction2DCanvas.swift" \
+  "$ROOT/BORGVR-Render/Transfer Function 2D/TransferFunction2DEditor.swift" \
   "$ROOT/AppSupport/Rendering/TransferFunctionEditorView.swift" \
   "$ROOT/macOSApp/PanelWindow.swift" \
   "$ROOT/Tests/TransferFunctionEditorTests.swift" \

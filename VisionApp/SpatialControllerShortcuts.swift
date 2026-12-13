@@ -459,11 +459,7 @@ enum SpatialControllerShortcutHandler {
       case .controllerRestoreTool:
         storedAppModel.setControllerTool(.restore, for: chirality)
       case .nextRenderMode:
-        let modes: [RenderMode] = [
-          .transferFunction1D,
-          .transferFunction1DLighting,
-          .isoValue
-        ]
+        let modes = RenderMode.allCases.filter { storedAppModel.interfaceVisibility.renderModeIDs.contains($0.rawValue) }
         let currentIndex = modes.firstIndex(of: sharedAppModel.renderMode) ?? -1
         try? session.perform(.setRenderMode(modes[(currentIndex + 1) % modes.count]), source: source)
       case .transferFunctionLightingMode:

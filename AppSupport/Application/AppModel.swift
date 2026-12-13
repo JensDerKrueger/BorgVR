@@ -1088,8 +1088,13 @@ final class AppModel: ObservableObject {
       return
     }
 
-    let sourceURLs = DatasetTransferFunctionStorage.fileURLs(baseURL: persistentURL, componentCount: componentCount)
-    let targetURLs = DatasetTransferFunctionStorage.fileURLs(baseURL: localURL, componentCount: componentCount)
+    func companions(_ url: URL) -> [URL] {
+      [false, true].flatMap {
+        DatasetTransferFunctionStorage.fileURLs(baseURL: url, componentCount: componentCount, twoDimensional: $0)
+      }
+    }
+    let sourceURLs = companions(persistentURL)
+    let targetURLs = companions(localURL)
     let fileManager = FileManager.default
     for (source, target) in zip(sourceURLs, targetURLs) {
       guard fileManager.fileExists(atPath: source.path), !fileManager.fileExists(atPath: target.path) else { continue }

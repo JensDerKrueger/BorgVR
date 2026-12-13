@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "primitives": [
+    {
+      "id": "93B6DDC4-D070-4CE0-B33C-A5D8E6622501",
+      "shape": "rectangle",
+      "center": [0.56, 0.19],
+      "size": [0.8, 0.36],
+      "rotation": 0,
+      "vertices": [],
+      "color": [0.02, 0.16, 0.42],
+      "endColor": [0.16, 0.88, 0.92],
+      "gradient": true,
+      "gradientAngle": 1.5707964,
+      "opacity": 0.22,
+      "softness": 0.35,
+      "subtract": false,
+      "visible": true
+    },
+    {
+      "id": "93B6DDC4-D070-4CE0-B33C-A5D8E6622502",
+      "shape": "ellipse",
+      "center": [0.66, 0.24],
+      "size": [0.55, 0.37],
+      "rotation": 0.3,
+      "vertices": [],
+      "color": [0.84, 0.17, 0.04],
+      "endColor": [1, 0.87, 0.49],
+      "gradient": true,
+      "gradientAngle": 0,
+      "opacity": 0.75,
+      "softness": 0.6,
+      "subtract": false,
+      "visible": true
+    }
+  ]
+}

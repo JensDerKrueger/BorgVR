@@ -258,6 +258,7 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
   @Published var projectsOntoVolume = true { didSet { synchronize() } }
   @Published private(set) var channels: BorgVRVolumeEditChannels = .all
   @Published private(set) var componentCount = 1
+  @Published private(set) var currentHistogram: BorgVRHistogram2D?
   @Published private(set) var channelInterpretation = BORGVRChannelInterpretation.independentChannels
   @Published private(set) var error: String?
   @Published var openingError: String?
@@ -399,6 +400,13 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
       activeState = selected
       preparedChoice = nil
       let edited = BorgVRVolumeEditDataSource(original: source, catalog: catalog, logger: logger,
+        histogramChanged: { [weak self] in
+          Task { @MainActor in
+            guard let self, self.datasetGeneration == generation else { return }
+            // Read the active revision, never a result from a previously selected state.
+            self.currentHistogram = self.dataSource?.currentHistogram
+          }
+        },
         backgroundWorkChanged: { [weak self] _ in
           Task { @MainActor in
             guard let self, self.datasetGeneration == generation else { return }
@@ -412,6 +420,7 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
       edited.didRecord = { [weak self, weak edited] in
         Task { @MainActor in
           guard let self, self.datasetGeneration == generation, self.dataSource === edited else { return }
+          if self.currentHistogram != nil { self.currentHistogram = edited?.currentHistogram }
           guard self.activeState?.id != self.workingState?.id ||
             !self.states.contains(where: { $0.id == self.workingState?.id }) else { return }
           self.activeState = self.workingState
@@ -454,6 +463,7 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
     } catch {
       self.error = error.localizedDescription
       context.attach(nil)
+      currentHistogram = source.currentHistogram
       return source
     }
   }
@@ -479,6 +489,7 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
       }
     }
     dataSource = nil
+    currentHistogram = nil
     openingError = nil
     activeState = nil
     workingState = nil
@@ -617,10 +628,14 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
     let transition = UUID()
     stateTransitionID = transition
     isOpeningState = true
+    currentHistogram = nil
     source.setPreparationReady(false)
     defer {
       source.setPreparationReady(true)
-      if datasetGeneration == generation && stateTransitionID == transition { isOpeningState = false }
+      if datasetGeneration == generation && stateTransitionID == transition {
+        currentHistogram = source.currentHistogram
+        isOpeningState = false
+      }
     }
     context.finish(source: "pointer"); context.finish(source: "touch")
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

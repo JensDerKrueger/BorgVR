@@ -10,6 +10,8 @@ swiftc -parse-as-library -module-cache-path "$BUILD_DIR/swift-module-cache" \
   "$ROOT/BORGVR-IO/BORGVRChannelInterpretation.swift" \
   "$ROOT/BORGVR-IO/BorgVRSharedConstants.swift" \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1D.swift" \
+  "$ROOT/BORGVR-Render/Transfer Function 2D/TransferFunction2D.swift" \
+  "$ROOT/BORGVR-Render/Transfer Function 2D/RenderTransferFunction2D.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/VolumeAtlasSubbrickCache.swift" \
   "$ROOT/Tests/VolumeSubbrickTests.swift" -o "$BUILD_DIR/subbrick-tests"
 "$BUILD_DIR/subbrick-tests"

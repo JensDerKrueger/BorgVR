@@ -45,7 +45,7 @@ struct InterfaceVisibility: Equatable {
     }
   }
 
-  static let allRenderModes = 7
+  static let allRenderModes = 31
   static let allInteractions = 127
   static let allPanels = 31
   var renderModes = allRenderModes
@@ -56,12 +56,12 @@ struct InterfaceVisibility: Equatable {
 
   var renderModeIDs: [UInt8] {
     let mask = renderModes & Self.allRenderModes
-    return (0..<3).filter { (mask == 0 ? 1 : mask) & (1 << $0) != 0 }.map(UInt8.init)
+    return (0..<5).filter { (mask == 0 ? 1 : mask) & (1 << $0) != 0 }.map(UInt8.init)
   }
   /// A shared active mode is visible for context, without becoming a local choice.
   func displayedRenderModeIDs(active: UInt8, inSharePlay: Bool) -> [UInt8] {
     let allowed = renderModeIDs
-    guard inSharePlay, active < 3, !allowed.contains(active) else { return allowed }
+    guard inSharePlay, active < 5, !allowed.contains(active) else { return allowed }
     return (allowed + [active]).sorted()
   }
   var interactionModes: [Interaction] {
@@ -98,7 +98,7 @@ struct InterfaceVisibility: Equatable {
   }
 
   mutating func setRenderMode(_ id: UInt8, enabled: Bool) {
-    guard id < 3 else { return }
+    guard id < 5 else { return }
     let bit = 1 << Int(id)
     let mask = renderModeIDs.reduce(0) { $0 | (1 << Int($1)) }
     let updated = enabled ? mask | bit : mask & ~bit

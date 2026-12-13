@@ -16,7 +16,10 @@ struct BorgVRTransferFunctionSnapshot {
 struct TransferEditing {
   var red = false, green = false, blue = false, opacity = true
 }
-enum RenderMode { case transferFunction1D }
+enum RenderMode {
+  case transferFunction1D, transferFunction2D
+  var is2D: Bool { self == .transferFunction2D }
+}
 final class RenderingParameters: ObservableObject {
   let transferFunctions = (0..<4).map { channel in
     let tf = TransferFunction1D()
@@ -24,6 +27,7 @@ final class RenderingParameters: ObservableObject {
     return tf
   }
   @Published var componentCount = 4
+  @Published var transferFunctions2D = Array(repeating: TransferFunction2D.initial, count: 4)
   @Published var selectedTransferFunctionChannel = 0
   @Published var transferEditing = TransferEditing()
   @Published var renderMode = RenderMode.transferFunction1D
@@ -34,7 +38,17 @@ struct EditorTestLogger {
   func info(_ text: String) {}
   func warning(_ text: String) {}
 }
+final class ScreenBorgVRSession: ObservableObject {
+  enum Command { case setTransferFunction2D(channel: Int, function: TransferFunction2D) }
+  enum Source { case userInterface }
+  func perform(_ command: Command, source: Source) throws {}
+  func performFileAction(outputs: [URL], _ action: () throws -> Void) rethrows { try action() }
+}
+final class EditorBrush {
+  @Published var currentHistogram: BorgVRHistogram2D?
+}
 final class AppModel: ObservableObject {
+  let volumeBrush = EditorBrush()
   let logger = EditorTestLogger()
   func transferFunctionFileURL() -> URL? { nil }
 }
@@ -62,15 +76,153 @@ extension View {
 
 private struct EditorTestFailure: Error { let message: String }
 
+private func sampleHistogram() throws -> BorgVRHistogram2D {
+  let metadata = BORGVRMetaData(width: 4, height: 2, depth: 1, componentCount: 2,
+    bytePerComponent: 1, voxelSpacingX: 1, voxelSpacingY: 1, voxelSpacingZ: 1,
+    brickSize: 4, overlap: 1, minValue: 0, maxValue: 255, compression: false,
+    datasetDescription: "TF test", metaDescription: "")
+  var counts = [UInt64](repeating: 0, count: 2 * BorgVRHistogram2D.planeSize)
+  counts[64] = 2
+  counts[255 * 256 + 64] = 5
+  counts[128] = 1
+  counts[BorgVRHistogram2D.planeSize + 192] = 8
+  let histogram = try BorgVRHistogram2D(counts: counts, metadata: metadata)
+  let first = TransferFunctionHistogram(histogram, channel: 0).heights
+  let second = TransferFunctionHistogram(histogram, channel: 1).heights
+  guard first[64] == 1, abs(first[128] - log(2.0) / log(8.0)) < 1e-10,
+        first[192] == 0, second[64] == 0, second[192] == 1,
+        TransferFunctionHistogram(histogram, channel: 2).heights.isEmpty,
+        TransferFunctionHistogram(nil).heights.isEmpty else {
+    throw EditorTestFailure(message: "Incorrect marginal distribution or channel")
+  }
+  return histogram
+}
+
 @MainActor
 private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
   private var window: NSWindow!
 
+  private func testTransferFunction2D() throws {
+    let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("TransferFunctions/Edges.tf2d")
+    let example = try TransferFunction2D(contentsOf: sample)
+    guard example.primitives.count == 2, example.pixels.contains(where: { $0.w > 0 }) else {
+      throw EditorTestFailure(message: "Invalid 2D example")
+    }
+    let histogram = try sampleHistogram()
+    guard let image = TF2DPreview.histogram(histogram, channel: 0),
+          let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
+          bytes[64] == 255, bytes[255 * 256 + 64] > 0, bytes[64 * 256] == 0,
+          TF2DPreview.histogram(nil, channel: 0) == nil,
+          TF2DPreview.histogram(histogram, channel: 2) == nil else {
+      throw EditorTestFailure(message: "2D histogram axes or missing channel")
+    }
+
+    var red = TF2DPrimitive(shape: .rectangle, size: [1,1], color: [1,0,0], opacity: 0.75, softness: 0)
+    var blue = TF2DPrimitive(shape: .ellipse, size: [1,1], color: [0,0,1], opacity: 0.25, softness: 0)
+    guard var cut = TF2DPrimitive.polygon([[0.2,0.2],[0.8,0.2],[0.8,0.8],[0.2,0.8]]) else {
+      throw EditorTestFailure(message: "Cannot create polygon")
+    }
+    cut.subtract = true
+    cut.opacity = 0.5
+    let tf = TransferFunction2D([red,blue,cut])
+    let center = 128 * 256 + 128
+    guard tf.pixels[center] == SIMD4(191,0,64,96), tf.pixels[0] == SIMD4(255,0,0,191),
+          tf.projection[128].w == 191, tf.pixels == TransferFunction2D([cut,blue,red]).pixels,
+          TF2DPreview.colors(tf) != nil else {
+      throw EditorTestFailure(message: "Incorrect mixing, mask, texture or skipping projection")
+    }
+    red.gradient = true
+    red.endColor = [0,1,0]
+    red.gradientAngle = .pi / 2
+    blue.visible = false
+    let ramp = TransferFunction2D([red,blue])
+    guard ramp.pixels[128].x == 255, ramp.pixels[255*256+128].y == 255 else {
+      throw EditorTestFailure(message: "Incorrect local gradient or hidden primitive")
+    }
+    red.rotation = -.pi / 2
+    let rotated = TransferFunction2D([red])
+    guard rotated.pixels[128*256+10].x == 245, rotated.pixels[128*256+245].y == 245 else {
+      throw EditorTestFailure(message: "Shape rotation must also rotate the color ramp")
+    }
+    blue.visible = true
+    blue.softness = 0.5
+    let soft = TransferFunction2D([blue])
+    guard soft.pixels[0].w == 0, soft.pixels[128*256+32].w > 0,
+          soft.pixels[128*256+32].w < soft.pixels[center].w else {
+      throw EditorTestFailure(message: "Incorrect ellipse feather")
+    }
+    let bytes2D = try tf.encoded()
+    let restored = try TransferFunction2D(data: bytes2D)
+    guard restored == tf, restored.pixels == tf.pixels,
+          (try? TransferFunction2D(data: Data(#"{"version":2,"primitives":[]}"#.utf8))) == nil,
+          (try? TransferFunction2D(data: TransferFunction2D([red,red]).encoded())) == nil else {
+      throw EditorTestFailure(message: "Invalid TF2D round trip or version/ID validation")
+    }
+  }
+
+  private func testRapidChanges() async throws {
+    let queue = TF2DBakeQueue()
+    let parameters = RenderingParameters()
+    let channel = Binding(get: { parameters.transferFunctions2D[0] },
+                          set: { parameters.transferFunctions2D[0] = $0 })
+    var point = TF2DPrimitive(shape: .ellipse)
+    queue.submit([point], to: channel)
+    await Task.yield()
+    for i in 1...20 {
+      point.center.x = Float(i) / 25
+      queue.submit([point], to: channel)
+    }
+    try await waitUntil { queue.draft == nil }
+    guard channel.wrappedValue.primitives == [point] else {
+      throw EditorTestFailure(message: "Last drag change lost")
+    }
+    point.center.y = 0.1
+    queue.submit([point], to: channel)
+    queue.finish(channel)
+    guard channel.wrappedValue.primitives == [point] else {
+      throw EditorTestFailure(message: "Export missed the last change")
+    }
+    queue.submit([], to: channel)
+    channel.wrappedValue = .initial
+    try await waitUntil { queue.draft == nil }
+    guard channel.wrappedValue == .initial else {
+      throw EditorTestFailure(message: "Older work overwrote an external change")
+    }
+  }
+
+  private func testHistogramPixels() throws {
+    let source = try sampleHistogram()
+    for (channel, peak) in [(0, 64), (1, 192), (2, -1)] {
+      let histogram = TransferFunctionHistogram(source, channel: channel)
+      let canvas = Canvas { context, size in
+        let rect = CGRect(origin: .zero, size: size)
+        context.fill(Path(rect), with: .color(.white))
+        histogram.draw(in: context, rect: rect, color: .black)
+      }.frame(width: 510, height: 100)
+      let renderer = ImageRenderer(content: canvas)
+      renderer.scale = 1
+      guard let image = renderer.cgImage else { throw EditorTestFailure(message: "Missing histogram image") }
+      let pixels = NSBitmapImageRep(cgImage: image)
+      for bin in [64, 128, 192] {
+        guard let color = pixels.colorAt(x: 2 * bin, y: 50)?.usingColorSpace(.sRGB),
+              (color.redComponent < 0.9) == (bin == peak) else {
+          throw EditorTestFailure(message: "Incorrect histogram position or unexpected background")
+        }
+      }
+    }
+  }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     Task { @MainActor in
       do {
+        try testHistogramPixels()
+        try testTransferFunction2D()
+        try await testRapidChanges()
         try await runEditor(flexible: false)
         try await runEditor(flexible: true)
+        try await runEditor(flexible: false, twoDimensions: true)
+        try await runEditor(flexible: true, twoDimensions: true)
         print("macOS TF channel picker tests passed (docked and detached layouts)")
         NSApp.terminate(nil)
       } catch {
@@ -80,19 +232,24 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  private func runEditor(flexible: Bool) async throws {
+  private func runEditor(flexible: Bool, twoDimensions: Bool = false) async throws {
     let parameters = RenderingParameters()
+    if twoDimensions { parameters.renderMode = .transferFunction2D }
+    let appModel = AppModel()
+    let histogram = try sampleHistogram()
     let samples = parameters.transferFunctions.map(\.data)
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 360),
       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
     let host = NSHostingView(rootView: TransferFunctionEditorView(usesFlexibleCanvasHeight: flexible)
-      .environmentObject(parameters).environmentObject(AppModel()).environmentObject(SharePlayCoordinator()))
+      .environmentObject(parameters).environmentObject(appModel).environmentObject(SharePlayCoordinator())
+      .environmentObject(ScreenBorgVRSession()))
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     try await waitUntil { self.segmented(in: host) != nil }
     guard let control = segmented(in: host) else { throw EditorTestFailure(message: "Missing channel picker") }
+    appModel.volumeBrush.currentHistogram = histogram
 
     var inControlCallback = false
     var publishedInsideControl = false
@@ -115,6 +272,7 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     }
     parameters.selectedTransferFunctionChannel = 0
     try await waitUntil { control.selectedSegment == 0 }
+    appModel.volumeBrush.currentHistogram = nil
     guard parameters.transferFunctions.map(\.data) == samples else {
       throw EditorTestFailure(message: "Channel selection modified TF samples")
     }

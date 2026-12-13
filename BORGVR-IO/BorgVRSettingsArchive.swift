@@ -266,7 +266,7 @@ struct BorgVRSettingsStore {
       case "oversampling": return 0.01...100
       case "screenFieldOfView": return 10...120
       case "foveationSamplingStrength": return 0...4
-      case "uiRenderModes": return 1...7
+      case "uiRenderModes": return 1...31
       case "uiInteractionModes": return 1...127
       case "uiPanelButtons": return 0...31
       case "alphaEpsilon": return 0...1

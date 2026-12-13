@@ -36,6 +36,8 @@ struct TransferFunctionEditorView: View {
   @State private var showICloudImporter = false
   @State private var showICloudExporter = false
   @State private var transferFunctionCatalog: [TransferFunctionCatalogEntry] = []
+  @State private var histogram = TransferFunctionHistogram()
+  @State private var histogram2D: BorgVRHistogram2D?
 
   private var transferFunction: TransferFunction1D {
     sharedAppModel.transferFunction(channel: runtimeAppModel.selectedTransferFunctionChannel)
@@ -86,6 +88,36 @@ struct TransferFunctionEditorView: View {
   // MARK: - View Body
 
   var body: some View {
+    if sharedAppModel.renderMode.is2D {
+      let channel = runtimeAppModel.selectedTransferFunctionChannel
+      VStack(spacing: 16) {
+        Text("2D transfer function").font(.title).bold()
+        if sharedAppModel.componentCount > 1 {
+          Picker("tf_data_channel", selection: Binding(
+            get: { runtimeAppModel.selectedTransferFunctionChannel },
+            set: { runtimeAppModel.selectedTransferFunctionChannel = $0 }
+          )) {
+            ForEach(0..<sharedAppModel.componentCount, id: \.self) { i in
+              Text(String(format: String(localized: "tf_data_channel_format"), i + 1)).tag(i)
+            }
+          }.pickerStyle(.segmented)
+        }
+        TransferFunction2DEditor(function: Binding(
+          get: { sharedAppModel.transferFunctions2D[channel] },
+          set: { tf in
+            try? session.perform(.setTransferFunction2D(channel: channel, function: tf), source: .userInterface)
+          }
+        ), histogram: histogram2D, channel: channel)
+        .id(channel)
+      }
+      .padding()
+      .onReceive(runtimeAppModel.volumeBrush.$currentHistogram) { histogram2D = $0 }
+    } else {
+      oneDimensionalEditor
+    }
+  }
+
+  private var oneDimensionalEditor: some View {
     VStack(spacing: 20) {
       // Title
       Text("tf_editor_title")
@@ -127,6 +159,7 @@ struct TransferFunctionEditorView: View {
               width: size.width,
               height: size.height - ribbonHeight - 5
             )
+            histogram.draw(in: context, rect: drawingRect, color: .primary)
             transferFunction.drawGrid(in: context, rect: drawingRect)
             transferFunction.drawCurves(
               in: context,
@@ -153,6 +186,13 @@ struct TransferFunctionEditorView: View {
         }
       }
       .frame(height: 400)
+      .onReceive(runtimeAppModel.volumeBrush.$currentHistogram) { source in
+        histogram = TransferFunctionHistogram(source, channel: runtimeAppModel.selectedTransferFunctionChannel)
+      }
+      .onChange(of: runtimeAppModel.selectedTransferFunctionChannel) {
+        histogram = TransferFunctionHistogram(runtimeAppModel.volumeBrush.currentHistogram,
+                                              channel: runtimeAppModel.selectedTransferFunctionChannel)
+      }
 
       Picker(
         "render_picker_title",

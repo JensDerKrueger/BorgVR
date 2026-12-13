@@ -99,7 +99,7 @@ struct LightingEditorView: View, Equatable {
         .screenControlButtons()
       }
 
-      if renderMode == .transferFunction1D {
+      if renderMode == .transferFunction1D || renderMode == .transferFunction2D {
         HStack(alignment: .top, spacing: 8) {
           Image(systemName: "exclamationmark.triangle.fill")
             .padding(.top, 1)

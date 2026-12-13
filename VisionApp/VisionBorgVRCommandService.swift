@@ -245,6 +245,10 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
     let renderMode: RenderMode = switch mode.lowercased() {
       case "tf", "transfer", "transfer_function", "transferfunction", "transferfunction1d":
         .transferFunction1D
+      case "tf2d", "transfer_function_2d":
+        .transferFunction2D
+      case "lighting2d", "transfer_function_2d_lighting":
+        .transferFunction2DLighting
       case "lighting", "transfer_function_lighting", "tflighting", "transferfunction1dlighting":
         .transferFunction1DLighting
       case "iso", "isovalue":
@@ -424,6 +428,8 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
 
   private func mcpName(for mode: RenderMode) -> String {
     switch mode {
+      case .transferFunction2D: "transfer_function_2d"
+      case .transferFunction2DLighting: "transfer_function_2d_lighting"
       case .transferFunction1D: "transfer_function"
       case .transferFunction1DLighting: "transfer_function_lighting"
       case .isoValue: "isovalue"

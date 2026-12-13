@@ -297,6 +297,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
   private let statusDelivery = DispatchQueue(label: "BorgVR.VolumeEditStatus")
   private var lastBackgroundWorkStatus = false
   private let histogramWorker = DispatchQueue(label: "BorgVR.EditHistogram", qos: .utility)
+  private let histogramChanged: (@Sendable () -> Void)?
   private var editedHistogram: (revision: UInt64, mask: BorgVRVolumeEditMask, value: BorgVRHistogram2D)?
 
   var currentHistogram: BorgVRHistogram2D? {
@@ -309,6 +310,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
 
   init(source: BORGVRDatasetProtocol, directory: URL, logger: LoggerBase?,
        executor: BorgVRVolumeEditExecutor? = nil,
+       histogramChanged: (@Sendable () -> Void)? = nil,
        backgroundWorkChanged: (@Sendable (Bool) -> Void)? = nil,
        initialSnapshot: BorgVRVolumeEditSnapshot? = nil, persistOriginalSnapshot: Bool = false) throws {
     let cachedSource = VolumeEditSourceCache(source)
@@ -316,6 +318,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
     self.directory = directory
     self.logger = logger
     self.backgroundWorkChanged = backgroundWorkChanged
+    self.histogramChanged = histogramChanged
     let m = source.getMetadata()
     journal = try BorgVRVolumeEditJournal(directory: directory, datasetID: m.uniqueID,
       size: SIMD3(m.width, m.height, m.depth),
@@ -1285,8 +1288,10 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
     guard getMetadata().histogram != nil else { return }
     histogramWorker.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
       guard let self else { return }
-      do { try self.refreshHistogram(revision: revision) }
-      catch is CancellationError {}
+      do {
+        try self.refreshHistogram(revision: revision)
+        self.histogramChanged?()
+      } catch is CancellationError {}
       catch BORGVRDataError.brickNotYetAvailable {
         self.scheduleHistogram(revision: revision)
       } catch {

@@ -171,7 +171,7 @@ struct RenderView: View {
           .environmentObject(renderingParameters)
           .frame(maxWidth: 720, maxHeight: .infinity)
           .padding()
-          .presentationDetents([.height(300), .medium, .large])
+          .presentationDetents(renderingParameters.renderMode.is2D ? [.large] : [.height(300), .medium, .large])
           .presentationDragIndicator(.visible)
           .presentationBackgroundInteraction(.enabled)
 
@@ -190,7 +190,7 @@ struct RenderView: View {
           )
           .padding()
           .presentationDetents([
-            .height(renderingParameters.renderMode == .transferFunction1D ? 290 : 240),
+            .height([.transferFunction1D, .transferFunction2D].contains(renderingParameters.renderMode) ? 290 : 240),
             .medium,
             .large
           ])
@@ -868,18 +868,8 @@ struct RenderView: View {
 
   @ViewBuilder
   private func renderModeLabel(for mode: RenderMode, compact: Bool) -> some View {
-    if compact {
-      switch mode {
-        case .transferFunction1DLighting:
-          Image(systemName: "lightbulb.max.fill")
-            .accessibilityLabel(mode.description)
-        case .transferFunction1D:
-          Image(systemName: "chart.xyaxis.line")
-            .accessibilityLabel(mode.description)
-        case .isoValue:
-          Image(systemName: "square.3.layers.3d.top.filled")
-            .accessibilityLabel(mode.description)
-      }
+    if compact || displayedRenderModeIDs.count > 3 {
+      Text(mode.compactTitle).accessibilityLabel(mode.description)
     } else {
       Text(mode.description)
     }
@@ -1555,7 +1545,8 @@ struct RenderView: View {
     return DatasetStateSavePlan(
       transferFunctionURLs: renderingParameters.renderMode == .isoValue ? [] :
         appModel.transferFunctionFileURL().map {
-          DatasetTransferFunctionStorage.fileURLs(baseURL: $0, componentCount: renderingParameters.componentCount)
+          DatasetTransferFunctionStorage.fileURLs(baseURL: $0, componentCount: renderingParameters.componentCount,
+            twoDimensional: renderingParameters.renderMode.is2D)
         } ?? [],
       viewStateURL: appModel.viewStateFileURL(),
       objectURL: hasObjects ? appModel.objectFileURL() : nil,

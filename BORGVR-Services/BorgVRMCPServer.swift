@@ -1085,7 +1085,7 @@ final class BorgVRMCPToolRouter {
       tool("cancel_volume_export", "Cancel the export with this job UUID, never a different job. Partial output is removed; recorded edits remain.",
         properties: ["id": ["type": "string"]], required: ["id"]),
       tool("set_render_mode", "Select transfer-function, lit transfer-function, or isovalue rendering.", properties: [
-        "mode": ["type": "string", "enum": ["transfer_function", "transfer_function_lighting", "isovalue"]]
+        "mode": ["type": "string", "enum": ["transfer_function", "transfer_function_lighting", "transfer_function_2d", "transfer_function_2d_lighting", "isovalue"]]
       ], required: ["mode"]),
       tool("set_brick_visualization", "Enable brick diagnosis or set its local type filters without changing traversal or requesting bricks. Resident regions are red, empty/skipped regions green, missing/fallback regions blue. Any nonempty subset is accepted; omitted fields stay unchanged. Also applies to subblocks. Recorded as GSC when recording is active.", properties: [
         "enabled": ["type": "boolean"], "resident": ["type": "boolean"],

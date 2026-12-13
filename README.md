@@ -894,6 +894,8 @@ BorgVR uses the following application-specific files:
 - `.data`: metadata followed by bricked, optionally compressed volume data.
 - `.tf1d`: a one-dimensional transfer function and its display metadata; multi-channel
   dataset saves use separate files for the channel transfer functions.
+- `.tf2d`: editable two-dimensional transfer function for one scalar channel.
+  See [Edges.tf2d](TransferFunctions/Edges.tf2d) for an example.
 - `.marker`: binary sphere, stroke, and mesh-instance placements, including the unique ID of
   their source dataset. Mesh instances refer to separately stored mesh assets.
 - `.mesh`: self-contained opaque mesh assets with a unique ID, description, vertex attributes,
@@ -908,6 +910,27 @@ not in the original `.data` file. Keep both together when backing up edited data
 Loading markers or measurements created for another dataset requires explicit confirmation. The
 repository includes small sample datasets for testing. Larger datasets should be kept outside the
 repository and served or opened from a local data directory.
+
+### Two-dimensional transfer functions
+
+In the native apps, select 2D or 2D with lighting and open the transfer function editor.
+The horizontal axis is scalar value, the vertical axis is gradient magnitude (increasing
+upwards). Both use the histogram normalization above. The histogram is optional: opening
+the editor never scans the volume. The 1D editor displays the marginal over all gradient bins.
+
+The UTF-8 JSON document has `version: 1` and an array of up to 64 `primitives`. Each has a
+unique UUID `id`, a `shape` (rectangle, ellipse or polygon), and a normalized `center` and
+`size` in the plot. A polygon has 3 to 64 local `vertices` in the unit square. Other shapes
+use an empty array. Positive `rotation` is counterclockwise in radians. A linear ramp from
+`color` to `endColor` (linear RGB triples in [0,1]) runs along local X, rotated by
+`gradientAngle` radians; with `gradient: false`, only `color` is used.
+
+Each visible primitive contributes its `opacity` multiplied by a smoothstep mask fading
+inwards over `softness` (0 means a hard edge). Both parameters range from 0 to 1.
+Ordinary colors are averaged using these contributions as weights. Opacity is the maximum
+contribution multiplied by one minus the maximum contribution of the `subtract` shapes.
+Subtractive shapes do not contribute color. The editor and both shaders use the same
+256 x 256 lookup table, regenerated from geometry rather than stored in the file.
 
 ## Research background
 

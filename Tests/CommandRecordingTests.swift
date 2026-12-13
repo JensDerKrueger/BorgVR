@@ -66,6 +66,17 @@ func testCommandRecordingRoundtrip(fixture: URL, directory: URL) async throws {
   try service.loadSettings(from: settingsInput)
   session.settingsBinding(Binding(get: { settings.showDatasetBoundingBox }, set: { settings.showDatasetBoundingBox = $0 })).wrappedValue = true
   try session.perform(.setBrickVisualization(enabled: true, resident: false, empty: true, missing: false), source: .userInterface)
+  let tf2D = TransferFunction2D([TF2DPrimitive(shape: .ellipse, gradient: true)])
+  try session.perform(.setRenderMode(.transferFunction2DLighting), source: .userInterface)
+  try session.perform(.setTransferFunction2D(channel: 0, function: tf2D), source: .userInterface)
+  try require(session.frameSnapshot().visibilityFunctions[0].samples == tf2D.projection,
+    "2D mode did not activate projected visibility")
+  let baseURL2D = directory.appendingPathComponent("roundtrip.tf1d")
+  try parameters.saveDatasetTransferFunctions(to: baseURL2D)
+  try require(!FileManager.default.fileExists(atPath: baseURL2D.path), "2D mode wrote a 1D companion")
+  let restored = RenderingParameters()
+  try require(try restored.loadDatasetTransferFunctions(from: baseURL2D) &&
+    restored.transferFunctions2D[0] == tf2D, "Saved 2D companion did not load")
   try session.perform(.setRenderMode(.isoValue), source: .userInterface)
   try session.perform(.setClipping(minimum: SIMD3(0.1, 0.2, 0), maximum: SIMD3(0.9, 1, 0.8)), source: .userInterface)
   session.mutate(source: .mouse, domain: .visualization) {
@@ -183,6 +194,7 @@ func testCommandRecordingRoundtrip(fixture: URL, directory: URL) async throws {
     actual.visualization.renderMode == expected.visualization.renderMode,
     "Render parameters did not round-trip: iso \(actual.visualization.normalizedIsoValue) vs \(expected.visualization.normalizedIsoValue), mode \(actual.visualization.renderMode) vs \(expected.visualization.renderMode)")
   try require(parameters.activeTransferFunctions.map(\.data) == expectedTF, "TF data did not round-trip")
+  try require(parameters.transferFunctions2D[0] == tf2D, "2D TF command did not round-trip")
   try require(actual.visualization.lighting == expected.visualization.lighting, "Lighting did not round-trip")
   try require(try settings.settingsStore().exportForRecording() == expectedSettings, "Settings did not round-trip")
   try require(model.volumeMarkers.map(BorgVRMarkerCommandState.init) == [BorgVRMarkerCommandState(marker)],
