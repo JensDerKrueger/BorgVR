@@ -55,7 +55,7 @@ struct LevelMetadata {
 
 class BORGVRMetaData {
 public:
-  static constexpr int kVersion = 5;
+  static constexpr int kVersion = 6;
 
   BORGVRMetaData() = default;
   explicit BORGVRMetaData(const std::string& filename);
@@ -107,6 +107,8 @@ public:
 private:
   void computeLevelMetadata();
 
+  int version_ = kVersion;
+  std::vector<uint8_t> histogramBlock_;
   int width_ = 0;
   int height_ = 0;
   int depth_ = 0;

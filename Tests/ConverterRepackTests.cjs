@@ -33,11 +33,11 @@ async function main() {
     return Buffer.concat([Buffer.from([0]), int64(bytes.length), int64(bytes.length), bytes]);
   }
 
-  // Parse just v5's unsigned metadata; brick offsets remain absolute file offsets.
-  function metadata(file) {
+  // Parse v6 unsigned metadata; brick offsets remain absolute file offsets.
+  function metadata(file, expectHistogram = true) {
     const bytes = fs.readFileSync(file), base = Number(bytes.readBigUInt64LE());
     assert.ok(base >= 8 && base < bytes.length, "Invalid metadata offset");
-    assert.equal(bytes.readBigInt64LE(base + 6), 5n, "Expected current v5 fixture");
+    assert.equal(bytes.readBigInt64LE(base + 6), 6n, "Expected current v6 fixture");
     const dimensions = [14, 22, 30].map(offset => Number(bytes.readBigInt64LE(base + offset)));
     const channels = Number(bytes.readBigInt64LE(base + 38));
     const width = Number(bytes.readBigInt64LE(base + 46));
@@ -76,7 +76,18 @@ async function main() {
     assert.equal(historyOffset, history.length);
     const meta = block().toString("utf8"), tailStart = offset;
     const brickCount = integer(), brickDataOffset = integer();
-    assert.equal(brickDataOffset, 0, "Expected self-contained dataset");
+    let histogram;
+    if (interpretation === 0 && expectHistogram) {
+      const start = offset;
+      histogram = block();
+      assert.equal(offset - start, brickDataOffset);
+      assert.equal(histogram.length, channels * 65536 * 8);
+      for (let channel = 0; channel < channels; ++channel) {
+        let total = 0n;
+        for (let i = 0; i < 65536; ++i) total += histogram.readBigUInt64LE((channel * 65536 + i) * 8);
+        assert.equal(total, BigInt(dimensions.reduce((a, b) => a * b)));
+      }
+    } else assert.equal(brickDataOffset, 0);
     const bricks = Array.from({ length: brickCount }, () => {
       const position = integer(), size = integer();
       const aggregate = interpretation === 0 ? range() : null;
@@ -87,7 +98,7 @@ async function main() {
     assert.equal(offset, bytes.length, "Unexpected trailing metadata");
     return { bytes, base, dimensions, channels, width, interpretation, spacingBytes, brickSize, overlap,
       aggregate, ranges, compression, stringsStart, uuid, description, metaDescription, provenance, meta,
-      tailStart, brickCount, bricks };
+      tailStart, brickCount, bricks, histogram };
   }
 
   function enrich(file) {
@@ -168,6 +179,10 @@ async function main() {
       + "spacings: nan 0.00125 0.0025 0.004\nkinds: vector domain domain domain\nendian: little\nencoding: raw\n\n"), raw]));
     run(["N", nrrd, source, "Initial fixture", "4", "1"]);
     const before = enrich(source), sourceBytes = fs.readFileSync(source);
+    const skipped = filename("without-histogram.data");
+    run(["N", nrrd, skipped, "Initial fixture", "4", "1", "--no-histogram"]);
+    const without = metadata(skipped, false);
+    assert.deepEqual(without.bytes.subarray(0, without.base), sourceBytes.subarray(0, before.base));
     assert.deepEqual(exported(source).payload, raw, "Fixture import is not lossless");
     const coarse = exported(source, 1).payload;
 
@@ -185,6 +200,7 @@ async function main() {
       assert.equal(after.compression, compression);
       assert.notEqual(after.brickCount, before.brickCount, "Derived brick layout was reused");
       assert.deepEqual(after.ranges, [[0, 4095], [1000, 31000]]);
+      assert.deepEqual(after.histogram, before.histogram, "Repacking changed the value/gradient distribution");
       assert.deepEqual(exported(output).payload, raw, "Full-resolution samples changed across brick boundaries");
       if (after.brickCount > 1) {
         assert.deepEqual(exported(output, 1).payload, coarse, "Derived LoD was not regenerated consistently");

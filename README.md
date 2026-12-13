@@ -89,20 +89,21 @@ The current development version is **3.9**. The SharePlay wire protocol is versi
 
 ### Dataset file format
 
-The `.data` format uses metadata version **5**. A one-byte component-type tag distinguishes
+New `.data` files use metadata version **6**. Native clients and servers also read the
+extended version 5 layout. A one-byte component-type tag distinguishes
 unsigned integers, signed integers (8/16/32 bits), and IEEE-754 Float32/Float64. All channels
 share one type. Dataset, channel, and brick bounds use the same type and byte width as the
 voxel components, in little-endian order. NaN propagates to both bounds of the affected range;
 infinities remain valid bounds. Rendering and processing currently still require unsigned data.
 
-The v5 header also contains a one-byte `channelInterpretation` after the component-type tag:
+Both versions contain a one-byte `channelInterpretation` after the component-type tag:
 `0` means independent scalar channels, `1` means RGB, and `2` means RGBA. Stored ASTC LDR
 bricks use `3` = RGB ASTC 4x4, `4` = RGBA ASTC 4x4,
 `5` = RGB ASTC 8x8, and `6` = RGBA ASTC 8x8. The logical component count stays three/four;
 ASTC RGB has opaque alpha. Each Z slice is tiled in row-major 16-byte ASTC blocks, with no
 ASTC file header. Brick dimensions must be multiples of the selected footprint. Optional
 LZ4 wraps this payload independently; the full brick byte count is the ASTC byte count,
-not the decoded voxel count. The numeric file-format version remains 5.
+not the decoded voxel count.
 RGB/RGBA datasets require exactly three/four unsigned 8-bit channels and store colors without alpha
 premultiplication. Three/four components alone never imply color. NRRD `RGB-color` and
 `RGBA-color` kinds preserve this distinction on import/export. QVIS also accepts `UCHAR3` and
@@ -128,9 +129,9 @@ upload directly without recompression. Editing and flat-volume export decode vox
 edited `.data` exports retain ASTC and optional LZ4. WebGPU decodes before uploading ordinary 3D
 textures, including its worker and cache recovery paths. The bounded software decoder supports
 the constant and one-partition LDR block modes emitted by BorgVR; other encodings report an error.
-Scalar TF and ISO modes remain separate. Older v5 headers without this byte must be
-updated with the external `BorgVR-v4-to-v5/borgvr_v5_upgrade` tool; the numeric format version
-remains 5. The v4 converter now writes the extended v5 layout directly.
+Scalar TF and ISO modes remain separate. For older v5 headers without the channel interpretation
+byte, run the external `BorgVR-v4-to-v5/borgvr_v5_upgrade` tool first. For v4 files, use the
+external v4 converter to produce extended v5.
 
 An ordered provenance history stores UTC timestamps (Unix milliseconds) and text for sources,
 imports, fusion, completed remote downloads, and materialized edits. A separate free-form
@@ -138,10 +139,48 @@ UTF-8 `meta` field can hold additional metadata. Provenance and `meta` each supp
 raw LZ4 block compression, independently of brick compression; readers limit each decoded
 text block to 64 MiB. The existing short and long dataset descriptions remain separate.
 
-Older `.data` versions must be converted externally; native clients and servers read version 5
-only. UUIDs and brick payload bytes can be retained when upgrading version 4 files.
 Import dialogs include an optional source note and acquisition date/time. Conversion adds a
 current, non-localized `converted by TOOL VERSION` provenance entry automatically.
+
+#### Value/gradient histograms and upgrading existing datasets
+
+The converter computes one global 256 x 256 histogram per independent scalar channel by
+default. `TerminalConverterApp` accepts `--no-histogram` to skip this step. Direct color,
+non-finite channel spans and datasets with more than 128 channels omit the histogram.
+Only real LoD 0 voxels contribute, once each, regardless of brick overlap or padding.
+
+For unsigned channels use `lo = 0` and the channel maximum `hi`, matching the 1D transfer
+function even if the original minimum is positive. Other types use the recorded minimum and
+maximum. Let `s = hi - lo`. Both indices are rounded to the nearest integer and clamped to 0...255:
+
+- X: `255 * (value - lo) / s`.
+- Y: `255 * length(dx, dy, dz) / (sqrt(3) * s)`, where each difference is the next
+  minus the previous voxel in that direction, clamped to the dataset at the boundary.
+  This is the normalized magnitude of the central difference in voxel space, not in metres.
+
+Zero-span channels use bin (0, 0). In v6 the 64-bit offset after the brick count gives the
+byte length of the optional histogram block immediately before the brick table (zero if
+absent). Its header uses the same codec byte and two 64-bit lengths as the metadata text
+blocks. The payload is raw or LZ4-compressed little-endian UInt64 counts in channel, Y, X
+order, X fastest. Each plane must sum to width x height x depth.
+
+Edits keep the original bounds. BorgVR updates the distribution in the background using
+the affected LoD 0 regions and their gradient neighbours. Each edit state stores its
+revision-specific `histogram.cache` next to the mask; missing or invalid caches are rebuilt
+from the original histogram and edit journal. An edited export gets its own bounds and histogram.
+
+To upgrade an extended v5 file or recompute a v6 histogram on macOS, close the dataset and run:
+
+```sh
+Scripts/build-data-upgrader.sh /tmp/borgvr_v5_to_v6
+/tmp/borgvr_v5_to_v6 input.data output.data
+```
+
+The standalone executable copies the stored bricks without recompressing them, preserves the
+dataset UUID and provenance, and verifies the new metadata before publishing the file. The
+destination must not exist. To replace the source instead, back it up first and use
+`/tmp/borgvr_v5_to_v6 --in-place input.data`. This still requires space for a temporary copy.
+Older v5-only clients and servers need updating before they can open v6 files.
 
 ### Collaboration
 

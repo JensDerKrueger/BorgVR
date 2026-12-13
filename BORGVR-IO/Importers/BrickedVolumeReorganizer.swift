@@ -405,6 +405,7 @@ public class BrickedVolumeReorganizer {
                          meta: String = "",
                          channelInterpretation: BORGVRChannelInterpretation = .independentChannels,
                          astcBlockSize: Int = 0,
+                         computeHistogram: Bool = true,
                          toolIdentification: String = BORGVRToolIdentification.current) throws {
 
     try cancellationToken?.checkCancellation()
@@ -506,6 +507,22 @@ public class BrickedVolumeReorganizer {
 
     try memoryMappedFile.close()
     try truncateFile(atPath: filename, toLength: UInt64(filePos))
+
+    if computeHistogram, metaData.supportsHistogram {
+      let label = L("bricked_log_histogram", value: "Computing value/gradient histogram",
+                    comment: "Log: computing the 2D transfer function histogram")
+      logger?.progress(label, 0)
+      let start = ContinuousClock.now
+      let raw = inputVolume as? RawFileAccessor
+      let file = raw == nil ? try BORGVRFileData(filename: filename, metadata: metaData) : nil
+      let histogram = try withExtendedLifetime(raw) {
+        try BorgVRHistogramBuilder.compute(metaData, raw: raw.map { UnsafeRawPointer($0.mappedMemory) },
+          source: file) { try cancellationToken?.checkCancellation() }
+      }
+      metaData.setHistogram(histogram)
+      logger?.info("\(label): \(start.duration(to: .now))")
+      logger?.progress(label, 1)
+    }
 
     try cancellationToken?.checkCancellation()
     let metadataProgress = L("bricked_log_writing_metadata", value: "Writing metadata",

@@ -137,6 +137,9 @@ final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
     }
   }
   func getMetadata() -> BORGVRMetaData { original.getMetadata() }
+  var currentHistogram: BorgVRHistogram2D? {
+    lock.withLock { transitioning || stopped ? nil : current?.currentHistogram }
+  }
   func allocateBrickBuffer() -> UnsafeMutablePointer<UInt8> { original.allocateBrickBuffer() }
   func editingStatus() -> BorgVRVolumeEditStatus? {
     lock.withLock { transitioning || stopped ? nil : current?.editingStatus() }

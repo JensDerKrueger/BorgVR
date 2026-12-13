@@ -345,6 +345,7 @@
 "bricked_log_minmax" = "Min value: %d, Max value: %d";
 
 /* Log: writing metadata */
+"bricked_log_histogram" = "Computing value/gradient histogram";
 "bricked_log_writing_metadata" = "Writing metadata";
 "bricked_log_ranges_progress_title" = "Determining value ranges";
 

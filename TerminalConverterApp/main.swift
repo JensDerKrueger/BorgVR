@@ -257,6 +257,8 @@ OPTIONS  (import, generation and repacking; not export mode E)
       Without this option, repacking retains the source sample precision.
   --no-lz4
       Disable outer LZ4 compression (enabled by default).
+  --no-histogram
+      Skip the full-resolution 2D value/gradient histogram for scalar channels.
   --color-compression none|astc4x4|astc8x8
       RGB/RGBA brick encoding (default: none). Independent of LZ4.
       ASTC is lossy; the brick size must be a multiple of its footprint.
@@ -446,7 +448,7 @@ func parseArguments(_ args: [String]) -> (Mode, Any) {
 }
 
 func parseImportOptions(_ arguments: [String]) -> (
-  arguments: [String], provenance: [BORGVRProvenanceEntry], sizeXMeters: Float?, forceSizeX: Bool, colorCompression: Int, useLZ4: Bool, quantizeTo8Bit: Bool
+  arguments: [String], provenance: [BORGVRProvenanceEntry], sizeXMeters: Float?, forceSizeX: Bool, colorCompression: Int, useLZ4: Bool, quantizeTo8Bit: Bool, computeHistogram: Bool
 ) {
   var args = arguments
   var colorCompression = 0
@@ -459,6 +461,11 @@ func parseImportOptions(_ arguments: [String]) -> (
   }
   let useLZ4 = !args.contains("--no-lz4")
   args.removeAll { $0 == "--no-lz4" }
+  let computeHistogram = !args.contains("--no-histogram")
+  args.removeAll { $0 == "--no-histogram" }
+  if !computeHistogram, args.count > 1, args[1] == "E" {
+    failUsage("--no-histogram is not applicable to export mode.")
+  }
   let quantizeTo8Bit = args.contains("--quantize-8bit")
   args.removeAll { $0 == "--quantize-8bit" }
   if quantizeTo8Bit, args.count > 1, args[1] == "E" {
@@ -498,7 +505,7 @@ func parseImportOptions(_ arguments: [String]) -> (
     logger.error("--size-x and --force-size-x apply to import modes D/Q/N/P/I/Z/V/R only.")
     exit(1)
   }
-  return (args, provenance, sizeXMeters, forceSizeX, colorCompression, useLZ4, quantizeTo8Bit)
+  return (args, provenance, sizeXMeters, forceSizeX, colorCompression, useLZ4, quantizeTo8Bit, computeHistogram)
 }
 
 func parseResamplingOptions(_ arguments: [String]) -> (arguments: [String], resampling: BorgVRVolumeResampling?) {
@@ -578,7 +585,8 @@ func convertRawVolume(inputFilename: String,
         useCompression: conversionUseLZ4,
         extensionStrategy: .fillZeroes,
         quantizeTo8Bit: conversionQuantizeTo8Bit,
-        colorCompression: conversionColorCompression
+        colorCompression: conversionColorCompression,
+        computeHistogram: importOptions.computeHistogram
       ),
       provenance: provenance,
       toolIdentification: ConverterInfo.toolIdentification
@@ -688,7 +696,8 @@ private func conversionSettings(
     useCompression: conversionUseLZ4,
     extensionStrategy: .fillZeroes,
     quantizeTo8Bit: conversionQuantizeTo8Bit,
-    colorCompression: conversionColorCompression
+    colorCompression: conversionColorCompression,
+    computeHistogram: importOptions.computeHistogram
   )
 }
 

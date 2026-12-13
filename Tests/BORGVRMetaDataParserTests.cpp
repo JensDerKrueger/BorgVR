@@ -176,6 +176,21 @@ int main(int argc, char** argv) {
   size_t astcFixtures = 0;
   for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(argv[1]).parent_path())) {
     const auto name = entry.path().filename().string();
+    if (name == "histogram.bin") {
+      std::ifstream source(entry.path(), std::ios::binary);
+      std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
+      BORGVRMetaData metadata;
+      metadata.parseFromBytes(bytes.data(), bytes.size());
+      const auto encoded = metadata.toBytes();
+      std::ofstream destination(entry.path().string() + ".cpp", std::ios::binary);
+      destination.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+      auto invalid = bytes;
+      write_i64(invalid, brick_count_offset(bytes) + 17, 8);
+      expect_rejection("wrong histogram size", invalid);
+      write_i64(bytes, 14, 7);
+      expect_rejection("wrong histogram sum", bytes);
+      continue;
+    }
     if (name.rfind("astc-", 0) == 0 && entry.path().extension() == ".bin") {
       std::ifstream source(entry.path(), std::ios::binary);
       std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());

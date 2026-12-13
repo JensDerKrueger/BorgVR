@@ -43,9 +43,13 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
    - Parameter filename: The file name containing the dataset metadata.
    - Throws: An error if loading metadata or mapping the data file fails.
    */
-  init(filename: String) throws {
-    // Load the dataset metadata.
-    metadata = try BORGVRMetaData(filename: filename)
+  convenience init(filename: String) throws {
+    try self.init(filename: filename, metadata: BORGVRMetaData(filename: filename))
+  }
+
+  /// Also used by writers after flushing the bricks but before appending the trailer.
+  init(filename: String, metadata: BORGVRMetaData) throws {
+    self.metadata = metadata
     // Open the data file specified in the metadata.
     memoryMappedFile = try MemoryMappedFile(filename: filename)
     // Compute the expected size of a full brick.

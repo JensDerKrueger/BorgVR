@@ -68,6 +68,8 @@ protocol BORGVRDatasetProtocol {
 
   /// Returns the metadata describing the dataset.
   func getMetadata() -> BORGVRMetaData
+  /// Nil if unavailable or still being updated for the active edit revision.
+  var currentHistogram: BorgVRHistogram2D? { get }
 
   /**
    Loads a brick from the dataset at the given index and copies its data into the provided output buffer.
@@ -105,6 +107,7 @@ protocol BORGVRDatasetProtocol {
 }
 
 extension BORGVRDatasetProtocol {
+  var currentHistogram: BorgVRHistogram2D? { getMetadata().histogram }
   func getASTCBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>, synchronous: Bool) throws -> Bool { false }
   var isContentReady: Bool { true }
   func getRawBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>) throws -> Int? { nil }

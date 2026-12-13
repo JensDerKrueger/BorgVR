@@ -425,6 +425,7 @@
 				BORGVRDataBase.swift,
 				BorgVREditableVolumeData.swift,
 				BORGVRFileData.swift,
+				BorgVRHistogramBuilder.swift,
 				BORGVRMetaData.swift,
 				BorgVRMetalVolumeEditProcessor.swift,
 				BorgVRSettingsArchive.swift,
@@ -490,6 +491,7 @@
 		57A002802ED3000300000001 /* Exceptions for "BORGVR-Services" folder in "macOSServer" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				BorgVRDatasetSearch.swift,
 				BorgVRMCP.swift,
 				BorgVRMCPServer.swift,
 			);

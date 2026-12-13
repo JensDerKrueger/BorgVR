@@ -348,6 +348,7 @@
 "bricked_log_minmax" = "Valor mínimo: %d, valor máximo: %d";
 
 /* Log: writing metadata */
+"bricked_log_histogram" = "Calculando el histograma de valores y magnitudes del gradiente";
 "bricked_log_writing_metadata" = "Escribiendo metadatos";
 
 /* Log: reorganization complete */

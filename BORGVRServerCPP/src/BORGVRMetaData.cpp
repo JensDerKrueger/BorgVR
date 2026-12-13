@@ -188,19 +188,19 @@ void validate_union(ComponentRange range, const std::vector<ComponentRange>& com
 }
 
 constexpr size_t kMaximumTextLength = 67'108'864;
-std::vector<uint8_t> read_text_block(BinaryReader& br) {
-  const auto codec = br.read_u8("text codec");
-  const auto raw = br.read_i64("text decoded size"), stored = br.read_i64("text stored size");
+std::vector<uint8_t> read_block(BinaryReader& br) {
+  const auto codec = br.read_u8("block codec");
+  const auto raw = br.read_i64("block decoded size"), stored = br.read_i64("block stored size");
   if (codec > 1 || raw < 0 || stored < 0 || uint64_t(raw) > kMaximumTextLength ||
       uint64_t(stored) > kMaximumTextLength || uint64_t(stored) > br.remaining() ||
       (codec == 0 && raw != stored) || (codec == 1 && (raw == 0 || stored == 0)))
-    throw std::runtime_error("Invalid metadata text block.");
+    throw std::runtime_error("Invalid metadata block.");
   std::vector<uint8_t> input(static_cast<size_t>(stored));
-  for (auto& b : input) b = br.read_u8("text payload");
+  for (auto& b : input) b = br.read_u8("block payload");
   if (!codec) return input;
   std::vector<uint8_t> output(static_cast<size_t>(raw));
   if (lz4::decompressBlock(input.data(), input.size(), output.data(), output.size()) != output.size())
-    throw std::runtime_error("Invalid LZ4 metadata text block.");
+    throw std::runtime_error("Invalid LZ4 metadata block.");
   return output;
 }
 
@@ -276,7 +276,7 @@ void BORGVRMetaData::parseFromBytes(const uint8_t* data, size_t size) {
   BinaryReader br(data + kMagicLen, size - kMagicLen);
 
   const int64_t fileVersion = br.read_i64("version");
-  if (fileVersion != kVersion) {
+  if (fileVersion != 5 && fileVersion != kVersion) {
     throw BorgVRException(BorgVRDataErrorCode::InvalidArgument,
                           "Unsupported metadata version " + std::to_string(fileVersion) +
                           " (expected " + std::to_string(kVersion) + ")");
@@ -357,7 +357,7 @@ void BORGVRMetaData::parseFromBytes(const uint8_t* data, size_t size) {
   }
   provenance_.clear(); meta_.clear();
   {
-    const auto block = read_text_block(br);
+    const auto block = read_block(br);
     BinaryReader origin(block.data(), block.size());
     const auto count = origin.read_i64("provenance count");
     if (count < 0 || count > 65536 || uint64_t(count) > origin.remaining() / 16)
@@ -369,7 +369,7 @@ void BORGVRMetaData::parseFromBytes(const uint8_t* data, size_t size) {
       provenance_.push_back({time, std::move(text)});
     }
     if (origin.remaining()) throw std::runtime_error("Trailing provenance bytes.");
-    const auto metaBlock = read_text_block(br);
+    const auto metaBlock = read_block(br);
     meta_.assign(metaBlock.begin(), metaBlock.end());
     if (!is_valid_utf8(meta_)) throw std::runtime_error("Invalid meta UTF-8.");
   }
@@ -393,6 +393,34 @@ void BORGVRMetaData::parseFromBytes(const uint8_t* data, size_t size) {
                           "Brick metadata count does not match the volume hierarchy.");
   }
 
+  version_ = static_cast<int>(fileVersion);
+  histogramBlock_.clear();
+  if (version_ == 6 && dataOffset64 > 0) {
+    constexpr size_t planeBytes = 256 * 256 * sizeof(uint64_t);
+    const size_t decodedSize = planeBytes * componentCount_;
+    if (!scalar || decodedSize > kMaximumTextLength || uint64_t(dataOffset64) > decodedSize + 17 ||
+        uint64_t(dataOffset64) > br.remaining() || dataOffset64 < 17)
+      throw std::runtime_error("Invalid histogram block size.");
+    const auto* begin = data + kMagicLen + br.offset();
+    BinaryReader block(begin, static_cast<size_t>(dataOffset64));
+    if (read_u64_le(begin + 1) != decodedSize) throw std::runtime_error("Invalid histogram dimensions.");
+    for (const auto& range : componentRanges_) {
+      if (!std::isfinite(range.maxValue - range.minValue)) throw std::runtime_error("Invalid histogram range.");
+    }
+    const auto counts = read_block(block);
+    if (block.remaining() || uint64_t(width_) * height_ > std::numeric_limits<uint64_t>::max() / depth_)
+      throw std::runtime_error("Invalid histogram layout.");
+    for (size_t plane = 0; plane < decodedSize; plane += planeBytes) {
+      uint64_t remaining = uint64_t(width_) * height_ * depth_;
+      for (size_t i = plane; i < plane + planeBytes; i += sizeof(uint64_t)) {
+        const auto count = read_u64_le(counts.data() + i);
+        if (count > remaining) throw std::runtime_error("Histogram exceeds voxel count.");
+        remaining -= count;
+      }
+      if (remaining) throw std::runtime_error("Incomplete histogram.");
+    }
+    histogramBlock_.assign(begin, begin + dataOffset64);
+  }
   if (dataOffset64 > 0) {
     if (static_cast<uint64_t>(dataOffset64) > std::numeric_limits<size_t>::max()) {
       throw BorgVRException(BorgVRDataErrorCode::InvalidArgument,
@@ -446,7 +474,7 @@ std::vector<uint8_t> BORGVRMetaData::toBytes() const {
 
   append_bytes(out, reinterpret_cast<const uint8_t*>(kMagic), kMagicLen);
 
-  append_i64_le(out, static_cast<int64_t>(kVersion));
+  append_i64_le(out, static_cast<int64_t>(version_));
   append_i64_le(out, static_cast<int64_t>(width_));
   append_i64_le(out, static_cast<int64_t>(height_));
   append_i64_le(out, static_cast<int64_t>(depth_));
@@ -486,8 +514,8 @@ std::vector<uint8_t> BORGVRMetaData::toBytes() const {
 
   append_i64_le(out, static_cast<int64_t>(brickMetadata_.size()));
 
-  // Swift toData() uses a dataOffset placeholder of 0.
-  append_i64_le(out, static_cast<int64_t>(0));
+  append_i64_le(out, static_cast<int64_t>(histogramBlock_.size()));
+  out.insert(out.end(), histogramBlock_.begin(), histogramBlock_.end());
 
   for (const auto& b : brickMetadata_) {
     append_i64_le(out, b.offset);

@@ -13,6 +13,8 @@ swiftc \
   "$ROOT/BORGVR-IO/Logger.swift" \
   "$ROOT/BORGVR-IO/BORGVRDataBase.swift" \
   "$ROOT/BORGVR-IO/BORGVRMetaData.swift" \
+  "$ROOT/BORGVR-IO/BORGVRFileData.swift" "$ROOT/BORGVR-IO/MemoryMappedFile.swift" \
+  "$ROOT/BORGVR-IO/BorgVRHistogramBuilder.swift" \
   "$ROOT/BORGVR-IO/BORGVRChannelInterpretation.swift" \
   "$ROOT/BORGVR-IO/BorgVRSharedConstants.swift" \
   "$ROOT/BORGVR-IO/BorgVRVolumeEditMask.swift" \

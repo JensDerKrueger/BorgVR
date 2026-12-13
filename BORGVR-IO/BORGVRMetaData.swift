@@ -242,16 +242,17 @@ private struct BORGVRBinaryReader: BORGVRBinaryInput {
     return T(littleEndian: value)
   }
 
-  mutating func readTextBlock() throws -> Data {
-    let codec = try readInteger(UInt8.self, context: "text codec")
-    let rawSize = try readInteger(UInt64.self, context: "text decoded size")
-    let storedSize = try readInteger(UInt64.self, context: "text stored size")
+  mutating func readBlock(expectedSize: Int? = nil) throws -> Data {
+    let codec = try readInteger(UInt8.self, context: "block codec")
+    let rawSize = try readInteger(UInt64.self, context: "block decoded size")
+    let storedSize = try readInteger(UInt64.self, context: "block stored size")
+    if let expectedSize, rawSize != expectedSize { throw BORGVRError.other("Invalid histogram length.") }
     guard codec <= 1, rawSize <= BORGVRMetaData.maximumTextByteCount,
           storedSize <= BORGVRMetaData.maximumTextByteCount,
           codec != 0 || rawSize == storedSize, codec != 1 || rawSize > 0 && storedSize > 0 else {
-      throw BORGVRError.invalidValue(context: "text block", reason: "invalid codec or length")
+      throw BORGVRError.invalidValue(context: "metadata block", reason: "invalid codec or length")
     }
-    let stored = try readData(length: Int(storedSize), context: "text block")
+    let stored = try readData(length: Int(storedSize), context: "metadata block")
     if codec == 0 { return stored }
     var decoded = Data(count: Int(rawSize))
     let count = decoded.withUnsafeMutableBytes { output in
@@ -260,7 +261,7 @@ private struct BORGVRBinaryReader: BORGVRBinaryInput {
           input.bindMemory(to: UInt8.self).baseAddress!, input.count, nil, COMPRESSION_LZ4_RAW)
       }
     }
-    guard count == Int(rawSize) else { throw BORGVRError.other("Invalid LZ4 metadata text block.") }
+    guard count == Int(rawSize) else { throw BORGVRError.other("Invalid LZ4 metadata block.") }
     return decoded
   }
 
@@ -378,7 +379,7 @@ private extension Data {
     }
   }
 
-  mutating func appendTextBlock(_ raw: Data, compress: Bool) {
+  mutating func appendBlock(_ raw: Data, compress: Bool) {
     var compressed = Data(count: raw.count)
     let count = compress && !raw.isEmpty ? compressed.withUnsafeMutableBytes { output in
       raw.withUnsafeBytes { input in
@@ -391,6 +392,54 @@ private extension Data {
     append(Data(from: UInt64(raw.count)))
     append(Data(from: UInt64(useCompressed ? count : raw.count)))
     append(useCompressed ? compressed.prefix(count) : raw)
+  }
+}
+
+/// One full-resolution value/gradient distribution per scalar channel.
+/// Row-major, value varies fastest. Counts include neither LoDs nor brick padding.
+struct BorgVRHistogram2D: Equatable, Sendable, Codable {
+  static let resolution = 256
+  static let planeSize = resolution * resolution
+  static let bytesPerChannel = planeSize * MemoryLayout<UInt64>.size
+  let counts: [UInt64]
+
+  subscript(channel: Int, value: Int, gradient: Int) -> UInt64 {
+    counts[channel * Self.planeSize + gradient * Self.resolution + value]
+  }
+
+  init(counts: [UInt64], metadata: BORGVRMetaData) throws {
+    let (area, overflowXY) = UInt64(metadata.width).multipliedReportingOverflow(by: UInt64(metadata.height))
+    let (volume, overflowZ) = area.multipliedReportingOverflow(by: UInt64(metadata.depth))
+    guard !overflowXY, !overflowZ, metadata.supportsHistogram,
+          counts.count == metadata.componentCount * Self.planeSize else {
+      throw BORGVRError.other("Invalid histogram dimensions.")
+    }
+    for channel in 0..<metadata.componentCount {
+      var remaining = volume
+      for count in counts[(channel * Self.planeSize)..<((channel + 1) * Self.planeSize)] {
+        guard count <= remaining else { throw BORGVRError.other("Histogram exceeds voxel count.") }
+        remaining -= count
+      }
+      guard remaining == 0 else { throw BORGVRError.other("Incomplete histogram.") }
+    }
+    self.counts = counts
+  }
+
+  init(block: Data, metadata: BORGVRMetaData) throws {
+    var reader = BORGVRBinaryReader(data: block)
+    let byteCount = metadata.componentCount * Self.bytesPerChannel
+    let bytes = try reader.readBlock(expectedSize: byteCount)
+    guard reader.remainingCount == 0 else { throw BORGVRError.other("Trailing histogram bytes.") }
+    var counts = [UInt64](repeating: 0, count: byteCount / 8)
+    _ = counts.withUnsafeMutableBytes { bytes.copyBytes(to: $0) }
+    try self.init(counts: counts, metadata: metadata)
+  }
+
+  var block: Data {
+    var data = Data()
+    // All BorgVR Apple targets are little-endian.
+    data.appendBlock(counts.withUnsafeBytes { Data($0) }, compress: true)
+    return data
   }
 }
 
@@ -570,7 +619,20 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
   /// Magic bytes used for file identification.
   private static let magicBytes = "BORGVR".data(using: .utf8)!
   /// The version of the metadata format.
-  private static let version: Int = 5
+  private static let version: Int = 6
+  private var storedVersion: Int?
+  var formatVersion: Int { storedVersion ?? Self.version }
+  private(set) var histogram: BorgVRHistogram2D?
+  var supportsHistogram: Bool {
+    channelInterpretation == .independentChannels &&
+      componentCount <= Self.maximumTextByteCount / UInt64(BorgVRHistogram2D.bytesPerChannel) &&
+      componentRanges.allSatisfy { ($0.maximum - $0.minimum).isFinite }
+  }
+
+  func setHistogram(_ value: BorgVRHistogram2D?) {
+    storedVersion = Self.version
+    histogram = value
+  }
   fileprivate static let maximumTextByteCount: UInt64 = 67_108_864
   private static let maximumStringByteCount = 1_048_576
   static let maximumComponentCount = 1024
@@ -897,12 +959,14 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
       throw BORGVRError.other("Incorrect component range count.")
     }
     for range in ranges { try type.validate(range, width: bytesPerComponent) }
+    if componentType != type { histogram = nil }
     componentType = type
     updateComponentRanges(ranges)
   }
 
   func setChannelInterpretation(_ interpretation: BORGVRChannelInterpretation) throws {
     try interpretation.validate(componentCount: componentCount, type: componentType, width: bytesPerComponent)
+    if channelInterpretation != interpretation { histogram = nil }
     channelInterpretation = interpretation
     if interpretation.colorInterpretation == .rgb {
       componentRanges = []
@@ -952,6 +1016,7 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
 
   func cacheExportMetadata(sourceDescription: String) -> BORGVRMetaData {
     let copy = copyProperties()
+    copy.histogram = histogram
     copy.uniqueID = uniqueID
     copy.brickMetadata = brickMetadata
     copy.provenance.append(BORGVRProvenanceEntry("Completed local download from \(sourceDescription)"))
@@ -975,6 +1040,7 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
 
   func updateComponentRanges(_ componentRanges: [BORGVRComponentRange]) {
     precondition(componentRanges.count == channelInterpretation.rangeCount(componentCount: componentCount))
+    if self.componentRanges != componentRanges { histogram = nil }
     self.componentRanges = componentRanges
     self.valueRange = .union(componentRanges)
   }
@@ -1103,7 +1169,7 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
   func toData() -> Data {
     var data = Data()
     data.append(BORGVRMetaData.magicBytes)
-    data.append(Data(from: BORGVRMetaData.version))
+    data.append(Data(from: formatVersion))
     data.append(Data(from: width))
     data.append(Data(from: height))
     data.append(Data(from: depth))
@@ -1132,11 +1198,12 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
       provenanceData.append(Data(from: entry.timestampMilliseconds))
       provenanceData.appendString(entry.text)
     }
-    data.appendTextBlock(provenanceData, compress: compressMetadataText)
-    data.appendTextBlock(Data(meta.utf8), compress: compressMetadataText)
+    data.appendBlock(provenanceData, compress: compressMetadataText)
+    data.appendBlock(Data(meta.utf8), compress: compressMetadataText)
     data.append(Data(from: Int64(brickMetadata.count)))
-    let dataOffset: Int64 = 0
-    data.append(Data(from: dataOffset))
+    let block = histogram?.block ?? Data()
+    data.append(Data(from: Int64(block.count)))
+    data.append(block)
 
     for brick in brickMetadata {
       data.append(brick.toData(type: componentType, width: bytesPerComponent,
@@ -1233,7 +1300,7 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
     provenance = []
     meta = ""
     do {
-      var originReader = BORGVRBinaryReader(data: try reader.readTextBlock())
+      var originReader = BORGVRBinaryReader(data: try reader.readBlock())
       let count = try originReader.readInteger(UInt64.self, context: "provenance count")
       guard count <= 65536, count <= UInt64(originReader.remainingCount / 16) else {
         throw BORGVRError.invalidValue(context: "provenance", reason: "invalid entry count")
@@ -1244,7 +1311,7 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
         provenance.append(BORGVRProvenanceEntry(timestampMilliseconds: time, text: text))
       }
       guard originReader.remainingCount == 0,
-            let text = String(data: try reader.readTextBlock(), encoding: .utf8) else {
+            let text = String(data: try reader.readBlock(), encoding: .utf8) else {
         throw BORGVRError.invalidValue(context: "metadata text", reason: "invalid UTF-8 or trailing provenance bytes")
       }
       meta = text
@@ -1264,7 +1331,15 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
     guard dataOffset >= 0 else {
       throw BORGVRError.invalidValue(context: "brickDataOffset", reason: "must not be negative")
     }
-    try reader.skip(dataOffset, context: "brickDataOffset")
+    histogram = nil
+    if formatVersion == 6, dataOffset > 0 {
+      guard supportsHistogram, dataOffset <= 17 + componentCount * BorgVRHistogram2D.bytesPerChannel else {
+        throw BORGVRError.other("Invalid histogram size or channel layout.")
+      }
+      histogram = try BorgVRHistogram2D(block: reader.readData(length: dataOffset, context: "histogram"), metadata: self)
+    } else {
+      try reader.skip(dataOffset, context: "brickDataOffset")
+    }
 
     let rangeCount = componentRanges.count + (channelInterpretation == .independentChannels ? 1 : 0)
     let brickMetadataRecordSize = 16 + 2 * rangeCount * bytesPerComponent
@@ -1295,9 +1370,10 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
     }
 
     let fileVersion = try reader.readInteger(Int64.self, context: "version")
-    guard fileVersion == BORGVRMetaData.version else {
+    guard fileVersion == 5 || fileVersion == BORGVRMetaData.version else {
       throw BORGVRError.unsupportedVersion(found: fileVersion, expected: BORGVRMetaData.version)
     }
+    storedVersion = Int(fileVersion)
 
     self.width = try reader.readInt("width")
     self.height = try reader.readInt("height")

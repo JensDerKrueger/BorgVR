@@ -112,12 +112,12 @@ final class EditTestDataset: BORGVRDatasetProtocol {
   let bytesPerComponent: Int
   var levels: [[UInt32]]
 
-  init(bytesPerComponent: Int) {
+  init(bytesPerComponent: Int, overlap: Int = 1) {
     self.bytesPerComponent = bytesPerComponent
     let scale: UInt32 = bytesPerComponent == 1 ? 1 : (bytesPerComponent == 2 ? 200 : 20_000_000)
     metadata = BORGVRMetaData(width: 7, height: 5, depth: 3, componentCount: 2,
       bytePerComponent: bytesPerComponent, voxelSpacingX: 0.25, voxelSpacingY: 0.5,
-      voxelSpacingZ: 1, brickSize: 4, overlap: 1, minValue: 0, maxValue: Int(200 * scale),
+      voxelSpacingZ: 1, brickSize: 4, overlap: overlap, minValue: 0, maxValue: Int(200 * scale),
       compression: false, datasetDescription: "Edit test", metaDescription: "")
     let voxelComponentCount = 210
     let rawValues: [UInt32] = (0..<voxelComponentCount).map { value in
@@ -176,7 +176,8 @@ final class EditTestDataset: BORGVRDatasetProtocol {
     for z in 0..<4 {
       for y in 0..<4 {
         for x in 0..<4 {
-          var p = [bx * 2 + x - 1, by * 2 + y - 1, bz * 2 + z - 1]
+          let edge = metadata.overlap, step = 4 - 2 * edge
+          var p = [bx * step + x - edge, by * step + y - edge, bz * step + z - edge]
           let size = [layout.size.x, layout.size.y, layout.size.z]
           var outside = false
           for axis in 0..<3 where p[axis] < 0 || p[axis] >= size[axis] {
@@ -210,7 +211,64 @@ final class EditTestDataset: BORGVRDatasetProtocol {
   }
 }
 
+private func testEditHistograms() throws {
+  let pulse = BORGVRMetaData(width: 5, height: 1, depth: 1, componentCount: 1,
+    bytePerComponent: 1, voxelSpacingX: 1, voxelSpacingY: 1, voxelSpacingZ: 1,
+    brickSize: 4, overlap: 1, minValue: 0, maxValue: 255, compression: false,
+    datasetDescription: "Pulse", metaDescription: "")
+  let bins = try [UInt8](arrayLiteral: 0, 0, 255, 0, 0).withUnsafeBytes {
+    try BorgVRHistogramBuilder.compute(pulse, raw: $0.baseAddress)
+  }
+  try check(bins?[0, 0, 0] == 2 && bins?[0, 255, 0] == 1 && bins?[0, 0, 147] == 2,
+            "Incorrect pulse gradient bins")
+  pulse.updateComponentRanges([BORGVRComponentRange(minValue: 200, maxValue: 200)])
+  let constant = try [UInt8](repeating: 200, count: 5).withUnsafeBytes {
+    try BorgVRHistogramBuilder.compute(pulse, raw: $0.baseAddress)
+  }
+  try check(constant?[0, 255, 0] == 5, "Unsigned transfer functions use zero as their lower bound")
+  for overlap in [0, 1] {
+    let source = EditTestDataset(bytesPerComponent: 1, overlap: overlap)
+    let m = source.metadata
+    var raw = source.levels[0].map { UInt8($0) }
+    func dense() throws -> BorgVRHistogram2D? {
+      try raw.withUnsafeBytes { try BorgVRHistogramBuilder.compute(m, raw: $0.baseAddress) }
+    }
+    m.setHistogram(try dense())
+    let bricked = try BorgVRHistogramBuilder.compute(m, source: source)
+    try check(bricked != nil && bricked == m.histogram, "Histogram counted padding or missed a brick face")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("histogram-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = dir.appendingPathComponent("histogram.cache")
+    var edited = try BorgVREditableVolumeData(source: source, directory: dir, logger: nil)
+    func compare() throws {
+      let expected = try dense()
+      let deadline = Date().addingTimeInterval(5)
+      while edited.currentHistogram == nil && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+      try check(edited.currentHistogram == expected, "Edited histogram differs from dense reference (overlap \(overlap))")
+    }
+    let boundary = m.brickSize - 2 * overlap
+    for x in [boundary - 1, boundary] {
+      let point = BorgVRVolumeBrushSample(center: SIMD3((Double(x) + 0.5) * 0.25, 0.25, 0.5), radius: 0.1)
+      try waitForEditOperation { edited.brush([point], mode: .erase, channels: .selected([1]), completion: $0) }
+      raw[x * 2 + 1] = 0
+      try compare()
+    }
+    try waitForEditOperation { edited.shutdown(completion: $0) }
+    try check(FileManager.default.fileExists(atPath: cache.path), "Edit histogram not saved")
+    if overlap == 0 { try Data([1]).write(to: cache) }
+    edited = try BorgVREditableVolumeData(source: source, directory: dir, logger: nil)
+    try compare()
+    try waitForEditOperation { edited.brush([.init(center: .zero, radius: 10)], mode: .restore, completion: $0) }
+    try check(edited.currentHistogram == m.histogram, "Restore did not restore original histogram")
+    try waitForEditOperation { edited.discardAllEdits(completion: $0) }
+    try check(!FileManager.default.fileExists(atPath: cache.path), "Discard retained histogram cache")
+    try waitForEditOperation { edited.shutdown(completion: $0) }
+  }
+  print("2D histogram: pulse, brick boundaries, channel edits, sidecar recovery and restore passed")
+}
+
 func runVolumeEditTests() throws {
+  try testEditHistograms()
   try testCompactEditMask()
   try testChannelEditMask()
   try testChannelEditMaterialization()

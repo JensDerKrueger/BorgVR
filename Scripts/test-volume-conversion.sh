@@ -33,6 +33,7 @@ swiftc \
   "$ROOT/BORGVR-IO/BorgVRASTCCodec.swift" "$ROOT/BORGVR-IO/BORGVRMetaData.swift" \
   "$ROOT/BORGVR-IO/BORGVRChannelInterpretation.swift" \
   "$ROOT/BORGVR-IO/BORGVRFileData.swift" \
+  "$ROOT/BORGVR-IO/BorgVRHistogramBuilder.swift" \
   "$ROOT/BORGVR-IO/BORGVRVolumeExporter.swift" \
   "$ROOT/BORGVR-IO/BorgVRVolumeEditMask.swift" \
   "$ROOT/BORGVR-IO/BorgVRVolumeOriginalBrick.swift" \

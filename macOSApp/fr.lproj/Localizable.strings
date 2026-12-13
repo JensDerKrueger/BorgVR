@@ -344,6 +344,7 @@
 "bricked_log_minmax" = "Valeur min : %d, valeur max : %d";
 
 /* Log: writing metadata */
+"bricked_log_histogram" = "Calcul de l’histogramme des valeurs et des normes du gradient";
 "bricked_log_writing_metadata" = "Écriture des métadonnées";
 "bricked_log_ranges_progress_title" = "Détermination des plages de valeurs";
 

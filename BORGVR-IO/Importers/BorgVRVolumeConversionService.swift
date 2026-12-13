@@ -163,6 +163,7 @@ public struct BorgVRVolumeConversionSettings: Sendable {
   public let extensionStrategy: ExtensionStrategy
   public let quantizeTo8Bit: Bool
   public let colorCompression: Int
+  public let computeHistogram: Bool
 
   public init(
     brickSize: Int,
@@ -170,7 +171,8 @@ public struct BorgVRVolumeConversionSettings: Sendable {
     useCompression: Bool,
     extensionStrategy: ExtensionStrategy,
     quantizeTo8Bit: Bool = false,
-    colorCompression: Int = 0
+    colorCompression: Int = 0,
+    computeHistogram: Bool = true
   ) {
     self.brickSize = brickSize
     self.overlap = overlap
@@ -178,6 +180,7 @@ public struct BorgVRVolumeConversionSettings: Sendable {
     self.extensionStrategy = extensionStrategy
     self.quantizeTo8Bit = quantizeTo8Bit
     self.colorCompression = colorCompression
+    self.computeHistogram = computeHistogram
   }
 
   public func validate() throws {
@@ -1147,6 +1150,7 @@ public enum BorgVRVolumeConversionService {
       meta: request.meta,
       channelInterpretation: source.channelInterpretation,
       astcBlockSize: request.settings.colorCompression,
+      computeHistogram: request.settings.computeHistogram,
       toolIdentification: request.toolIdentification
     )
   }

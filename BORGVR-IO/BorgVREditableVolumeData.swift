@@ -222,11 +222,17 @@ private final class VolumeEditExportWriter {
     chunk.removeAll(keepingCapacity: true)
   }
 
-  func finish() throws {
+  func finish(url: URL, checkCancellation: () throws -> Void) throws {
     try flush()
     metadata.updateComponentRanges(minima.indices.map {
       BORGVRComponentRange(minValue: minima[$0], maxValue: maxima[$0])
     })
+    if metadata.supportsHistogram {
+      // The export has its own ranges and UUID; derive bins from the actual written voxels.
+      let exported = try BORGVRFileData(filename: url.path, metadata: metadata)
+      metadata.setHistogram(try BorgVRHistogramBuilder.compute(metadata, source: exported,
+        checkCancellation: checkCancellation))
+    }
     try file.write(contentsOf: metadata.toData())
     try file.seek(toOffset: 0)
     try file.write(contentsOf: Data(from: UInt64(offset)))
@@ -290,6 +296,16 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
   private let backgroundWorkChanged: (@Sendable (Bool) -> Void)?
   private let statusDelivery = DispatchQueue(label: "BorgVR.VolumeEditStatus")
   private var lastBackgroundWorkStatus = false
+  private let histogramWorker = DispatchQueue(label: "BorgVR.EditHistogram", qos: .utility)
+  private var editedHistogram: (revision: UInt64, mask: BorgVRVolumeEditMask, value: BorgVRHistogram2D)?
+
+  var currentHistogram: BorgVRHistogram2D? {
+    lock.withLock {
+      guard !stopped, !resetting else { return nil }
+      if !maskHasEdits { return getMetadata().histogram }
+      return editedHistogram?.revision == recordedRevision ? editedHistogram?.value : nil
+    }
+  }
 
   init(source: BORGVRDatasetProtocol, directory: URL, logger: LoggerBase?,
        executor: BorgVRVolumeEditExecutor? = nil,
@@ -360,6 +376,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
       try journal.checkpoint()
     }
     updateBackgroundWorkStatus()
+    if maskHasEdits { scheduleHistogram(revision: recordedRevision) }
   }
 
   var hasPendingBrickUpdates: Bool { lock.withLock { pendingBrickUpdates } }
@@ -451,6 +468,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
       demandWorker.sync {}
       coarseDemandWorker.sync {}
       originalWorker.sync {}
+      histogramWorker.sync {}
       materializations.wait()
       do {
         // Persistence can enqueue encodings; drain it before closing the derived cache.
@@ -787,6 +805,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
         }
         let updated = journal.snapshot()
         lock.withLock { maskHasEdits = !updated.mask.isOriginal }
+        scheduleHistogram(revision: updated.revision)
         if !lock.withLock({ gpuBrushRendererCount > 0 }) {
           // CPU fallback prioritizes the finest resident bricks. The GPU path
           // previews all resident LODs without waiting for materialization.
@@ -835,6 +854,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
         demandWorker.sync {}
         coarseDemandWorker.sync {}
         originalWorker.sync {}
+        histogramWorker.sync {}
         materializations.wait()
         try journal.discardAllEdits()
         let revision = journal.snapshot().revision
@@ -842,6 +862,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
           desired.removeAll(); ranges.removeAll(); pendingEraseRanges.removeAll(); dirtyIDs.removeAll()
           astcFailures.removeAll()
           maskHasEdits = false
+          editedHistogram = nil
           readyBricks.removeAll(); readyOrder.removeAll(); readyBytes = 0
           backgroundIDs.removeAll(); persistencePending.removeAll()
           persistenceFailures.removeAll()
@@ -1098,7 +1119,7 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
             }
           }
           try checkCancellation()
-          try writer.finish()
+          try writer.finish(url: temporary, checkCancellation: checkCancellation)
           try flushPreparedEdits(cancellationToken: cancellationToken)
           try checkCancellation()
           try FileManager.default.moveItem(at: temporary, to: url)
@@ -1250,6 +1271,92 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
     persistenceSpace.signal()
     // Yield between bricks so stop/compaction requests can interleave.
     persistenceWorker.async { [self] in persistNextBrick() }
+  }
+
+  private struct HistogramCache: Codable {
+    let datasetID: String
+    let stateID: UUID
+    let revision: UInt64
+    let block: Data
+  }
+
+  // Debounce strokes. An interrupted or missing cache is derived from the journal on reopen.
+  private func scheduleHistogram(revision: UInt64) {
+    guard getMetadata().histogram != nil else { return }
+    histogramWorker.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
+      guard let self else { return }
+      do { try self.refreshHistogram(revision: revision) }
+      catch is CancellationError {}
+      catch BORGVRDataError.brickNotYetAvailable {
+        self.scheduleHistogram(revision: revision)
+      } catch {
+        self.logger?.warning("Could not update edit histogram: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  private func refreshHistogram(revision: UInt64) throws {
+    func check() throws {
+      if lock.withLock({ stopped || resetting || recordedRevision != revision }) { throw CancellationError() }
+    }
+    try check()
+    let m = getMetadata(), snapshot = journal.snapshot()
+    guard snapshot.revision == revision, let base = m.histogram else { return }
+    let url = directory.appendingPathComponent("histogram.cache")
+    if snapshot.mask.isOriginal {
+      lock.withLock { editedHistogram = nil }
+      try? FileManager.default.removeItem(at: url)
+      return
+    }
+    let previous = lock.withLock { editedHistogram }
+    if previous == nil, let bytes = try? Data(contentsOf: url),
+       let saved = try? PropertyListDecoder().decode(HistogramCache.self, from: bytes),
+       saved.datasetID == m.uniqueID, saved.stateID == snapshot.editStateID, saved.revision == revision,
+       let value = try? BorgVRHistogram2D(block: saved.block, metadata: m) {
+      lock.withLock { editedHistogram = (revision, snapshot.mask, value) }
+      return
+    }
+    guard let revisions = snapshot.brickRevisions else { return }
+    let ids = Set(revisions.compactMap { id, last -> Int? in
+      if let previous, last <= previous.revision { return nil }
+      return id
+    })
+    let value = try BorgVRHistogramBuilder.updating(previous?.value ?? base, original: source, ids: ids,
+      previous: previous.map { Self.histogramMask($0.mask, metadata: m) },
+      current: Self.histogramMask(snapshot.mask, metadata: m), checkCancellation: check)
+    try check()
+    let encoder = PropertyListEncoder()
+    encoder.outputFormat = .binary
+    let bytes = try encoder.encode(HistogramCache(datasetID: m.uniqueID, stateID: snapshot.editStateID,
+      revision: revision, block: value.block))
+    try check()
+    try bytes.write(to: url, options: .atomic)
+    lock.withLock { editedHistogram = (revision, snapshot.mask, value) }
+  }
+
+  private static func histogramMask(_ mask: BorgVRVolumeEditMask, metadata m: BORGVRMetaData)
+    -> (Int, UnsafeMutablePointer<UInt8>) -> Void {
+    { id, bytes in
+      let b = m.brickSize, grid = m.levelMetadata[0].totalBricks
+      let origin = SIMD3(id % grid.x, id / grid.x % grid.y, id / (grid.x * grid.y))
+        &* (b - 2 * m.overlap) &- SIMD3(repeating: m.overlap)
+      let width = m.bytesPerComponent, channels = m.componentCount
+      switch mask.coverage(in: brickFootprint(index: id, level: 0, metadata: m)) {
+        case .original: return
+        case .erased:
+          memset(bytes, 0, b * b * b * width * channels)
+          return
+        case .mixed: break
+      }
+      for z in 0..<b { for y in 0..<b { for x in 0..<b {
+        let erased = mask.erasedChannels(at: origin &+ SIMD3(x, y, z))
+        if case .original = erased { continue }
+        let index = (x + b * (y + b * z)) * channels
+        for c in 0..<channels where erased.isErased(component: c) {
+          memset(bytes + (index + c) * width, 0, width)
+        }
+      } } }
+    }
   }
 
   private func affectedBrickIDs(_ samples: [BorgVRVolumeBrushSample],
