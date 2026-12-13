@@ -71,6 +71,8 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
       ? session.visualizationState.componentCount : 0
   }
 
+  var transferFunctions2D: [TransferFunction2D] { session.visualizationState.transferFunctions2D }
+
   func transferFunction(channel: Int) throws -> BorgVRMCPTransferFunction {
     guard session.runtimeState.rendererHasActiveDataset else { throw BorgVRMCPCommandError.noDataset }
     guard (0..<transferFunctionCount).contains(channel) else {

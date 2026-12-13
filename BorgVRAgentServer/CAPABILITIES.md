@@ -5,7 +5,7 @@ Dies ist ein statischer Abdeckungsnachweis, keine Laufzeitfreigabe und kein Nach
 Plattformangaben beschreiben die Benutzerfunktion; konkrete MCP- und Agentenaufrufe haben zusätzliche Grenzen.
 Der Swift-Assistent ist auch im Startmenü nutzbar. Lokale Freigaben, Datensatz- und Rendererzustand begrenzen die tatsächlich verfügbaren Werkzeuge.
 
-Erfasst: **77 Funktionsgruppen**, **64 MCP-Werkzeuge**, **47 maximal erlaubte native Agentenwerkzeuge**, **100 Command-/UI-Registereinträge**, **105 unterschiedliche GSC-Namen**.
+Erfasst: **79 Funktionsgruppen**, **68 MCP-Werkzeuge**, **51 maximal erlaubte native Agentenwerkzeuge**, **103 Command-/UI-Registereinträge**, **109 unterschiedliche GSC-Namen**.
 
 Der Agent filtert weiter nach Plattform, RGB/RGBA und Bildfreigabe. Beispiel: Hintergrund/Projektion entfallen auf visionOS.
 GSC meint benannte macOS-DSL-Befehle. `sessioncommand` kann weitere native Commands verlustfrei auf allen nativen Plattformen wiedergeben;
@@ -55,6 +55,8 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 | Darstellung | [Interaktionsmodus und TF-Malwerkzeug auswählen](#render-interaction) | dataset | vorhanden | nein | nein |
 | Transferfunktionen | [Intensitätsschwellen vergleichen](#tf-intensity_preview) | dataset | lokale Funktion | nein | nein |
 | Transferfunktionen | [Mehrkanal-TF lesen und durch RGBA-Einträge oder Stützstellen ändern](#tf-samples) | dataset | vorhanden | ja | ja* |
+| Transferfunktionen | [1D- und 2D-Histogramme des aktuellen Editierstands](#tf-histogram) | dataset | Service/Abfrage | ja | ja* |
+| Transferfunktionen | [2D-Transferfunktionen als geometrische Primitive lesen und setzen](#tf-primitives) | dataset | vorhanden | ja | ja* |
 | Transferfunktionen | [Aktiven TF-Kanal und bearbeitete RGBA-Komponenten auswählen](#tf-channel) | dataset | vorhanden | nein | nein |
 | Transferfunktionen | [TF-Katalog durchsuchen, TF laden und speichern](#tf-files) | dataset | teilweise | ja | nein |
 | Volumenbearbeitung | [Pinselmodus, Radius, Projektion und Kanäle einstellen](#edit-brush) | dataset | vorhanden | ja | ja* |
@@ -453,7 +455,7 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 ### Rendermodus und Isowert ändern
 
 - Kennung: `render.mode`; Plattformen: macOS, iOS, visionOS; Kontext: `dataset`; Wirkung: reversible Darstellung.
-- Register: `BorgVRCommand.setRenderMode`, `BorgVRCommand.setNormalizedIsoValue`, `MacRenderShortcut.transferFunctionRendering`, `MacRenderShortcut.lightingRendering`, `MacRenderShortcut.isoRendering`
+- Register: `BorgVRCommand.setRenderMode`, `BorgVRCommand.setNormalizedIsoValue`, `MacRenderShortcut.transferFunctionRendering`, `MacRenderShortcut.lightingRendering`, `MacRenderShortcut.isoRendering`, `MacRenderShortcut.transfer2DRendering`, `MacRenderShortcut.lighting2DRendering`
 - MCP: `set_render_mode`, `set_iso_value`
 - Native Agentenwerkzeuge: `set_iso_value`, `set_render_mode`
 - Benannte GSC-Befehle (macOS): `rendermode`, `setmethod`, `isovalue`, `isovalueNormalized`
@@ -628,6 +630,34 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Zustandsabfrage: get_transfer_function; Agent erhält ggf. eine markierte Vorschau statt der vollständigen Tabelle.
 - Lücke: Kein exakter zustandsbewahrender Snapshot-Handle für TF-Restaurierung über den Agenten.
 - Nächster Schritt: Exakte lokale Snapshots mit begrenzten Handles ergänzen; RGB/RGBA weiterhin ohne TF-Werkzeuge.
+- Quellen: [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
+- Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
+
+<a id="tf-histogram"></a>
+### 1D- und 2D-Histogramme des aktuellen Editierstands
+
+- Kennung: `tf.histogram`; Plattformen: macOS, iOS, visionOS; Kontext: `dataset`; Wirkung: nur lesen.
+- Register: kein spezifischer Command/UI-Registereintrag
+- MCP: `get_histogram_1d`, `get_histogram_2d`
+- Native Agentenwerkzeuge: `get_histogram_1d`, `get_histogram_2d`
+- Benannte GSC-Befehle (macOS): `gethistogram1d`, `gethistogram2d`
+- Zustandsabfrage: Voxelzahlen pro Skalarwert bzw. pro Wert und Gradientenbetrag. Optional benachbarte Zellen zusammenfassen.
+- Lücke: Ohne aktuelles Histogramm wird available=false gemeldet. Keine Neuberechnung durch die Abfrage.
+- Nächster Schritt: Bei Bedarf die Auflösung verfeinern und Folgeseiten über nextOffset lesen.
+- Quellen: [BORGVR-IO/BORGVRMetaData.swift](../BORGVR-IO/BORGVRMetaData.swift), [BORGVR-Services/BorgVRMCP.swift](../BORGVR-Services/BorgVRMCP.swift), [AppSupport/Voice/BorgVRVoiceAgentBridge.swift](../AppSupport/Voice/BorgVRVoiceAgentBridge.swift)
+- Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
+
+<a id="tf-primitives"></a>
+### 2D-Transferfunktionen als geometrische Primitive lesen und setzen
+
+- Kennung: `tf.primitives`; Plattformen: macOS, iOS, visionOS; Kontext: `dataset`; Wirkung: reversible Darstellung.
+- Register: `BorgVRCommand.setTransferFunction2D`
+- MCP: `get_transfer_function_2d`, `set_transfer_function_2d`
+- Native Agentenwerkzeuge: `get_transfer_function_2d`, `set_transfer_function_2d`
+- Benannte GSC-Befehle (macOS): `gettransferfunction2d`, `settransferfunction2d`
+- Zustandsabfrage: Kanalweise alle Formen mit IDs, Farben und Deckkraft lesen. Für die Anzeige einen der 2D-Modi auswählen.
+- Lücke: Die Liste wird vollständig ersetzt, nicht einzeln gepatcht.
+- Nächster Schritt: Bei Teiländerungen nicht betroffene Formen und IDs beibehalten.
 - Quellen: [AppSupport/Voice/VoiceAgentProtocol.swift](../AppSupport/Voice/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 

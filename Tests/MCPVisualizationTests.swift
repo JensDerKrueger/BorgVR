@@ -166,6 +166,12 @@ struct MCPVisualizationTests {
     try service.setTransferFunction(.init(channel: 0, samples: [[1, 2, 3, 4]]))
     try service.loadTransferFunction(channel: 0, from: tfURL)
     try expect(try service.transferFunction(channel: 0) == first, "Native TF file did not round-trip")
+    let shape: [String: Any] = ["shape": "ellipse", "center": [0.4, 0.6], "color": [1, 0, 0],
+      "gradient": true, "endColor": [0, 1, 0], "opacity": 0.75]
+    try service.setTransferFunction2D(channel: 0, primitives: [shape])
+    let ellipse = try service.transferFunction2D(channel: 0)
+    try expect(ellipse.primitives.first?.gradient == true && ellipse.primitives.first?.endColor == SIMD3(0, 1, 0),
+               "The new 2D command lost the color ramp")
 
     let background = BorgVRMCPBackgroundState(mode: "gradient", primary: [0, 0, 0, 1], secondary: [0.2, 0.4, 0.6, 1])
     try service.setBackground(background)
@@ -175,6 +181,7 @@ struct MCPVisualizationTests {
     try service.setScreenProjection(fieldOfView: 70, parallel: true)
     let stateURL = root.appendingPathComponent("picture.json")
     try service.saveVisualizationState(to: stateURL)
+    try service.setTransferFunction2D(channel: 0, primitives: [])
     try service.reset(.all)
     try service.setBackground(.init(mode: "solid", primary: [1, 1, 1, 1], secondary: [0, 0, 0, 1]))
     try service.setScreenProjection(fieldOfView: 45, parallel: false)
@@ -184,6 +191,7 @@ struct MCPVisualizationTests {
     try expect(state.lighting.ambient == [0.25, 0.25, 0.25] && settings.parallelProjection && settings.screenFieldOfView == 70,
       "Light/projection roundtrip failed")
     try expect(try service.transferFunction(channel: 0) == first, "Picture TF roundtrip failed")
+    try expect(try service.transferFunction2D(channel: 0) == ellipse, "Picture 2D TF roundtrip failed")
     let restoredBackground = service.background()
     try expect(restoredBackground.mode == background.mode &&
       zip(restoredBackground.primary + restoredBackground.secondary, background.primary + background.secondary)
@@ -227,10 +235,61 @@ struct MCPVisualizationTests {
     let tools = try await request("tools/list")
     let names = Set(((tools["result"] as! [String: Any])["tools"] as! [[String: Any]]).compactMap { $0["name"] as? String })
     try expect(Set(["get_transfer_function", "set_transfer_function", "set_transfer_function_component",
+      "get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d",
       "save_transfer_function", "load_transfer_function",
       "get_background", "set_background", "save_visualization_state", "load_visualization_state",
       "save_settings", "load_settings", "reset_settings", "get_window_state", "resize_window",
       "set_fullscreen", "start_command_recording", "stop_command_recording", "replay_command_recording"]).isSubset(of: names), "MCP tools are missing")
+    let noHistogram = try await tool("get_histogram_2d")["structuredContent"] as? [String: Any]
+    try expect(noHistogram?["available"] as? Bool == false && (noHistogram?["counts"] as? [Int])?.isEmpty == true,
+               "Missing live histogram silently fell back to the original")
+    let sourceURL = root.appendingPathComponent("histogram.data")
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[1]), to: sourceURL)
+    _ = model.volumeBrush.open(try BORGVRFileData(filename: sourceURL.path), datasetURL: sourceURL)
+    try await model.volumeBrush.waitForStateReady()
+    guard let histogram = metadata.histogram else { throw Failure.failed("Missing fixture histogram") }
+    let joint = try await tool("get_histogram_2d")["structuredContent"] as? [String: Any]
+    try expect(joint?["counts"] as? [UInt64] == histogram.counts, "2D counts or axis order changed")
+    let marginal = try await tool("get_histogram_1d")["structuredContent"] as? [String: Any]
+    let reference = (0..<256).map { x in (0..<256).reduce(UInt64(0)) { $0 + histogram[0, x, $1] } }
+    try expect(marginal?["counts"] as? [UInt64] == reference, "1D marginal does not sum gradients")
+    let pooled = try await tool("get_histogram_2d", ["bins": 2])["structuredContent"] as? [String: Any]
+    var quadrants = [UInt64](repeating: 0, count: 4)
+    for y in 0..<256 {
+      for x in 0..<256 { quadrants[2 * (y / 128) + x / 128] += histogram[0, x, y] }
+    }
+    try expect(pooled?["counts"] as? [UInt64] == quadrants, "Pooled bins are not voxel sums")
+    for invalid: Any in [0, -1, 3, 512, 2.5, true] {
+      try expect(try await tool("get_histogram_1d", ["bins": invalid])["isError"] as? Bool == true,
+                 "Invalid histogram resolution accepted")
+    }
+    let file2D = root.appendingPathComponent("shapes.tf2d")
+    _ = try await tool("save_transfer_function", ["output_path": file2D.path])
+    try expect(try TransferFunction2D(contentsOf: file2D) == ellipse, "MCP saved the wrong TF format")
+    let polygon: [String: Any] = ["shape": "polygon", "vertices": [[0, 0], [1, 0], [0, 1]], "subtract": true]
+    let update2D: [String: Any] = ["primitives": [shape, polygon]]
+    for changed in [true, false] {
+      let receipt = try await tool("set_transfer_function_2d", update2D)["structuredContent"] as? [String: Any]
+      try expect(receipt?["changed"] as? Bool == changed, "Unexpected 2D TF change receipt")
+    }
+    let read2D = try await tool("get_transfer_function_2d")["structuredContent"] as? [String: Any]
+    let readShapes = read2D?["primitives"] as? [[String: Any]]
+    try expect(readShapes?.count == 2 && readShapes?.last?["subtract"] as? Bool == true, "2D TF getter lost a cutout")
+    guard let retained = readShapes?.first else { throw Failure.failed("Missing 2D ellipse") }
+    _ = try await tool("set_transfer_function_2d", ["primitives": [polygon, retained]])
+    let before2D = try service.transferFunction2D(channel: 0)
+    try expect(before2D.primitives.last == ellipse.primitives.first, "Inserting a shape stole an existing ID")
+    try expect(try await tool("set_transfer_function_2d", ["primitives": [retained, retained]])["isError"] as? Bool == true,
+               "Duplicate 2D primitive IDs accepted")
+    for invalid: [String: Any] in [["shape": "polygon"], ["shape": "ellipse", "opacity": 1.1],
+                                  ["shape": "rectangle", "size": [-1, 0]], ["shape": "circle"]] {
+      try expect(try await tool("set_transfer_function_2d", ["primitives": [invalid]])["isError"] as? Bool == true,
+                 "Invalid 2D primitive accepted")
+    }
+    try expect(try service.transferFunction2D(channel: 0) == before2D && service.transferFunction2D(channel: 1) == .initial
+               && service.transferFunction(channel: 0) == first, "Invalid command or wrong TF channel modified")
+    _ = try await tool("load_transfer_function", ["input_path": file2D.path])
+    try expect(try service.transferFunction2D(channel: 0) == ellipse, "2D file did not reload")
     try expect(try await tool("get_window_state")["isError"] as? Bool != true, "MCP window getter failed")
     let resized = try await tool("resize_window", ["width": 900, "height": 640])
     try expect(resized["isError"] as? Bool != true, "MCP resize failed: \(resized)")
@@ -473,6 +532,16 @@ struct MCPVisualizationTests {
     settransferfunctioncomponent 0 2 '[[0.25,0],[0.35,1],[0.5,0],[0.75,1]]'
     set savedTF gettransferfunction 0
     settransferfunction 0 $savedTF
+    set hist1 gethistogram1d 0
+    set hist2 gethistogram2d 0 16
+    log $hist1
+    log $hist2
+    settransferfunction2d 0 '[{"shape":"rectangle","opacity":0.625}]'
+    set saved2D gettransferfunction2d 0
+    settransferfunction2d 0 '[]'
+    settransferfunction2d 0 "$saved2D"
+    savetf 0 "\(root.path)/script.tf2d"
+    loadtf 0 "\(root.path)/script.tf2d"
     background solid 0 0 0
     set savedBackground getbackground
     background solid 1 1 1
@@ -506,6 +575,11 @@ struct MCPVisualizationTests {
     try expect(try service.windowState().frameSizePixels == [frameWidth, frameHeight] &&
       runner.scriptLogText.contains("backingScaleFactor"), "GSC window commands/getter failed")
     let scriptedTF = try service.transferFunction(channel: 0).samples
+    model.volumeBrush.close()
+    try expect(runner.scriptLogText.contains("\"available\":true") && runner.scriptLogText.contains("\"gradientBins\":16") &&
+               runner.scriptLogText.contains("\"valueBins\":256") &&
+               parameters.transferFunctions2D[0].primitives.first?.opacity == 0.625,
+               "GSC histogram or 2D TF roundtrip failed")
     let peak = Int((Double(scriptedTF.count - 1) * 0.35).rounded())
     let dip = (scriptedTF.count - 1) / 2
     try expect(scriptedTF.last == [12, 34, 255, 255] && scriptedTF[peak][2] >= 250 && scriptedTF[dip][2] <= 5,

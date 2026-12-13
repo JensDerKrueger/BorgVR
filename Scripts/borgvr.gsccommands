@@ -128,6 +128,7 @@ isovalue(float)
 isovalueNormalized(float)
 
 # Transfer function
+# With a .tf2d extension load/save the 2D primitives, otherwise the 1D curve.
 settffile(string)
 loadtf(string)
 savetffile(string)
@@ -136,6 +137,14 @@ savetf(string)
 settransferfunction(int,string)
 # Zero-based channel; RGBA bytes in Base64, compatible with settransferfunction.
 gettransferfunction(int) -> string
+# JSON voxel counts for a zero-based channel, optionally pooled to a power of two bins per axis.
+gethistogram1d(int) -> string
+gethistogram1d(int,int) -> string
+gethistogram2d(int) -> string
+gethistogram2d(int,int) -> string
+# Native .tf2d JSON document. The setter also accepts an array of primitive objects.
+gettransferfunction2d(int) -> string
+settransferfunction2d(int,string)
 # JSON array of RGBA byte entries (0...255); compact ramps are linearly resampled.
 settransferfunctionjson(int,string)
 # Channel, component (0=R, 1=G, 2=B, 3=A), and JSON [position,value] pairs in 0...1.

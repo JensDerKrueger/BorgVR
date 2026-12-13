@@ -551,6 +551,33 @@ final class BorgVRMCPToolRouter {
           throw BorgVRMCPCommandError.invalidArgument("Provide boolean enabled.")
         }
         return structuredToolResult(try await service.setFullscreen(enabled))
+      case "get_histogram_1d", "get_histogram_2d":
+        let bins = try arguments["bins"].map { raw -> Int in
+          let n = try BorgVRVolumeEditingArguments.number(raw)
+          guard (1...256).contains(n), n.rounded() == n else {
+            throw BorgVRMCPCommandError.invalidArgument("bins must be an integer in 1...256.")
+          }
+          return Int(n)
+        } ?? BorgVRHistogram2D.resolution
+        let histogram = try service.histogram(name == "get_histogram_1d" ? .one : .two,
+                                              channel: channel(in: arguments), bins: bins)
+        return structuredToolResult(histogram)
+      case "get_transfer_function_2d":
+        let channel = try channel(in: arguments)
+        return structuredToolResult(try BorgVRMCPTransferFunction2D(channel: channel,
+          primitives: service.transferFunction2D(channel: channel).primitives))
+      case "set_transfer_function_2d":
+        let channel = try channel(in: arguments)
+        guard let primitives = arguments["primitives"] as? [[String: Any]] else {
+          throw BorgVRMCPCommandError.invalidArgument("Provide an array of 2D TF primitives.")
+        }
+        let changed = try service.setTransferFunction2D(channel: channel, primitives: primitives)
+        struct Receipt: Encodable {
+          let channel: Int
+          let primitiveCount: Int
+          let changed: Bool
+        }
+        return structuredToolResult(Receipt(channel: channel, primitiveCount: primitives.count, changed: changed))
       case "get_transfer_function":
         return structuredToolResult(try service.transferFunction(channel: channel(in: arguments)))
       case "set_transfer_function":
@@ -600,7 +627,12 @@ final class BorgVRMCPToolRouter {
           pointCount: rows.count, sampleCount: result.sampleCount, changed: result.changed))
       case "load_transfer_function":
         let channel = try channel(in: arguments)
-        try service.loadTransferFunction(channel: channel, from: fileURL("input_path", in: arguments))
+        let url = try fileURL("input_path", in: arguments)
+        try service.loadTransferFunction(channel: channel, from: url)
+        if url.pathExtension.lowercased() == "tf2d" {
+          return structuredToolResult(try BorgVRMCPTransferFunction2D(channel: channel,
+            primitives: service.transferFunction2D(channel: channel).primitives))
+        }
         return structuredToolResult(try service.transferFunction(channel: channel))
       case "save_transfer_function":
         let url = try fileURL("output_path", in: arguments)
@@ -1234,7 +1266,14 @@ final class BorgVRMCPToolRouter {
       ], required: ["width", "height"]),
       tool("set_fullscreen", "macOS only: explicitly enter (enabled:true) or leave (enabled:false) native fullscreen for the main window. Idempotent; waits for AppKit's completion, not a fixed delay. A concurrent transition or open sheet is reported as an error.",
         properties: ["enabled": ["type": "boolean"]], required: ["enabled"]),
-      tool("get_transfer_function", "Read a zero-based channel's TF as an ordered array of straight RGBA bytes (0...255). RGB/RGBA volumes have no TFs.", properties: ["channel": channelSchema]),
+      tool("get_histogram_1d", "Read global voxel counts by increasing normalized scalar value, summed over gradients for the current edit state. Not screen pixels. available=false and empty counts if absent or updating.", properties: histogramProperties),
+      tool("get_histogram_2d", "Read global voxel counts by normalized scalar value X and gradient magnitude Y for the current edit state. Flat counts[y * valueBins + x], low gradient first. available=false and empty counts if absent or updating.", properties: histogramProperties),
+      tool("get_transfer_function_2d", "Read one channel's editable 2D TF primitives, independent of the current render mode.", properties: ["channel": channelSchema]),
+      tool("set_transfer_function_2d", "Replace a channel's complete 2D TF. Use normalized [value, gradient magnitude] from bottom left, full size, linear RGB and angles in radians. A polygon needs 3...64 vertices local to its unit box. Omitted fields use editor defaults; omit id for new shapes. An empty list clears the TF. Does not switch render mode: use transfer_function_2d or transfer_function_2d_lighting to display it.", properties: [
+        "channel": channelSchema, "primitives": ["type": "array", "maxItems": TransferFunction2D.maximumPrimitives,
+          "items": primitive2DSchema]
+      ], required: ["primitives"]),
+      tool("get_transfer_function", "Read a zero-based channel's 1D TF as an ordered array of straight RGBA bytes (0...255). RGB/RGBA volumes have no TFs.", properties: ["channel": channelSchema]),
       tool("set_transfer_function", "Set a zero-based channel's TF. Each sample is four integer bytes [R,G,B,A] in 0...255. Rows are uniformly spaced across the intensity range and are linearly resampled to the current TF resolution. The position is implicit in the row index; do not add an intensity column or supply control points. Other channels remain unchanged; updates render immediately and synchronize through SharePlay.", properties: [
         "channel": channelSchema, "samples": ["type": "array", "minItems": 1, "maxItems": 65536,
           "items": ["type": "array", "minItems": 4, "maxItems": 4,
@@ -1247,9 +1286,9 @@ final class BorgVRMCPToolRouter {
           "items": ["type": "array", "minItems": 2, "maxItems": 2,
             "items": ["type": "number", "minimum": 0, "maximum": 1]]]
       ], required: ["channel", "component", "points"]),
-      tool("load_transfer_function", "Load one channel from a native .tf1d file; paths are absolute on the app device and must be sandbox-accessible.",
+      tool("load_transfer_function", "Load one channel from a native .tf1d or .tf2d file; paths are absolute on the app device and must be sandbox-accessible.",
         properties: ["channel": channelSchema, "input_path": ["type": "string"]], required: ["input_path"]),
-      tool("save_transfer_function", "Save one channel to a native .tf1d file. Existing files are refused unless overwrite is true.",
+      tool("save_transfer_function", "Save one channel to a native .tf1d or .tf2d file according to the extension. Existing files are refused unless overwrite is true.",
         properties: ["channel": channelSchema, "output_path": ["type": "string"], "overwrite": ["type": "boolean"]], required: ["output_path"]),
       tool("get_background", "Read mode and primary/secondary RGBA colors (0...1). visionOS uses passthrough."),
       tool("set_background", "Set system, solid or vertical gradient background on macOS/iOS. Primary is the solid/top RGBA color, secondary the bottom RGBA color (0...1); omitted colors are unchanged. visionOS supports only passthrough.", properties: [
@@ -1332,6 +1371,30 @@ final class BorgVRMCPToolRouter {
   }
 
   private var channelSchema: [String: Any] { ["type": "integer", "minimum": 0, "maximum": 3, "default": 0] }
+
+  private var histogramProperties: [String: Any] {
+    ["channel": channelSchema, "bins": ["type": "integer", "minimum": 1, "maximum": 256, "default": 256,
+      "description": "Power of two per axis. Adjacent bins are summed, preserving voxel totals."]]
+  }
+
+  private var primitive2DSchema: [String: Any] {
+    func vector(_ size: Int, _ low: Double = 0, _ high: Double = 1) -> [String: Any] {
+      ["type": "array", "minItems": size, "maxItems": size,
+       "items": ["type": "number", "minimum": low, "maximum": high]]
+    }
+    let angle: [String: Any] = ["type": "number", "minimum": -Float.pi, "maximum": Float.pi]
+    let unit: [String: Any] = ["type": "number", "minimum": 0, "maximum": 1]
+    let fields: [String: Any] = [
+      "id": ["type": "string", "format": "uuid", "maxLength": 36],
+      "shape": ["type": "string", "enum": ["rectangle", "ellipse", "polygon"]],
+      "center": vector(2, -2, 3), "size": vector(2, 0.001, 4), "rotation": angle,
+      "vertices": ["type": "array", "maxItems": 64, "items": vector(2)],
+      "color": vector(3), "endColor": vector(3), "gradient": ["type": "boolean"],
+      "gradientAngle": angle, "opacity": unit, "softness": unit,
+      "subtract": ["type": "boolean"], "visible": ["type": "boolean"]
+    ]
+    return ["type": "object", "properties": fields, "required": ["shape"], "additionalProperties": false]
+  }
 
   private func windowDimension(_ key: String, in arguments: [String: Any]) throws -> Int {
     let value = try BorgVRVolumeEditingArguments.number(arguments[key])

@@ -407,6 +407,26 @@ struct BorgVRHistogram2D: Equatable, Sendable, Codable {
     counts[channel * Self.planeSize + gradient * Self.resolution + value]
   }
 
+  /// Pool adjacent bins without averaging. A single gradient row is the 1D marginal.
+  func binnedCounts(channel: Int, valueBins: Int, gradientBins: Int) -> [UInt64]? {
+    let n = Self.resolution
+    guard (0..<(counts.count / Self.planeSize)).contains(channel),
+          valueBins > 0, gradientBins > 0, n % valueBins == 0, n % gradientBins == 0 else { return nil }
+    let start = channel * Self.planeSize
+    if valueBins == n && gradientBins == n {
+      return Array(counts[start..<(start + Self.planeSize)])
+    }
+    let dx = n / valueBins, dy = n / gradientBins
+    var bins = [UInt64](repeating: 0, count: valueBins * gradientBins)
+    for y in 0..<n {
+      let row = (y / dy) * valueBins
+      for x in 0..<n {
+        bins[row + x / dx] += counts[start + y * n + x]
+      }
+    }
+    return bins
+  }
+
   init(counts: [UInt64], metadata: BORGVRMetaData) throws {
     let (area, overflowXY) = UInt64(metadata.width).multipliedReportingOverflow(by: UInt64(metadata.height))
     let (volume, overflowZ) = area.multipliedReportingOverflow(by: UInt64(metadata.depth))

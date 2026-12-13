@@ -174,6 +174,16 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
 
   func executeTool(name: String, arguments: [String: Any], validateContext: @escaping () throws -> Void) async throws -> [String: Any] {
     try validateContext()
+    if let field = VoiceAgentPolicy.pagedReads[name] {
+      var query = arguments
+      let offset = query.removeValue(forKey: "offset") as? Int ?? 0
+      if name == "get_histogram_2d", query["bins"] == nil {
+        query["bins"] = VoiceAgentPolicy.histogramOverviewBins
+      }
+      let result = try await callMCP(name, query, validateContext: validateContext)
+      guard let content = result["structuredContent"] as? [String: Any] else { throw VoiceAgentError.protocolViolation }
+      return ["structuredContent": try VoiceAgentPolicy.observationPage(content, field: field, offset: offset)]
+    }
     switch name {
       case "get_import_status":
         if let seconds = arguments["wait_seconds"] as? Double, seconds > 0,

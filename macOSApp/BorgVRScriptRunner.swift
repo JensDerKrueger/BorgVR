@@ -731,6 +731,36 @@ final class BorgVRScriptRunner: ObservableObject {
           samples: try value.validatedSamples()).base64EncodedSamples)
       } catch { self.logError(error.localizedDescription); return .status(.callbackError) }
     }
+    for dimension in BorgVRMCPHistogram.Dimension.allCases {
+      for signature: [ArgType] in [[.int], [.int, .int]] {
+        registerValue("gethistogram\(dimension.rawValue)d", signature) { [weak self] args in
+          guard let self, let service = self.commandService else { return .status(.callbackError) }
+          do {
+            let bins = signature.count == 2 ? args.int(1) : BorgVRHistogram2D.resolution
+            let histogram = try service.histogram(dimension, channel: args.int(0), bins: bins)
+            return .value(String(decoding: try JSONEncoder().encode(histogram), as: UTF8.self))
+          } catch { self.logError(error.localizedDescription); return .status(.callbackError) }
+        }
+      }
+    }
+    registerValue("gettransferfunction2d", [.int]) { [weak self] args in
+      guard let self, let service = self.commandService else { return .status(.callbackError) }
+      do {
+        let tf = try service.transferFunction2D(channel: args.int(0))
+        return .value(String(decoding: try JSONEncoder().encode(tf), as: UTF8.self))
+      } catch { self.logError(error.localizedDescription); return .status(.callbackError) }
+    }
+    register("settransferfunction2d", [.int, .string]) { [weak self] args in
+      guard let self else { return .callbackError }
+      return self.performAutomation { service in
+        let data = Data(args.string(1).utf8)
+        if let shapes = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+          try service.setTransferFunction2D(channel: args.int(0), primitives: shapes, source: .gsc)
+        } else {
+          try service.setTransferFunction2D(channel: args.int(0), function: TransferFunction2D(data: data), source: .gsc)
+        }
+      }
+    }
     register("settransferfunctionjson", [.int, .string]) { [weak self] args in
       guard let self else { return .callbackError }
       return self.performAutomation { service in

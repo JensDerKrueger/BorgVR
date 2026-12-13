@@ -633,7 +633,9 @@ struct AssistantKnowledge: Decodable {
       }
       return ["root": root, "root_description": node(root)?.description ?? "", "path": route.flatMap { path(to: $0.method) } ?? [root],
               "method_origin": route.map { $0.userDirected ? "user" : "assistant" } ?? "open",
-              "goals": options, "steps": selected.map { children(of: $0).map(describe) } ?? []]
+              "goals": options, "steps": selected.map { method in
+                children(of: method).filter { !available.isDisjoint(with: $0.operations ?? []) }.map(describe)
+              } ?? []]
     }
   }
 
@@ -736,18 +738,21 @@ final class BorgVRAssistantCore {
 
   private enum OrientationMode: String {
     case unlit = "transfer_function", lit = "transfer_function_lighting", iso = "isovalue"
+    case unlit2D = "transfer_function_2d", lit2D = "transfer_function_2d_lighting"
 
     var alternate: Self? {
       switch self {
         case .unlit: .lit
         case .lit: .unlit
+        case .unlit2D: .lit2D
+        case .lit2D: .unlit2D
         case .iso: nil
       }
     }
     var imageID: String {
       switch self {
-        case .unlit: "orientation_unlit"
-        case .lit: "orientation_lit"
+        case .unlit, .unlit2D: "orientation_unlit"
+        case .lit, .lit2D: "orientation_lit"
         case .iso: "orientation_iso"
       }
     }
@@ -955,11 +960,17 @@ final class BorgVRAssistantCore {
       var unavailable: Set<String> = []
       if imagesAllowed {
         let native = Set(nativeDefinitions.compactMap { $0["name"] as? String })
-        if let mode = (state["renderMode"] as? String).flatMap(OrientationMode.init(rawValue:)),
-           native.contains("capture_screenshot"), mode.alternate == nil || native.contains("set_render_mode") {
+        let mode = (state["renderMode"] as? String).flatMap(OrientationMode.init(rawValue:))
+        if let mode, native.contains("capture_screenshot"), mode.alternate == nil || native.contains("set_render_mode") {
           catalog.append(Self.orientationToolDefinition)
         }
-        let workflows = knowledge.workflows.filter { $0.steps.allSatisfy { $0.requiredTools.isSubset(of: native) } }
+        // A 1D RGBA sweep cannot change the image while a 2D TF is being rendered.
+        let workflows = knowledge.workflows.filter { workflow in
+          workflow.steps.allSatisfy { step in
+            if step.kind == .intensityScan && (mode == .unlit2D || mode == .lit2D) { return false }
+            return step.requiredTools.isSubset(of: native)
+          }
+        }
         catalog += workflows.map(\.definition)
         if workflows.contains(where: { $0.steps.contains { $0.kind == .intensityScan } }) {
           catalog += [Self.applyPreviewTool, Self.applyColoredPreviewTool]
@@ -1677,10 +1688,10 @@ final class BorgVRAssistantCore {
     if let arguments, (try? VoiceAgentPolicy.encoded(arguments, limit: 2048)) != nil { event["arguments"] = arguments }
     if !imageIDs.isEmpty { event["image_ids"] = imageIDs }
     if let text = try? VoiceAgentPolicy.encoded(result, limit: 64 * 1024) {
-      if text.utf8.count <= 3800 {
+      if text.utf8.count <= VoiceAgentPolicy.observationBytes {
         event["result"] = result
       } else {
-        event["result_excerpt"] = String(text.prefix(3800))
+        event["result_excerpt"] = String(text.prefix(VoiceAgentPolicy.observationBytes))
         event["result_truncated"] = true
       }
     } else {
@@ -1688,7 +1699,8 @@ final class BorgVRAssistantCore {
     }
     appendEvent(event, execution: .observed)
     // Let the updater see findings, not polling, image handles or historical command receipts.
-    guard ![VoiceAgentPolicy.commandHistoryTool, "capture_screenshot", "wait_until_rendered",
+    guard VoiceAgentPolicy.pagedReads[name] == nil,
+          ![VoiceAgentPolicy.commandHistoryTool, "capture_screenshot", "wait_until_rendered",
             "get_application_state", "get_transfer_function", "inspect.previews"].contains(name) else { return }
     var update: [String: Any] = ["source": "assistant", "type": "observation", "operation": name]
     if let fields = event["result"] as? [String: Any] {

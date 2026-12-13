@@ -116,10 +116,15 @@ struct TransferFunction2D: Equatable, Sendable, Codable {
 
   init(from decoder: Decoder) throws {
     let file = try File(from: decoder)
-    guard file.version == 1, file.primitives.count <= Self.maximumPrimitives,
-          Set(file.primitives.map(\.id)).count == file.primitives.count,
-          file.primitives.allSatisfy(\.valid) else { throw CocoaError(.fileReadCorruptFile) }
-    self.init(file.primitives)
+    guard file.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+    try self.init(validating: file.primitives)
+  }
+
+  init(validating primitives: [TF2DPrimitive]) throws {
+    guard primitives.count <= Self.maximumPrimitives,
+          Set(primitives.map(\.id)).count == primitives.count,
+          primitives.allSatisfy(\.valid) else { throw CocoaError(.fileReadCorruptFile) }
+    self.init(primitives)
   }
 
   func encode(to encoder: Encoder) throws {

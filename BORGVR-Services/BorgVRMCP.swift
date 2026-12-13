@@ -526,6 +526,7 @@ protocol BorgVRMCPCommandService: AnyObject {
   func applicationState() -> BorgVRMCPApplicationState
   func setRenderMode(_ mode: String) throws
   var transferFunctionCount: Int { get }
+  var transferFunctions2D: [TransferFunction2D] { get }
   func settingsStore() -> BorgVRSettingsStore
   func transferFunction(channel: Int) throws -> BorgVRMCPTransferFunction
   func setTransferFunction(_ value: BorgVRMCPTransferFunction) throws
@@ -732,6 +733,21 @@ protocol BorgVRWindowAutomation: AnyObject {
   func setFullscreen(_ enabled: Bool) async throws -> BorgVRMCPWindowState
 }
 
+struct BorgVRMCPHistogram: Encodable {
+  enum Dimension: Int, CaseIterable { case one = 1, two = 2 }
+
+  let channel: Int
+  let valueBins: Int
+  let gradientBins: Int
+  let available: Bool
+  let counts: [UInt64]
+}
+
+struct BorgVRMCPTransferFunction2D: Encodable {
+  let channel: Int
+  let primitives: [TF2DPrimitive]
+}
+
 struct BorgVRMCPTransferFunction: Codable, Equatable, Sendable {
   var channel: Int
   /// Straight RGBA bytes, ordered from scalar zero to scalar one.
@@ -789,6 +805,7 @@ struct BorgVRMCPVisualizationDocument: Codable {
   var version = 1
   var viewState: Data
   var transferFunctions: [BorgVRMCPTransferFunction]
+  var transferFunctions2D: [[TF2DPrimitive]]?
   var background: BorgVRMCPBackgroundState
   var fieldOfViewDegrees: Float?
   var parallelProjection: Bool?
@@ -851,7 +868,72 @@ extension BorgVRMCPCommandService {
     } else { try settingsStore().resetForAutomation() }
   }
 
+  private func validateScalarChannel(_ channel: Int) throws {
+    guard applicationState().rendererReady else { throw BorgVRMCPCommandError.noDataset }
+    guard (0..<transferFunctionCount).contains(channel) else {
+      throw BorgVRMCPCommandError.invalidArgument("Select a valid zero-based scalar channel, not RGB/RGBA.")
+    }
+  }
+
+  func histogram(_ dimension: BorgVRMCPHistogram.Dimension, channel: Int,
+                 bins: Int = BorgVRHistogram2D.resolution) throws -> BorgVRMCPHistogram {
+    try validateScalarChannel(channel)
+    guard bins > 0, BorgVRHistogram2D.resolution % bins == 0 else {
+      throw BorgVRMCPCommandError.invalidArgument("bins must be a power of two from 1 through 256.")
+    }
+    let rows = dimension == .one ? 1 : bins
+    let counts = volumeEditing.histogramSnapshot?.binnedCounts(channel: channel, valueBins: bins, gradientBins: rows)
+    return .init(channel: channel, valueBins: bins, gradientBins: rows, available: counts != nil, counts: counts ?? [])
+  }
+
+  func transferFunction2D(channel: Int) throws -> TransferFunction2D {
+    try validateScalarChannel(channel)
+    guard transferFunctions2D.indices.contains(channel) else { throw BorgVRMCPCommandError.rendererUnavailable }
+    return transferFunctions2D[channel]
+  }
+
+  @discardableResult
+  func setTransferFunction2D(channel: Int, function: TransferFunction2D,
+                             source: BorgVRCommandSource = .mcp) throws -> Bool {
+    guard try transferFunction2D(channel: channel) != function else { return false }
+    guard let commandExecutor else { throw BorgVRMCPCommandError.rendererUnavailable }
+    try commandExecutor.perform(.setTransferFunction2D(channel: channel, function: function), source: source)
+    return true
+  }
+
+  /// Commands may omit editor defaults and IDs. Native .tf2d files remain strict.
+  @discardableResult
+  func setTransferFunction2D(channel: Int, primitives: [[String: Any]],
+                             source: BorgVRCommandSource = .mcp) throws -> Bool {
+    let current = try transferFunction2D(channel: channel).primitives
+    let invalid = BorgVRMCPCommandError.invalidArgument("Invalid 2D TF. Check shapes, ranges, unique IDs and polygon vertices.")
+    guard primitives.count <= TransferFunction2D.maximumPrimitives else { throw invalid }
+    let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TF2DPrimitive(shape: .ellipse)))
+    guard let fields = defaults as? [String: Any] else { throw invalid }
+    let explicitIDs = Set(primitives.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) })
+    let rows = try primitives.enumerated().map { index, input in
+      guard input["shape"] != nil, input.keys.allSatisfy({ fields[$0] != nil }) else { throw invalid }
+      var row = fields.merging(input) { _, value in value }
+      if input["id"] == nil {
+        // Keep repeated writes idempotent without stealing an ID from a reordered shape.
+        let reuse = current.indices.contains(index) && !explicitIDs.contains(current[index].id)
+        row["id"] = reuse ? current[index].id.uuidString : UUID().uuidString
+      }
+      return row
+    }
+    guard JSONSerialization.isValidJSONObject(rows),
+          let data = try? JSONSerialization.data(withJSONObject: rows), data.count <= 1_048_576,
+          let shapes = try? JSONDecoder().decode([TF2DPrimitive].self, from: data),
+          let function = try? TransferFunction2D(validating: shapes) else { throw invalid }
+    return try setTransferFunction2D(channel: channel, function: function, source: source)
+  }
+
   func loadTransferFunction(channel: Int, from url: URL) throws {
+    if url.pathExtension.lowercased() == "tf2d" {
+      let data = try BorgVRAutomationFile.read(url, maximumBytes: 1_048_576)
+      try setTransferFunction2D(channel: channel, function: TransferFunction2D(data: data))
+      return
+    }
     let data = try BorgVRAutomationFile.read(url, maximumBytes: TransferFunction1D.maximumFileByteCount)
     let tf = try TransferFunction1D(from: data)
     try setTransferFunction(.init(channel: channel, samples: tf.data))
@@ -904,9 +986,13 @@ extension BorgVRMCPCommandService {
         try self.saveTransferFunction(channel: channel, to: url, overwrite: overwrite)
       }
     }
-    let value = try transferFunction(channel: channel)
-    let tf = try TransferFunction1D(samples: value.validatedSamples())
-    try BorgVRAutomationFile.write(tf.serialize(), to: url, overwrite: overwrite)
+    if url.pathExtension.lowercased() == "tf2d" {
+      try BorgVRAutomationFile.write(transferFunction2D(channel: channel).encoded(), to: url, overwrite: overwrite)
+    } else {
+      let value = try transferFunction(channel: channel)
+      let tf = try TransferFunction1D(samples: value.validatedSamples())
+      try BorgVRAutomationFile.write(tf.serialize(), to: url, overwrite: overwrite)
+    }
   }
 
   func saveVisualizationState(to url: URL, overwrite: Bool = false) throws {
@@ -921,7 +1007,8 @@ extension BorgVRMCPCommandService {
     // Full-color volumes have no transfer functions to save.
     for channel in 0..<transferFunctionCount { functions.append(try transferFunction(channel: channel)) }
     let document = try BorgVRMCPVisualizationDocument(viewState: datasetViewStateData(),
-      transferFunctions: functions, background: background(),
+      transferFunctions: functions, transferFunctions2D: transferFunctions2D.prefix(transferFunctionCount).map(\.primitives),
+      background: background(),
       fieldOfViewDegrees: state.renderingOptions.screenFieldOfViewDegrees,
       parallelProjection: state.renderingOptions.parallelProjection)
     let encoder = JSONEncoder()
@@ -936,6 +1023,7 @@ extension BorgVRMCPCommandService {
     guard document.format == "borgvr.visualization", document.version == 1,
           view.datasetID == applicationState().dataset?.id,
           document.transferFunctions.count == transferFunctionCount,
+          document.transferFunctions2D == nil || document.transferFunctions2D?.count == transferFunctionCount,
           Set(document.transferFunctions.map(\.channel)).count == document.transferFunctions.count else {
       throw BorgVRMCPCommandError.invalidArgument("Invalid visualization configuration, or a different dataset is open.")
     }
@@ -951,9 +1039,11 @@ extension BorgVRMCPCommandService {
       _ = try transferFunction(channel: value.channel)
       _ = try value.validatedSamples()
     }
+    let functions2D = try (document.transferFunctions2D ?? []).map { try TransferFunction2D(validating: $0) }
     try beforeApplying()
     try restoreDatasetViewState(document.viewState)
     for value in document.transferFunctions { try setTransferFunction(value) }
+    for (channel, tf) in functions2D.enumerated() { try setTransferFunction2D(channel: channel, function: tf) }
     try setBackground(document.background)
     if document.fieldOfViewDegrees != nil || document.parallelProjection != nil,
        applicationState().platform != "visionOS" {

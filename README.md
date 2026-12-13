@@ -376,7 +376,22 @@ Older v5-only clients and servers need updating before they can open v6 files.
   Values interpolate linearly between points and hold the endpoint values outside them.
   For example, GSC `settransferfunctioncomponent 0 2 '[[0.25,0],[0.75,1]]'` creates a blue ramp
   without changing the red, green or alpha values.
-  `load_transfer_function` / `save_transfer_function` use native `.tf1d` files.
+- `get_transfer_function_2d` / `set_transfer_function_2d` read or replace one channel's
+  complete list of ellipses, rectangles and polygons in normalized (value, gradient magnitude)
+  space. For example, GSC `settransferfunction2d 0 '[{"shape":"ellipse","center":[0.5,0.2]}]'`
+  replaces channel 0 with one ellipse. Use `set tf gettransferfunction2d 0` and
+  `settransferfunction2d 0 "$tf"` to save and restore the shapes in a script.
+  Select `rendermode tf2d` or `rendermode lighting2d` separately to display them.
+  `load_transfer_function` / `save_transfer_function` and GSC `loadtf` / `savetf` use
+  the filename extension to distinguish native `.tf2d` from `.tf1d` files.
+- `get_histogram_1d` / `get_histogram_2d` return global voxel counts for a scalar
+  `channel` (default 0) in the active edit state. In GSC use `set h gethistogram1d 0`
+  or `set h gethistogram2d 0 16` for a 16 by 16 overview. Optional `bins` is a power
+  of two from 1 to 256 per axis (default 256). Smaller grids sum adjacent bins.
+  The JSON array `counts[y * valueBins + x]` runs from low to high scalar value (x)
+  and gradient magnitude (y). In 1D, `gradientBins` is 1 and counts sum over all gradients.
+  If the current histogram is missing or still updating, `available` is false and
+  `counts` is empty. Queries never trigger a volume scan.
 - `get_background` / `set_background` expose system, solid, and vertical-gradient screen
   backgrounds with primary/secondary RGBA colors (0...1). visionOS retains passthrough.
   `capture_screenshot` supports `include_alpha` (default true), optional `output_path`, and

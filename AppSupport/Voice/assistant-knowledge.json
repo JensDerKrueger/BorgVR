@@ -11,7 +11,11 @@
     },
     {
       "id": "intensity.component", "operations": ["inspect.intensity_bands", "inspect.previews", "get_transfer_function", "set_transfer_function_component", "apply_colored_preview", "apply_preview"],
-      "text": "To reveal a structure with the transfer function, start with the intensity sweep when available. If a sweep preview shows the requested structure, use it with the requested color, or white if no color was requested. Only edit components directly if no preview fits or the sweep is unavailable. Honor explicit requests for partial edits or for copying a preview unchanged. Check the live result."
+      "text": "To reveal a structure with the 1D transfer function, start with the intensity sweep when available. If a sweep preview shows the requested structure, use it with the requested color, or white if no color was requested. Only edit components directly if no preview fits or the sweep is unavailable. Honor explicit requests for partial edits or for copying a preview unchanged. Check the live result."
+    },
+    {
+      "id": "intensity.distribution", "operations": ["get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d"],
+      "text": "For intensity statistics use the 1D histogram. To separate structures with similar values but different boundary strength use the 2D histogram: X is normalized scalar value, Y is normalized gradient magnitude. Start coarse and refine if needed. These are voxel counts over the whole active volume, not visible pixels or structure labels. Missing data is not zero. Check the render mode: 1D and 2D TFs are independent. For a partial 2D change read all primitive pages, preserve unrelated shapes and IDs and submit the full list. Use transfer_function_2d or transfer_function_2d_lighting to display it and verify the result."
     },
     {
       "id": "geometry.pose", "operations": ["rotate_view", "set_transform"],
@@ -43,9 +47,9 @@
       {"id": "visibility.clipping", "kind": "method", "description": "Use reversible clipping when material in front blocks the target and spatial separation can reveal it.",
        "methodNames": ["clippe", "clipping", "clip", "querschnitt", "cutaway"],
        "operations": ["set_clipping"], "children": ["visibility.verify"]},
-      {"id": "visibility.tf", "kind": "method", "description": "Adjust the transfer function when opacity or color can separate the target by intensity.",
-       "methodNames": ["TF", "Transferfunktion", "transfer function"],
-       "children": ["tf.observe_bands", "tf.read_curve", "tf.adjust", "visibility.verify"]},
+      {"id": "visibility.tf", "kind": "method", "description": "Inspect histograms or adjust opacity and color by intensity (1D) or intensity and gradient magnitude (2D).",
+       "methodNames": ["TF", "Transferfunktion", "transfer function", "Histogramm", "histogram", "2D TF"],
+       "children": ["tf.distribution", "tf.observe_bands", "tf.read_curve", "tf.adjust", "tf.adjust_2d", "visibility.verify"]},
       {"id": "visibility.rendering", "kind": "method", "description": "Compare render modes or lighting when the structure is present but contrast or shading makes it hard to read.",
        "methodNames": ["Rendermodus", "Beleuchtung", "render mode", "lighting", "shading", "isovalue"],
        "operations": ["set_render_mode", "set_lighting", "set_iso_value"], "children": ["visibility.verify"]},
@@ -60,6 +64,10 @@
        "operations": ["inspect.orientation", "capture_screenshot"], "ruleIDs": ["geometry.pose", "geometry.pose_lighting", "render.verify"]},
       {"id": "edit.locate", "kind": "observe", "description": "For a visible target, establish its position reliably from a screenshot before proposing a volume edit.",
        "operations": ["pick_screenshot_positions"], "ruleIDs": ["geometry.position"]},
+      {"id": "tf.distribution", "kind": "observe", "description": "Read the scalar or joint histogram, or inspect the current 2D primitives.",
+       "operations": ["get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d"], "ruleIDs": ["intensity.distribution"]},
+      {"id": "tf.adjust_2d", "kind": "apply", "description": "Set a 2D transfer function using geometric primitives in the value/gradient plane.",
+       "operations": ["set_transfer_function_2d"], "ruleIDs": ["intensity.distribution"]},
       {"id": "tf.observe_bands", "kind": "observe", "description": "Inspect intensity transitions in the rendered sweep previews.",
        "operations": ["inspect.intensity_bands", "inspect.previews"], "ruleIDs": ["intensity.component"]},
       {"id": "tf.read_curve", "kind": "observe", "description": "Read the current transfer function.",
@@ -73,7 +81,7 @@
   "workflows": [
     {
       "id": "inspect.intensity_bands",
-      "description": "First transfer-function workflow for revealing a requested structure, before editing components. Sweep a temporary RGBA ramp, restore the original curve, then describe candidate images and select a preview and color for the request if one fits. Otherwise return the sweep evidence. If the user stops the sweep, leave the visible curve in place.",
+      "description": "First 1D transfer-function workflow for revealing a requested structure, before editing components. Sweep a temporary RGBA ramp, restore the original curve, then describe candidate images and select a preview and color for the request if one fits. Otherwise return the sweep evidence. If the user stops the sweep, leave the visible curve in place.",
       "steps": [
         {"kind": "intensityScan", "scan": {"differenceThreshold": 0.2, "palette": "grayscale", "transitionWidth": 0.06}}
       ]

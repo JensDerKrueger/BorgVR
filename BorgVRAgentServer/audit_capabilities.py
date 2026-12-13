@@ -55,9 +55,10 @@ def read_inventory(root=ROOT):
     read = lambda name: (root / name).read_text()
     symbols = {f"{name}.{case}" for name, file in REGISTRIES.items() for case in enum_cases(read(file), name)}
     router = read("BORGVR-Services/BorgVRMCPServer.swift")
-    mcp = set(re.findall(r'\btool\(\s*"([a-z_]+)"', router))
+    mcp = set(re.findall(r'\btool\(\s*"([a-z0-9_]+)"', router))
     dispatch = router.split("  func callTool(", 1)[1].split("  var toolDefinitions:", 1)[0]
-    handlers = set(re.findall(r'case "([a-z_]+)":', dispatch))
+    cases = re.findall(r'case ("[a-z0-9_]+"(?:,\s*"[a-z0-9_]+")*):', dispatch)
+    handlers = {name for case in cases for name in re.findall(r'"([a-z0-9_]+)"', case)}
     if mcp != handlers:
         raise ValueError(f"MCP definitions/dispatch differ: {sorted(mcp ^ handlers)}")
     voice_policy = read("AppSupport/Voice/VoiceAgentProtocol.swift")

@@ -9,13 +9,9 @@ struct TransferFunctionHistogram: Hashable {
 
   init(_ histogram: BorgVRHistogram2D? = nil, channel: Int = 0) {
     let n = BorgVRHistogram2D.resolution
-    guard let histogram, (0..<(histogram.counts.count / BorgVRHistogram2D.planeSize)).contains(channel) else {
+    guard let counts = histogram?.binnedCounts(channel: channel, valueBins: n, gradientBins: 1) else {
       heights = []
       return
-    }
-    var counts = [UInt64](repeating: 0, count: n)
-    for gradient in 0..<n {
-      for value in 0..<n { counts[value] += histogram[channel, value, gradient] }
     }
     // A large background peak should not hide less common structures.
     let peak = log1p(Double(max(1, counts.max() ?? 0)))

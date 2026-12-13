@@ -145,7 +145,6 @@ enum VoiceAgentPolicy {
   static let maximumResultBytes = 256 * 1024
   // Four three-digit bytes per row must fit in a structured assistant observation.
   static let maximumTransferPreviewSamples = 192
-  static let maximumTools = 48
   static let conversionTools: Set<String> = ["import_volume", "fuse_volumes"]
   static let fileTools: Set<String> = conversionTools.union(["save_visualization_state", "load_visualization_state", "export_edited_dataset"])
   private static let transitions = ["open_dataset": "open", "close_dataset": "close",
@@ -178,8 +177,10 @@ enum VoiceAgentPolicy {
   ]
   static let additionalTools: Set<String> = [
     "set_transfer_function_component",
+    "get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d",
   ]
   static let reads: Set<String> = ["search_datasets", "get_application_state", "get_transfer_function", "get_background",
+                                    "get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d",
                                     "wait_until_rendered", "capture_screenshot", "pick_screenshot_positions", "list_objects", "list_measurements",
                                     "get_volume_edit_state", "wait_volume_edits", "get_command_history", "get_import_status"]
 
@@ -234,7 +235,8 @@ enum VoiceAgentPolicy {
       if !datasetReady && !applicationTools.contains(name) { return nil }
       if datasetReady && conversionTools.contains(name) { return nil }
       if vision && ["set_background", "set_screen_projection", "get_background"].contains(name) { return nil }
-      if !transferFunctions && ["get_transfer_function", "set_transfer_function", "set_transfer_function_component", "set_render_mode",
+      if !transferFunctions && ["get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d",
+                                "get_transfer_function", "set_transfer_function", "set_transfer_function_component", "set_render_mode",
                                 "set_iso_value", "set_lighting"].contains(name) { return nil }
       if !images && ["capture_screenshot", "pick_screenshot_positions"].contains(name) { return nil }
       var value = original
@@ -247,6 +249,18 @@ enum VoiceAgentPolicy {
         } else {
           value["description"] = (original["description"] as? String ?? "") + VoiceAgentAnnotationPolicy.guidance
         }
+      }
+      if let field = pagedReads[name], var schema = value["inputSchema"] as? [String: Any],
+         var properties = schema["properties"] as? [String: Any] {
+        properties["offset"] = ["type": "integer", "minimum": 0, "maximum": 65535]
+        if name == "get_histogram_2d", var bins = properties["bins"] as? [String: Any] {
+          bins["default"] = histogramOverviewBins
+          properties["bins"] = bins
+        }
+        schema["properties"] = properties
+        value["inputSchema"] = schema
+        value["description"] = (original["description"] as? String ?? "") +
+          " If nextOffset is present, pass it as offset with the same arguments to continue reading \(field)."
       }
       if ["get_transfer_function", "set_transfer_function"].contains(name) {
         value["description"] = (original["description"] as? String ?? "") +
@@ -397,6 +411,30 @@ enum VoiceAgentPolicy {
           let object = try JSONSerialization.jsonObject(with: Data(string.utf8)) as? [String: Any]
     else { throw VoiceAgentError.protocolViolation }
     return object
+  }
+
+  static let histogramOverviewBins = 16
+  static let pagedReads = ["get_histogram_1d": "counts", "get_histogram_2d": "counts",
+                           "get_transfer_function_2d": "primitives"]
+  static let observationBytes = 3800
+
+  /// Never let the model see an arbitrary prefix of JSON as if it were the entire histogram or TF.
+  static func observationPage(_ input: [String: Any], field: String, offset: Int) throws -> [String: Any] {
+    guard let items = input[field] as? [Any], (0...items.count).contains(offset) else {
+      throw VoiceAgentError.protocolViolation
+    }
+    var page = input
+    page["offset"] = offset
+    page["totalCount"] = items.count
+    var length = min(items.count - offset, 256)
+    repeat {
+      let end = offset + length
+      page[field] = Array(items[offset..<end])
+      if end < items.count { page["nextOffset"] = end }
+      if (try? encoded(page, limit: observationBytes)) != nil { return page }
+      length /= 2
+    } while length > 0
+    throw VoiceAgentError.protocolViolation
   }
 
   static func compactResult(_ original: [String: Any], tool: String) -> [String: Any] {

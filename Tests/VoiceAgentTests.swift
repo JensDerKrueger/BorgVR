@@ -184,6 +184,11 @@ struct VoiceAgentTests {
     }
     let names = Set(diagnosticTools.compactMap { $0["name"] as? String })
     try expect(names == VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools), "Safe tools differ from the actual MCP catalog")
+    let tfReads: Set<String> = ["get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d"]
+    try expect(tfReads.isSubset(of: VoiceAgentPolicy.reads) && tfReads.isSubset(of: names) &&
+      names.contains("set_transfer_function_2d") && !VoiceAgentPolicy.reads.contains("set_transfer_function_2d") &&
+      !names.contains("save_transfer_function") && !names.contains("load_transfer_function"),
+      "2D TF command permissions or histogram catalog are incorrect")
     try expect(Set(applicationCatalog.compactMap { $0["name"] as? String }) == VoiceAgentPolicy.applicationTools,
                "Renderer commands exposed without a dataset")
     let screenshot = catalog.first { $0["name"] as? String == "capture_screenshot" }!["inputSchema"] as! [String: Any]
@@ -204,6 +209,8 @@ struct VoiceAgentTests {
     try rejects { try VoiceAgentPolicy.validate(["axis": [0, 1, 0], "degrees": Double.infinity], schema: rotate) }
     try rejects { try VoiceAgentPolicy.validate(["axis": [0, 1, 0], "degrees": 30, "path": "/secret"], schema: rotate) }
     let rgb = VoiceAgentPolicy.catalog(router.toolDefinitions, vision: true, transferFunctions: false, images: false)
+    try expect(tfReads.union(["set_transfer_function_2d"]).isDisjoint(with: rgb.compactMap { $0["name"] as? String }),
+      "RGB received histogram or 2D TF tools")
     try expect(!rgb.contains { ["set_transfer_function", "set_transfer_function_component", "set_render_mode",
       "capture_screenshot", "pick_screenshot_positions",
                                "set_screen_projection", "set_background"].contains($0["name"] as? String ?? "") }, "Unsupported tools exposed")
@@ -443,6 +450,30 @@ struct VoiceAgentTests {
     func command(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any] {
       try await bridge.executeTool(name: name, arguments: arguments, validateContext: { try Task.checkCancellation() })
     }
+    let fixture = URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent("histogram.data")
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[1]), to: fixture)
+    _ = app.volumeBrush.open(try BORGVRFileData(filename: fixture.path), datasetURL: fixture)
+    try await app.volumeBrush.waitForStateReady()
+    guard let active = app.volumeBrush.currentHistogram else { throw Failure.failed("Missing histogram") }
+    let overview = try await command("get_histogram_2d", [:])["structuredContent"] as? [String: Any]
+    let counts = overview?["counts"] as? [UInt64]
+    try expect(counts?.count == 256 && overview?["nextOffset"] == nil &&
+               counts?.reduce(0, +) == active.counts.reduce(0, +), "Agent overview truncated or changed voxel totals")
+    let detailed = try await command("get_histogram_2d", ["bins": 256, "offset": 256])["structuredContent"] as? [String: Any]
+    try expect(detailed?["counts"] as? [UInt64] == Array(active.counts[256..<512]) &&
+               detailed?["nextOffset"] as? Int == 512, "Agent could not read the second full-resolution row")
+    let marginal = try await command("get_histogram_1d", [:])["structuredContent"] as? [String: Any]
+    try expect(marginal?["counts"] as? [UInt64] == active.binnedCounts(channel: 0, valueBins: 256, gradientBins: 1),
+               "Agent 1D histogram is not the marginal of the live histogram")
+    app.volumeBrush.close()
+    let original2D = try service.transferFunction2D(channel: 0)
+    let newShape: [String: Any] = ["shape": "ellipse", "size": [0.3, 0.1], "color": [1, 0, 0]]
+    let receipt = try await command("set_transfer_function_2d", ["primitives": [newShape]])["structuredContent"] as? [String: Any]
+    let tf = try await command("get_transfer_function_2d", [:])["structuredContent"] as? [String: Any]
+    try expect(receipt?["changed"] as? Bool == true && (tf?["primitives"] as? [[String: Any]])?.first?["shape"] as? String == "ellipse"
+               && session.frameSnapshot().transferFunctions2D[0].primitives.first?.color == SIMD3<Float>(1, 0, 0),
+               "Agent 2D TF did not reach the live renderer")
+    try service.setTransferFunction2D(channel: 0, function: original2D)
     let result = try await command("get_transfer_function", ["channel": 0])
     let stored = (result["structuredContent"] as? [String: Any])?["samples"] as? [[Int]]
     try expect(stored == original.samples.map { $0.map(Int.init) }, "The macro cannot save the full TF")

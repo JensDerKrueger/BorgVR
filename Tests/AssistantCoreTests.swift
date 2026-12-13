@@ -196,7 +196,8 @@ private final class Workspace: AssistantWorkspace {
                       "degrees": ["type": "number"]]]]]
     if supportsLitRenderMode {
       catalog.append(["name": "set_render_mode", "inputSchema": ["type": "object", "required": ["mode"],
-        "properties": ["mode": ["type": "string", "enum": ["transfer_function", "transfer_function_lighting"]]]]])
+        "properties": ["mode": ["type": "string", "enum": ["transfer_function", "transfer_function_lighting",
+          "transfer_function_2d", "transfer_function_2d_lighting"]]]]])
     }
     return reverseCatalog ? Array(catalog.reversed()) : catalog
   }
@@ -234,7 +235,7 @@ private final class Workspace: AssistantWorkspace {
           screenshotModes.append(mode)
           try onScreenshot?(screenshots.count)
           png = try Self.image(visible: transferFunction != Self.originalTF || !componentChanges.isEmpty || supportsLitRenderMode,
-                               gray: mode == "transfer_function_lighting" ? 0.55 : 1)
+                               gray: mode.hasSuffix("_lighting") ? 0.55 : 1)
         }
         return ["content": [["type": "image", "data": png.base64EncodedString()]]]
       case "set_transfer_function":
@@ -1283,14 +1284,20 @@ struct AssistantCoreTests {
   }
 
   private static func testOrientationWorkflow(_ knowledge: AssistantKnowledge) async throws {
-    for iso in [false, true] {
+    for mode in ["transfer_function_lighting", "transfer_function_2d_lighting", "isovalue"] {
+      let iso = mode == "isovalue"
+      let unlit = mode.replacingOccurrences(of: "_lighting", with: "")
       let workspace = Workspace()
-      workspace.initialRenderMode = iso ? "isovalue" : "transfer_function_lighting"
+      workspace.initialRenderMode = mode
       workspace.supportsLitRenderMode = !iso
       let imageIDs = iso ? ["orientation_iso"] : ["orientation_lit", "orientation_unlit"]
       let model = Model { step, input in
         if step == 0 {
           try check(input.catalog.contains { $0["name"] as? String == "inspect.orientation" }, "Orientation workflow is unavailable")
+          if mode == "transfer_function_2d_lighting" {
+            try check(!input.catalog.contains { $0["name"] as? String == "inspect.intensity_bands" },
+                      "A 1D sweep was offered while rendering a 2D TF")
+          }
           return try Model.decision(.investigate, "inspect.orientation")
         }
         let context = try VoiceAgentPolicy.decode(input.context)
@@ -1322,8 +1329,8 @@ struct AssistantCoreTests {
       let result = try await BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge, imagesAllowed: true)
         .run("Zeig den Datensatz von oben.")
       try check(result.text == "Draufsicht bestaetigt." && result.applied == 0 && model.step == 2 &&
-                workspace.renderModes == (iso ? [] : ["transfer_function", "transfer_function_lighting"]) &&
-                workspace.screenshotModes == (iso ? ["isovalue"] : ["transfer_function_lighting", "transfer_function"]),
+                workspace.renderModes == (iso ? [] : [unlit, mode]) &&
+                workspace.screenshotModes == (iso ? ["isovalue"] : [mode, unlit]),
                 "An ISO capture switched modes, or a single matching image did not keep the pose")
     }
 

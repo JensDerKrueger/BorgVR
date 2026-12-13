@@ -259,6 +259,12 @@ final class VolumeBrushModel: ObservableObject, BorgVRVolumeEditingCommands {
   @Published private(set) var channels: BorgVRVolumeEditChannels = .all
   @Published private(set) var componentCount = 1
   @Published private(set) var currentHistogram: BorgVRHistogram2D?
+  // An edit can invalidate the histogram before its main-thread notification arrives.
+  var histogramSnapshot: BorgVRHistogram2D? {
+    guard !isOpeningState, !isWaitingForSharedState, !isRestoringPersonalState else { return nil }
+    if let dataSource { return dataSource.currentHistogram }
+    return currentHistogram
+  }
   @Published private(set) var channelInterpretation = BORGVRChannelInterpretation.independentChannels
   @Published private(set) var error: String?
   @Published var openingError: String?

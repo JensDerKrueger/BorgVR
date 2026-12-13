@@ -202,6 +202,7 @@ protocol BorgVRVolumeEditingCommands: AnyObject {
   func deleteState(_ id: UUID) throws
   func volumeEditingState() -> BorgVRVolumeEditingState
   var editRevision: UInt64? { get }
+  var histogramSnapshot: BorgVRHistogram2D? { get }
   func configureVolumeBrush(mode: BorgVRVolumeBrushMode?, radiusFraction: Double?, projectsOntoVolume: Bool?) throws
   func setVolumeBrushChannels(_ channels: BorgVRVolumeEditChannels) throws
   func editVolume(mode: BorgVRVolumeBrushMode, samples: [BorgVRVolumeBrushSample],
