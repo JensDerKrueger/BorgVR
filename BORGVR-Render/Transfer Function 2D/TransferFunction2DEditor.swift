@@ -59,6 +59,20 @@ final class TF2DBakeQueue {
   }
 }
 
+#if os(iOS)
+private struct TF2DToolbarButtonStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(Rectangle())
+      .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary.opacity(0.5))
+      .opacity(configuration.isPressed ? 0.5 : 1)
+  }
+}
+#endif
+
 struct TransferFunction2DEditor: View {
   @Binding var function: TransferFunction2D
   let histogram: BorgVRHistogram2D?
@@ -204,7 +218,9 @@ struct TransferFunction2DEditor: View {
               }
           }
         }
+#if !os(iOS)
         .padding(.vertical, 2)
+#endif
       }
       Menu {
         Button("Load .tf2d", systemImage: "folder") { importing = true }
@@ -215,9 +231,11 @@ struct TransferFunction2DEditor: View {
       .fixedSize().accessibilityLabel("2D transfer function")
       if let onClose { tool("Close", "xmark", action: onClose) }
     }
-#if os(macOS)
-    .fixedSize(horizontal: false, vertical: true)
+#if os(iOS)
+    .buttonStyle(TF2DToolbarButtonStyle())
+    .frame(minHeight: 44)
 #endif
+    .fixedSize(horizontal: false, vertical: true)
     .onChange(of: viewport.zoom) { if viewport.zoom == 1 { panning = false } }
   }
 
@@ -246,9 +264,7 @@ struct TransferFunction2DEditor: View {
         }
         .onChange(of: selection) { if let selection { reader.scrollTo(selection) } }
       }
-#if os(macOS)
       .fixedSize(horizontal: false, vertical: true)
-#endif
       if let shape = selected {
         HStack(spacing: 6) {
           tool("Visibility", shape.visible ? "eye" : "eye.slash") {
