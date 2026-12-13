@@ -259,17 +259,19 @@ struct VisionApp: App {
 
     // Transfer Function Editor Window
     WindowGroup(id: "TransferFunctionEditorView") {
+      let is2D = sharedAppModel.renderMode.is2D
       TransferFunctionEditorView()
         .trackView(name: "TransferFunctionEditorView")
         .environment(runtimeAppModel)
         .environment(sharedAppModel)
         .environmentObject(storedAppModel)
         .frame(
-          minWidth: 400, maxWidth: 600,
-          minHeight: 1100, maxHeight: 1100
+          minWidth: is2D ? 900 : 400, maxWidth: is2D ? 1100 : 600,
+          minHeight: is2D ? 640 : 1100, maxHeight: is2D ? 810 : 1100
         )
     }
     .windowResizability(.contentSize)
+    .defaultSize(width: 940, height: 710)
 
     // Iso-Value Editor Window
     WindowGroup(id: "IsovalueEditorView") {

@@ -1,6 +1,20 @@
 import SwiftUI
 import simd
 
+private extension View {
+  @ViewBuilder
+  func transferEditorSheet(is2D: Bool) -> some View {
+    if #available(iOS 18.0, *), is2D, UIDevice.current.userInterfaceIdiom == .pad {
+      frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+        .presentationSizing(.page)
+    } else {
+      frame(maxWidth: 720, maxHeight: .infinity)
+        .padding()
+    }
+  }
+}
+
 private enum RenderSheet: String, Identifiable {
   case log
   case datasetInfo
@@ -169,8 +183,7 @@ struct RenderView: View {
             onClose: { dismissToolSheet(.transferEditor) }
           )
           .environmentObject(renderingParameters)
-          .frame(maxWidth: 720, maxHeight: .infinity)
-          .padding()
+          .transferEditorSheet(is2D: renderingParameters.renderMode.is2D)
           .presentationDetents(renderingParameters.renderMode.is2D ? [.large] : [.height(300), .medium, .large])
           .presentationDragIndicator(.visible)
           .presentationBackgroundInteraction(.enabled)

@@ -106,21 +106,28 @@ struct TransferFunction2DEditor: View {
 #if os(macOS)
       HStack(alignment: .top, spacing: 12) {
         plot
-        inspector.frame(width: 225)
+        inspector().frame(width: 225)
       }
 #elseif os(iOS)
-      if verticalSizeClass == .compact {
-        HStack(spacing: 12) {
-          plot
-          ScrollView { inspector }.frame(width: 232)
+      if UIDevice.current.userInterfaceIdiom == .pad {
+        GeometryReader { area in
+          if area.size.width >= 760 && area.size.width > area.size.height {
+            sideBySide(inspectorWidth: 284, stackedControls: true)
+          } else {
+            VStack(spacing: 8) {
+              plot
+              inspector()
+            }
+          }
         }
+      } else if verticalSizeClass == .compact {
+        sideBySide(inspectorWidth: 232, stackedControls: false)
       } else {
         plot
-        inspector
+        inspector()
       }
-#else
-      plot
-      inspector
+#elseif os(visionOS)
+      sideBySide(inspectorWidth: 340, stackedControls: true, spacing: 20)
 #endif
     }
     .onChange(of: histogram, initial: true) {
@@ -149,6 +156,13 @@ struct TransferFunction2DEditor: View {
     .alert("2D transfer function", isPresented: Binding(
       get: { fileError != nil }, set: { if !$0 { fileError = nil } }
     )) { Button("OK") { fileError = nil } } message: { Text(fileError ?? "") }
+  }
+
+  private func sideBySide(inspectorWidth: CGFloat, stackedControls: Bool, spacing: CGFloat = 12) -> some View {
+    HStack(alignment: .top, spacing: spacing) {
+      plot
+      ScrollView { inspector(stacked: stackedControls) }.frame(width: inspectorWidth)
+    }
   }
 
   private var plot: some View {
@@ -239,8 +253,8 @@ struct TransferFunction2DEditor: View {
     .onChange(of: viewport.zoom) { if viewport.zoom == 1 { panning = false } }
   }
 
-  private var inspector: some View {
-    VStack(alignment: .leading, spacing: 8) {
+  private func inspector(stacked: Bool = false) -> some View {
+    VStack(alignment: .leading, spacing: stacked ? 18 : 8) {
       ScrollViewReader { reader in
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 5) {
@@ -300,11 +314,11 @@ struct TransferFunction2DEditor: View {
             }
           }
         }
-        slider("Opacity", shape, \.opacity)
-        slider("Soft edge", shape, \.softness)
-        slider("Rotation", shape, \.rotation, angle: true)
+        slider("Opacity", shape, \.opacity, stacked: stacked)
+        slider("Soft edge", shape, \.softness, stacked: stacked)
+        slider("Rotation", shape, \.rotation, stacked: stacked, angle: true)
         if shape.gradient && !shape.subtract {
-          slider("Direction", shape, \.gradientAngle, angle: true)
+          slider("Direction", shape, \.gradientAngle, stacked: stacked, angle: true)
         }
       } else {
         Text("No shape selected").font(.caption).foregroundStyle(.secondary)
@@ -312,16 +326,35 @@ struct TransferFunction2DEditor: View {
     }
   }
 
+  @ViewBuilder
   private func slider(_ label: LocalizedStringKey, _ shape: TF2DPrimitive,
-                      _ key: WritableKeyPath<TF2DPrimitive, Float>, angle: Bool = false) -> some View {
+                      _ key: WritableKeyPath<TF2DPrimitive, Float>, stacked: Bool, angle: Bool = false) -> some View {
     let v = shape[keyPath: key]
-    return HStack(spacing: 6) {
-      Text(label).font(.caption).fixedSize(horizontal: false, vertical: true).frame(width: 78, alignment: .leading)
-      Slider(value: Binding(get: { v }, set: { newValue in
-        modify(shape) { $0[keyPath: key] = newValue }
-      }), in: angle ? -Float.pi...Float.pi : 0...1) { Text(label) }.labelsHidden()
-      Text(angle ? "\(Int((v * 180 / .pi).rounded()))°" : v.formatted(.percent.precision(.fractionLength(0))))
-        .monospacedDigit().font(.caption).frame(width: 44, alignment: .trailing)
+    let control = Slider(value: Binding(get: { v }, set: { newValue in
+      modify(shape) { $0[keyPath: key] = newValue }
+    }), in: angle ? -Float.pi...Float.pi : 0...1) { Text(label) }.labelsHidden()
+    let readout = Text(angle ? "\(Int((v * 180 / .pi).rounded()))°" : v.formatted(.percent.precision(.fractionLength(0))))
+      .monospacedDigit()
+    if stacked {
+      VStack(spacing: 4) {
+        HStack {
+          Text(label)
+          Spacer()
+          readout.foregroundStyle(.secondary)
+        }.font(.callout)
+        control
+      }
+    } else {
+#if os(iOS)
+      let labelWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 104 : 78
+#else
+      let labelWidth: CGFloat = 78
+#endif
+      HStack(spacing: 6) {
+        Text(label).font(.caption).fixedSize(horizontal: false, vertical: true).frame(width: labelWidth, alignment: .leading)
+        control
+        readout.font(.caption).frame(width: 44, alignment: .trailing)
+      }
     }
   }
 
