@@ -279,7 +279,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		57ED17000000000000000005 /* Assistant.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Assistant.xcconfig; sourceTree = "<group>"; };
 		111111111111111111111101 /* BorgVR Mobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "BorgVR Mobile.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		560A00012E00000000000001 /* TerminalServerApp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = TerminalServerApp; sourceTree = BUILT_PRODUCTS_DIR; };
 		560B8BE72E5C57580042E45B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -365,6 +364,7 @@
 		57ED00000000000000000010 /* VolumeBrushModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeBrushModel.swift; sourceTree = "<group>"; };
 		57ED00000000000000000020 /* VolumeEditingCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeEditingCommands.swift; sourceTree = "<group>"; };
 		57ED00000000000000000030 /* BorgVRVolumeEditCollaboration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BorgVRVolumeEditCollaboration.swift; sourceTree = "<group>"; };
+		57ED17000000000000000005 /* Assistant.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Assistant.xcconfig; sourceTree = "<group>"; };
 		57EE20261111000100000000 /* AppSupport/UI/MandelbulbEasterEgg.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSupport/UI/MandelbulbEasterEgg.swift; sourceTree = SOURCE_ROOT; };
 		57EE20261111000200000000 /* AppSupport/Datasets/MandelbulbEasterEggGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSupport/Datasets/MandelbulbEasterEggGenerator.swift; sourceTree = SOURCE_ROOT; };
 		57EE20261111000300000000 /* TerminalConverterApp/DataGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalConverterApp/DataGenerator.swift; sourceTree = SOURCE_ROOT; };
@@ -600,7 +600,7 @@
 			path = AppSupport/Voice;
 			sourceTree = SOURCE_ROOT;
 		};
-		57ED17000000000000000004 /* KnowledgeEditor */ = {
+		57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = KnowledgeEditor/Sources/KnowledgeEditor;
 			sourceTree = SOURCE_ROOT;
@@ -711,7 +711,7 @@
 				57A010082EF0000100000001 /* UI */,
 				57A010072EF0000100000001 /* Web */,
 				57A620261117000000000001 /* AppSupport/Voice */,
-				57ED17000000000000000004 /* KnowledgeEditor */,
+				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
 			path = AppSupport;
 			sourceTree = "<group>";
@@ -881,7 +881,7 @@
 				560D09552D98280400EAD023 /* BORGVR-Render */,
 				565582772D4E5EAF008E7CE6 /* BORGVR-IO */,
 				57A620261117000000000001 /* AppSupport/Voice */,
-				57ED17000000000000000004 /* KnowledgeEditor */,
+				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
 			name = iOSApp;
 			productName = "BorgVR Mobile";
@@ -931,7 +931,7 @@
 				560D09552D98280400EAD023 /* BORGVR-Render */,
 				565582772D4E5EAF008E7CE6 /* BORGVR-IO */,
 				57A620261117000000000001 /* AppSupport/Voice */,
-				57ED17000000000000000004 /* KnowledgeEditor */,
+				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
 			name = macOSApp;
 			productName = macOSApp;
@@ -958,7 +958,7 @@
 				560D09552D98280400EAD023 /* BORGVR-Render */,
 				564183792D649679003A1EC4 /* VisionApp */,
 				57A620261117000000000001 /* AppSupport/Voice */,
-				57ED17000000000000000004 /* KnowledgeEditor */,
+				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
 			name = VisionApp;
 			productName = VisionApp;
@@ -1143,63 +1143,6 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		57ED17000000000000000006 /* Localize permission descriptions */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = ();
-			inputPaths = (
-				"$(SRCROOT)/$(TARGET_NAME)/Info.plist",
-				"$(SRCROOT)/AppSupport/de.lproj/InfoPlist.strings",
-				"$(SRCROOT)/Scripts/build-info-strings.sh",
-			);
-			name = "Localize permission descriptions";
-			outputPaths = (
-				"$(INFOPLIST_FILE)",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/de.lproj/InfoPlist.strings",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_2\"\n";
-		};
-		57ED17000000000000000007 /* Localize permission descriptions */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = ();
-			inputPaths = (
-				"$(SRCROOT)/$(TARGET_NAME)/Info.plist",
-				"$(SRCROOT)/AppSupport/de.lproj/InfoPlist.strings",
-				"$(SRCROOT)/Scripts/build-info-strings.sh",
-			);
-			name = "Localize permission descriptions";
-			outputPaths = (
-				"$(INFOPLIST_FILE)",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/de.lproj/InfoPlist.strings",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_2\"\n";
-		};
-		57ED17000000000000000008 /* Localize permission descriptions */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = ();
-			inputPaths = (
-				"$(SRCROOT)/$(TARGET_NAME)/Info.plist",
-				"$(SRCROOT)/AppSupport/de.lproj/InfoPlist.strings",
-				"$(SRCROOT)/Scripts/build-info-strings.sh",
-			);
-			name = "Localize permission descriptions";
-			outputPaths = (
-				"$(INFOPLIST_FILE)",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/de.lproj/InfoPlist.strings",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_2\"\n";
-		};
 		560B8BEB2E5C59000042E45B /* Strip Quarantine Attributes */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -1256,6 +1199,66 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "if [ -n \"$TARGET_BUILD_DIR\" ] && [ -n \"$FULL_PRODUCT_NAME\" ]; then\n  product=\"$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME\"\n  if [ -e \"$product\" ]; then\n    /usr/bin/xattr -rd com.apple.quarantine \"$product\"\n    if /usr/bin/xattr -lr \"$product\" 2>/dev/null | /usr/bin/grep -q \"com.apple.quarantine\"; then\n      echo \"error: Quarantine attributes remain in $product\"\n      exit 1\n    fi\n  fi\nfi\n";
+		};
+		57ED17000000000000000006 /* Localize permission descriptions */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/$(TARGET_NAME)/Info.plist",
+				"$(SRCROOT)/AppSupport/de.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Scripts/build-info-strings.sh",
+			);
+			name = "Localize permission descriptions";
+			outputPaths = (
+				"$(INFOPLIST_FILE)",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/de.lproj/InfoPlist.strings",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_2\"\n";
+		};
+		57ED17000000000000000007 /* Localize permission descriptions */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/$(TARGET_NAME)/Info.plist",
+				"$(SRCROOT)/AppSupport/de.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Scripts/build-info-strings.sh",
+			);
+			name = "Localize permission descriptions";
+			outputPaths = (
+				"$(INFOPLIST_FILE)",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/de.lproj/InfoPlist.strings",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_2\"\n";
+		};
+		57ED17000000000000000008 /* Localize permission descriptions */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/$(TARGET_NAME)/Info.plist",
+				"$(SRCROOT)/AppSupport/de.lproj/InfoPlist.strings",
+				"$(SRCROOT)/Scripts/build-info-strings.sh",
+			);
+			name = "Localize permission descriptions";
+			outputPaths = (
+				"$(INFOPLIST_FILE)",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/de.lproj/InfoPlist.strings",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SCRIPT_INPUT_FILE_2\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -2033,7 +2036,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-
 	};
 	rootObject = 569EA3EE2CD449C400D8FADD /* Project object */;
 }
