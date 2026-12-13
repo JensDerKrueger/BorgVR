@@ -215,6 +215,9 @@ struct TransferFunction2DEditor: View {
       .fixedSize().accessibilityLabel("2D transfer function")
       if let onClose { tool("Close", "xmark", action: onClose) }
     }
+#if os(macOS)
+    .fixedSize(horizontal: false, vertical: true)
+#endif
     .onChange(of: viewport.zoom) { if viewport.zoom == 1 { panning = false } }
   }
 
@@ -243,6 +246,9 @@ struct TransferFunction2DEditor: View {
         }
         .onChange(of: selection) { if let selection { reader.scrollTo(selection) } }
       }
+#if os(macOS)
+      .fixedSize(horizontal: false, vertical: true)
+#endif
       if let shape = selected {
         HStack(spacing: 6) {
           tool("Visibility", shape.visible ? "eye" : "eye.slash") {
