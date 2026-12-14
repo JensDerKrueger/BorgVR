@@ -70,6 +70,57 @@ private extension CGRect {
   }
 }
 
+/// A gaze target in screen points. Near another grip, trim only the facing
+/// side so even a narrow widget can be grabbed from the outside.
+struct TF2DSpatialHandleTarget: Shape {
+  static let diameter: CGFloat = 60
+  let center: CGPoint
+  let centers: [CGPoint]
+
+  func path(in rect: CGRect) -> Path {
+    let radius = min(rect.width, rect.height) / 2
+    var target = Circle().path(in: rect)
+    for other in centers where other != center {
+      let dx = other.x - center.x, dy = other.y - center.y
+      let distance = hypot(dx, dy)
+      // Stop just short of the perpendicular bisector, leaving a move zone.
+      let edge = distance / 2 - min(3, distance / 8)
+      guard edge < radius else { continue }
+      let axis = CGAffineTransform(translationX: rect.midX, y: rect.midY)
+        .rotated(by: atan2(dy, dx))
+      let half = CGRect(x: -radius, y: -radius, width: radius + edge, height: 2 * radius)
+      target = target.intersection(Path(half).applying(axis))
+    }
+    return target
+  }
+}
+
+#if os(visionOS)
+private struct TF2DSpatialHandle: View {
+  let target: TF2DSpatialHandleTarget
+
+  var body: some View {
+    let diameter = TF2DSpatialHandleTarget.diameter
+    let grip = Circle()
+      .fill(.white)
+      .overlay(Circle().strokeBorder(.black.opacity(0.85), lineWidth: 1.5))
+      .frame(width: 16, height: 16)
+      .frame(width: diameter, height: diameter)
+      .contentShape([.interaction, .hoverEffect], target)
+
+    if #available(visionOS 2.0, *) {
+      grip.hoverEffect { effect, focused, _ in
+        effect.animation(.easeOut(duration: 0.12)) {
+          $0.scaleEffect(focused ? 2 : 1)
+        }
+      }
+    } else {
+      grip.hoverEffect(.lift)
+    }
+  }
+}
+#endif
+
 struct TransferFunction2DCanvas: View {
   // The outline and fill must come from the same revision, never a draft
   // paired with the previous lookup table.
@@ -83,10 +134,12 @@ struct TransferFunction2DCanvas: View {
   let panning: Bool
   let probeMode: TF2DProbe.Mode
   let probeRegion: TF2DPrimitive?
-  let probeArc: TF2DPrimitive?
+  let proposal: TF2DPrimitive?
+  let samples: [SIMD2<Float>]
+  let erasingSamples: Bool
   let preview: (SIMD2<Float>?, Bool) -> Void
   let acceptArc: () -> Void
-  let adjustThickness: (Float) -> Void
+  let adjustSelection: (Float) -> Void
   let editingChanged: (Bool) -> Void
   let change: (TF2DPrimitive) -> Void
 
@@ -101,6 +154,9 @@ struct TransferFunction2DCanvas: View {
 
   @State private var drag: Drag?
   @GestureState private var dragging = false
+#if os(visionOS)
+  @Namespace private var plotSpace
+#endif
   private let corners: [SIMD2<Float>] = [[0,0], [1,0], [1,1], [0,1]]
 
   var body: some View {
@@ -114,7 +170,7 @@ struct TransferFunction2DCanvas: View {
           context.opacity = 1
         }
         if let colors = TF2DPreview.colors(function) {
-          context.opacity = 0.84
+          context.opacity = probeMode == .wand || probeMode == .eyedropper ? 0.35 : 0.84
           context.draw(Image(decorative: colors, scale: 1), in: plot)
           context.opacity = 1
         }
@@ -131,25 +187,38 @@ struct TransferFunction2DCanvas: View {
         if probeMode == .off, let selected = shapes.first(where: { $0.visible && $0.id == selection }) {
           outline(selected, in: plot, selected: true, context: &context)
         }
-        if let shape = probeArc, let arc = shape.arc {
+        if let shape = proposal, shape.shape == .polygon || shape.shape == .arc {
           var path = Path()
-          path.addLines(arc.outline().map { plot.screen(shape.world($0)) })
+          let contour = shape.arc?.outline() ?? shape.vertices
+          path.addLines(contour.map { plot.screen(shape.world($0)) })
           path.closeSubpath()
           context.fill(path, with: .color(.cyan.opacity(0.35)))
           context.stroke(path, with: .color(.cyan), lineWidth: 1.3)
+        }
+        if !samples.isEmpty {
+          var dots = Path()
+          for point in samples {
+            let p = plot.screen(point)
+            dots.addEllipse(in: CGRect(x: p.x-2, y: p.y-2, width: 4, height: 4))
+          }
+          context.stroke(dots, with: .color(.black.opacity(0.7)), lineWidth: 1.5)
+          context.fill(dots, with: .color(.yellow))
         }
         if let probeRegion {
           let p = plot.screen(probeRegion.center)
           let radiusX = CGFloat(probeRegion.size.x) * plot.width / 2
           let radiusY = CGFloat(probeRegion.size.y) * plot.height / 2
-          var target = Path(ellipseIn: CGRect(x: p.x - radiusX, y: p.y - radiusY,
-                                             width: 2 * radiusX, height: 2 * radiusY))
+          var target = Path()
+          if probeMode != .wand {
+            target.addEllipse(in: CGRect(x: p.x - radiusX, y: p.y - radiusY, width: 2 * radiusX, height: 2 * radiusY))
+          }
           target.move(to: CGPoint(x: p.x - 10, y: p.y))
           target.addLine(to: CGPoint(x: p.x + 10, y: p.y))
           target.move(to: CGPoint(x: p.x, y: p.y - 10))
           target.addLine(to: CGPoint(x: p.x, y: p.y + 10))
           context.stroke(target, with: .color(.black), lineWidth: 3.5)
-          context.stroke(target, with: .color(probeMode == .arc ? .yellow : .cyan), lineWidth: 1.8)
+          let tint: Color = erasingSamples ? .orange : (probeMode == .arc || probeMode == .wand ? .yellow : .cyan)
+          context.stroke(target, with: .color(tint), lineWidth: 1.8)
         }
         if let polygon {
           var line = Path()
@@ -162,8 +231,8 @@ struct TransferFunction2DCanvas: View {
       .contentShape(Rectangle())
 #if os(macOS)
       .overlay {
-        if probeMode == .arc && !panning {
-          TF2DThicknessWheel(adjust: adjustThickness)
+        if (probeMode == .arc || probeMode == .wand) && !panning {
+          TF2DSelectionWheel(adjust: adjustSelection)
         }
       }
       .onContinuousHover { phase in
@@ -174,39 +243,63 @@ struct TransferFunction2DCanvas: View {
         }
       }
 #endif
-      .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
-        .updating($dragging) { _, active, _ in active = true }
-        .onChanged { value in
-          if (probeMode == .preview || probeMode == .arc) && !panning {
-            preview(plot.value(value.location), true)
-            return
+      .gesture(dragGesture(plot: plot))
+#if os(visionOS)
+      .overlay {
+        if probeMode == .off, !panning, polygon == nil,
+           let shape = shapes.first(where: { $0.visible && $0.id == selection }) {
+          let points = handles(for: shape)
+          let centers = points.map { plot.screen(shape.world($0)) }
+          ForEach(points.indices, id: \.self) { i in
+            // The focused handle owns the pinch. Track motion in the fixed
+            // plot, not in the coordinate space of the moving handle.
+            TF2DSpatialHandle(target: .init(center: centers[i], centers: centers))
+              .gesture(dragGesture(plot: plot, space: .named(plotSpace),
+                                   handle: shape.shape == .polygon ? .vertex(shape, i) : .resize(shape, points[i])))
+              .position(centers[i])
           }
-          if drag == nil {
-            drag = begin(value.startLocation, plot: plot)
-            switch drag {
-            case .move, .resize, .vertex: editingChanged(true)
-            default: break
-            }
-          }
-          update(value, plot: plot)
         }
-        .onEnded { value in
-#if os(macOS)
-          if probeMode == .arc && !panning {
-            preview(plot.value(value.location), true)
-            acceptArc()
-          }
+      }
+      .coordinateSpace(name: plotSpace)
+      .clipShape(RoundedRectangle(cornerRadius: 6))
+      .contentShape(Rectangle())
 #endif
-          if case .draw = drag, (polygon?.count ?? 0) < TF2DPrimitive.vertexCount.upperBound {
-            polygon?.append(simd_clamp(plot.value(value.location), .zero, SIMD2(repeating: 1)))
-          }
-          endDrag()
-        })
       .onChange(of: dragging) {
         // SwiftUI resets the gesture state even when a drag is interrupted.
         if !dragging { endDrag() }
       }
     }
+  }
+
+  private func dragGesture(plot: CGRect, space: CoordinateSpace = .local, handle: Drag? = nil) -> some Gesture {
+    DragGesture(minimumDistance: 0, coordinateSpace: space)
+      .updating($dragging) { _, active, _ in active = true }
+      .onChanged { value in
+        if (probeMode == .preview || probeMode == .arc || probeMode == .wand) && !panning {
+          preview(plot.value(value.location), true)
+          return
+        }
+        if drag == nil {
+          drag = handle ?? begin(value.startLocation, plot: plot)
+          switch drag {
+          case .move, .resize, .vertex: editingChanged(true)
+          default: break
+          }
+        }
+        update(value, plot: plot)
+      }
+      .onEnded { value in
+#if os(macOS)
+        if probeMode == .arc && !panning {
+          preview(plot.value(value.location), true)
+          acceptArc()
+        }
+#endif
+        if case .draw = drag, (polygon?.count ?? 0) < TF2DPrimitive.vertexCount.upperBound {
+          polygon?.append(simd_clamp(plot.value(value.location), .zero, SIMD2(repeating: 1)))
+        }
+        endDrag()
+      }
   }
 
   private func endDrag() {
@@ -252,9 +345,11 @@ struct TransferFunction2DCanvas: View {
         context.stroke(contour(1 - shape.softness), with: .color(color.opacity(0.8)),
                        style: StrokeStyle(lineWidth: 1, dash: [3,3]))
       }
+#if !os(visionOS)
       for p in handles(for: shape) {
         handle(plot.screen(shape.world(p)), context: &context)
       }
+#endif
     }
   }
 
@@ -272,6 +367,7 @@ struct TransferFunction2DCanvas: View {
     if probeMode != .off { return viewport.zoom > 1 ? .pan(viewport) : .idle }
     let point = plot.value(location)
     if let shape = shapes.first(where: { $0.id == selection && $0.visible }) {
+#if !os(visionOS)
       let vertex = shape.shape == .polygon
       for (i,p) in handles(for: shape).enumerated() {
         let handle = plot.screen(shape.world(p))
@@ -279,6 +375,7 @@ struct TransferFunction2DCanvas: View {
           return vertex ? .vertex(shape, i) : .resize(shape, p)
         }
       }
+#endif
       if shape.inset(shape.local(point)) >= 0 { return .move(shape) }
     }
     let hit = shapes.last { $0.visible && $0.inset($0.local(point)) >= 0 }
@@ -330,7 +427,7 @@ struct TransferFunction2DCanvas: View {
 
 #if os(macOS)
 /// Handle the wheel only over the plot. Leave hover, clicks and drags to SwiftUI.
-private struct TF2DThicknessWheel: NSViewRepresentable {
+private struct TF2DSelectionWheel: NSViewRepresentable {
   let adjust: (Float) -> Void
 
   final class Wheel: NSView {

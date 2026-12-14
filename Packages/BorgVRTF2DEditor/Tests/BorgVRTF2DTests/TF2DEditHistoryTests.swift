@@ -12,6 +12,31 @@ final class TF2DEditHistoryTests: XCTestCase {
   }
 
   @MainActor
+  func testAcceptedSelectionRemainsEditableAndUndoable() async throws {
+    let history = TF2DEditHistory()
+    let channel = Channel()
+    let start = channel.tf
+    history.synchronize(start)
+    let polygon = try XCTUnwrap(TF2DRegion.stroke([[0.2,0.2], [0.4,0.5], [0.6,0.2]], radius: 0.04))
+    history.apply(start.primitives + [polygon], selecting: polygon.id, to: channel.binding)
+    history.finish(channel.binding)
+    let accepted = channel.tf
+    XCTAssertEqual(history.selection, polygon.id)
+    XCTAssertEqual(accepted.primitives.last?.shape, .polygon)
+    var changed = polygon
+    changed.vertices[0] = [0.4, 0.1]
+    history.apply(start.primitives + [changed], selecting: changed.id, to: channel.binding)
+    history.finish(channel.binding)
+    XCTAssertNotEqual(channel.tf.pixels, accepted.pixels)
+    history.undo(channel.binding)
+    history.finish(channel.binding)
+    XCTAssertEqual(channel.tf, accepted)
+    history.undo(channel.binding)
+    history.finish(channel.binding)
+    XCTAssertEqual(channel.tf, start)
+  }
+
+  @MainActor
   func testOneStepPerDragEvenWhenIntermediateTablesHaveBeenPublished() async throws {
     let history = TF2DEditHistory()
     let channel = Channel()

@@ -185,13 +185,16 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
   }
 
   /// Render-only overlay. Touch only the probed region, not all the primitives.
-  init(previewOf base: TransferFunction2D, region: TF2DPrimitive) {
+  init(previewOf base: TransferFunction2D, region: TF2DPrimitive, preserveOpacity: Bool = false) {
     primitives = base.primitives
     revision = UInt64.random(in: (1 << 63)...UInt64.max)
     var lut = base.pixels
     var projected = base.projection
     Self.rasterize(region) { i, _ in
-      lut[i] = SIMD4(0, 230, 255, 255)
+      // While sampling, changing opacity would change the next depth hit.
+      if preserveOpacity && lut[i].w == 0 { return }
+      lut[i] = SIMD4(0, 230, 255, preserveOpacity ? lut[i].w : 255)
+      if preserveOpacity { return }
       let x = i % Self.resolution
       // Keep bilinear neighbours eligible for scalar and subbrick skipping.
       for j in max(0, x-1)...min(Self.resolution-1, x+1) { projected[j].w = 255 }

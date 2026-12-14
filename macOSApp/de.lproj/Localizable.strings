@@ -414,6 +414,12 @@
 "Scalar value" = "Datenwert";
 "Gradient magnitude" = "Gradientenbetrag";
 "Volume preview" = "Volumenvorschau";
+"Tolerance" = "Toleranz";
+"Magic wand" = "Zauberstab";
+"Accept selection" = "Auswahl übernehmen";
+"Clear selection" = "Auswahl leeren";
+"Remove samples" = "Proben entfernen";
+"Empty bin" = "Leerer Bereich";
 "Automatic arc" = "Automatischer Kreisbogen";
 "Add arc" = "Kreisbogen übernehmen";
 "No arc found" = "Kein Bogen gefunden";

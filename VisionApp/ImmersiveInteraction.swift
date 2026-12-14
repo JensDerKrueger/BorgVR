@@ -22,7 +22,7 @@ class ImmersiveInteraction {
   ) -> Void
   private let volumeInteractionDepthLock = NSLock()
   private var volumeInteractionDepthSnapshot: VolumeInteractionDepthSnapshot?
-  private var probePinching = false
+  private var probeStroke: (target: SIMD3<Float>, hand: SIMD3<Float>)?
   private var frozenStrokeInteractionDepthSnapshot: VolumeInteractionDepthSnapshot?
   private var pendingStrokeProjectionFreezeTokens: Set<UUID> = []
   private var activeStrokeProjectionFreezeTokens: Set<UUID> = []
@@ -2781,8 +2781,9 @@ class ImmersiveInteraction {
       }
       let wasPressed = spatialAccessoryPrimaryStates[sample.id] ?? false
       if session.tf2DProbe.isPicking {
-        if sample.primaryPressed && !wasPressed {
-          pickVolume(origin: sample.aimOrigin, direction: sample.aimDirection, datasetInfo: datasetInfo)
+        if sample.primaryPressed {
+          let target = probeTarget(origin: sample.aimOrigin, direction: sample.aimDirection, datasetInfo: datasetInfo)
+          pickVolume(toward: target, continuing: wasPressed)
         }
         spatialAccessoryPrimaryStates[sample.id] = sample.primaryPressed
         continue
@@ -3156,16 +3157,17 @@ class ImmersiveInteraction {
   }
 
 
-  private func pickVolume(origin: SIMD3<Float>, direction: SIMD3<Float>, datasetInfo: RuntimeAppModel.DatasetInfo?) {
-    let hit = datasetInfo.flatMap { info -> SIMD3<Float>? in
-      guard let entry = rayVolumeHit(origin: origin, direction: direction, datasetInfo: info) else { return nil }
-      // The box entry only identifies the gaze pixel. Use its rendered depth,
-      // not the box surface or the distance to the pinching hand.
-      let target = transformPoint(markerVolumeMatrix(for: info), entry - 0.5)
-      let snapshot = volumeInteractionDepthLock.withLock { volumeInteractionDepthSnapshot }
-      return snapshot?.normalizedVolumePosition(projectingToward: target)
-    }
-    Task { @MainActor [session] in session.tf2DProbe.pick(at: hit) }
+  private func probeTarget(origin: SIMD3<Float>, direction: SIMD3<Float>,
+                           datasetInfo: RuntimeAppModel.DatasetInfo?) -> SIMD3<Float>? {
+    guard let info = datasetInfo,
+          let entry = rayVolumeHit(origin: origin, direction: direction, datasetInfo: info) else { return nil }
+    return transformPoint(markerVolumeMatrix(for: info), entry - 0.5)
+  }
+
+  private func pickVolume(toward target: SIMD3<Float>?, continuing: Bool) {
+    let snapshot = volumeInteractionDepthLock.withLock { volumeInteractionDepthSnapshot }
+    let hit = target.flatMap { snapshot?.normalizedVolumePosition(projectingToward: $0) }
+    Task { @MainActor [session] in session.tf2DProbe.pick(at: hit, continuing: continuing) }
   }
 
   func handleSpatialEvents(_ events: SpatialEventCollection,
@@ -3176,16 +3178,21 @@ class ImmersiveInteraction {
     guard spatialAccessoryActions.isEmpty, activeSpatialStylusID == nil else { return }
     if session.tf2DProbe.isPicking {
       guard let event = events.first, event.phase == .active else {
-        probePinching = false
+        probeStroke = nil
         return
       }
-      if !probePinching, let ray = ray(from: event) {
-        probePinching = true
-        pickVolume(origin: ray.origin, direction: ray.direction, datasetInfo: datasetInfo)
+      // The initial gaze ray anchors a pinch. Subsequent samples follow hand motion.
+      let hand = inputWorldPosition(from: event)
+      if let probeStroke, let hand {
+        pickVolume(toward: probeStroke.target + (hand - probeStroke.hand), continuing: true)
+      } else if let ray = ray(from: event) {
+        let target = probeTarget(origin: ray.origin, direction: ray.direction, datasetInfo: datasetInfo)
+        if let target, let hand { probeStroke = (target, hand) }
+        pickVolume(toward: target, continuing: false)
       }
       return
     }
-    probePinching = false
+    probeStroke = nil
     if interactionMode == .volumeEditing {
       if events.count == 2 {
         finishVolumeBrush(source: "hand")

@@ -265,6 +265,7 @@ struct VisionApp: App {
       let is2D = sharedAppModel.renderMode.is2D
       TransferFunctionEditorView()
         .trackView(name: "TransferFunctionEditorView")
+        .environmentObject(session)
         .environment(runtimeAppModel)
         .environment(sharedAppModel)
         .environmentObject(storedAppModel)
@@ -292,6 +293,7 @@ struct VisionApp: App {
     WindowGroup(id: "MarkerView") {
       MarkerView()
         .trackView(name: "MarkerView")
+        .environmentObject(session)
         .environment(runtimeAppModel)
         .environment(sharedAppModel)
         .environmentObject(storedAppModel)
@@ -302,6 +304,7 @@ struct VisionApp: App {
     WindowGroup(id: "MeasurementView") {
       MeasurementView()
         .trackView(name: "MeasurementView")
+        .environmentObject(session)
         .environment(runtimeAppModel)
         .environment(sharedAppModel)
         .environmentObject(storedAppModel)
@@ -372,6 +375,7 @@ struct VisionApp: App {
     Window("profile_memory_usage_title", id: "MemoryUsageView") {
       MemoryUsageView()
         .trackView(name: "MemoryUsageView")
+        .environmentObject(session)
         .environment(runtimeAppModel)
         .environment(sharedAppModel)
     }

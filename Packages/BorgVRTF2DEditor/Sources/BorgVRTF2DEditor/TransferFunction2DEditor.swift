@@ -170,9 +170,11 @@ private struct TF2DChannelEditor: View {
     }
     .onChange(of: probe.radius) { probe.refresh(in: function) }
     .onChange(of: probe.thickness) { probe.refresh(in: function) }
+    .onChange(of: probe.tolerance) { probe.refresh(in: function) }
     .onChange(of: probe.isolated) { probe.refresh(in: function) }
     .onChange(of: histogramCounts, initial: true) {
-      if probe.mode == .arc { probe.stop() }
+      if probe.mode == .arc || probe.mode == .wand { probe.stop() }
+      if probe.mode == .eyedropper { probe.clearSelection() }
       histogramImage = TF2DPreview.histogram(histogramCounts, channel: channel)
     }
     .onChange(of: function.revision, initial: true) {
@@ -284,11 +286,16 @@ private struct TF2DChannelEditor: View {
         TransferFunction2DCanvas(function: function,
           histogram: histogramImage, intensity: intensity, viewport: $viewport,
           selection: $history.selection, polygon: $polygon, panning: panning,
-          probeMode: probe.mode, probeRegion: probe.ellipse, probeArc: probe.arc,
+          probeMode: probe.mode, probeRegion: probe.ellipse, proposal: probe.region,
+          samples: probe.samples, erasingSamples: probe.erasingSamples,
           preview: { probe.preview(at: $0, in: function, pin: $1) }, acceptArc: acceptArc,
-          adjustThickness: { delta in
-            let range = TF2DArc.thicknessRange
-            probe.thickness = simd_clamp(probe.thickness + delta, range.lowerBound, range.upperBound)
+          adjustSelection: { delta in
+            if probe.mode == .wand {
+              probe.tolerance = simd_clamp(probe.tolerance + delta * 5, 0, 1)
+            } else {
+              let range = TF2DArc.thicknessRange
+              probe.thickness = simd_clamp(probe.thickness + delta, range.lowerBound, range.upperBound)
+            }
           }, editingChanged: editingChanged, change: { update($0) })
       }
       HStack {
@@ -306,13 +313,28 @@ private struct TF2DChannelEditor: View {
   private var probeControls: some View {
     HStack(spacing: 8) {
       Group {
-        if probe.mode == .arc && probe.arc == nil {
+        if probe.mode == .wand {
+          if probe.point != nil && probe.region == nil && !probe.fitting { Text("Empty bin") }
+          else { Text("Tolerance") }
+        } else if probe.mode == .eyedropper && !probe.samples.isEmpty {
+          HStack(spacing: 4) {
+            Image(systemName: "eyedropper")
+            Text(probe.samples.count, format: .number).monospacedDigit()
+            if probe.status == .loading {
+              ProgressView().controlSize(.small)
+            } else if probe.status == .unavailable {
+              Text("Sample unavailable")
+            } else if let point = probe.point {
+              coordinates(point)
+            } else if probe.status == .background {
+              Text("No volume hit")
+            }
+          }
+        } else if probe.mode == .arc && probe.arc == nil {
           if probe.point == nil { Text("Automatic arc") }
           else { Text("No arc found") }
         } else if let point = probe.point {
-          let format = FloatingPointFormatStyle<Float>.Percent.percent.precision(.fractionLength(1))
-          Text(verbatim: "\(point.x.formatted(format)) · \(point.y.formatted(format))")
-            .monospacedDigit()
+          coordinates(point)
         } else {
           switch probe.status {
             case .loading: ProgressView().controlSize(.small)
@@ -326,7 +348,12 @@ private struct TF2DChannelEditor: View {
       }
       .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
       Spacer(minLength: 0)
-      if probe.mode == .arc {
+      if probe.mode == .wand {
+        Slider(value: $probe.tolerance, in: 0...1) { Text("Tolerance") }
+          .labelsHidden().frame(minWidth: 60, maxWidth: 230)
+        Text(probe.tolerance.formatted(.percent.precision(.fractionLength(0))))
+          .font(.caption).monospacedDigit()
+      } else if probe.mode == .arc {
         Label("Thickness", systemImage: "arrow.up.and.down").labelStyle(.iconOnly).help("Thickness")
         Slider(value: $probe.thickness, in: TF2DArc.thicknessRange) { Text("Thickness") }
           .labelsHidden().frame(minWidth: 60, maxWidth: 180)
@@ -335,9 +362,13 @@ private struct TF2DChannelEditor: View {
       } else {
         Image(systemName: "circle.dotted").foregroundStyle(.secondary)
         Slider(value: $probe.radius, in: (1 / 255)...0.2) { Text("Radius") }
-          .frame(minWidth: 60, maxWidth: 180)
+          .labelsHidden().frame(minWidth: 60, maxWidth: 180)
+        if probe.mode == .eyedropper {
+          Toggle(isOn: $probe.erasingSamples) { Image(systemName: "eraser") }
+            .toggleStyle(.button).accessibilityLabel("Remove samples").help("Remove samples")
+        }
       }
-      if probe.mode == .preview || probe.mode == .arc {
+      if probe.mode == .preview || probe.mode == .arc || probe.mode == .wand {
         Toggle(isOn: $probe.isolated) { Image(systemName: "circle.lefthalf.filled") }
           .toggleStyle(.button).accessibilityLabel("Isolate selection").help("Isolate selection")
       }
@@ -345,11 +376,17 @@ private struct TF2DChannelEditor: View {
     .fixedSize(horizontal: false, vertical: true)
   }
 
+  private func coordinates(_ point: SIMD2<Float>) -> some View {
+    let format = FloatingPointFormatStyle<Float>.Percent.percent.precision(.fractionLength(1))
+    return Text(verbatim: "\(point.x.formatted(format)) · \(point.y.formatted(format))")
+      .monospacedDigit()
+  }
+
   private func toggleProbe(_ mode: TF2DProbe.Mode) {
     panning = false
     if probe.mode == mode { probe.stop(); return }
     let point = probe.point
-    probe.activate(mode, channel: channel, histogram: histogramCounts, sample: sample)
+    probe.activate(mode, channel: channel, histogram: histogramCounts, function: function, sample: sample)
     if let point { probe.preview(at: point, in: function, pin: true) }
   }
 
@@ -359,6 +396,14 @@ private struct TF2DChannelEditor: View {
       probe.stop()
       if function.revision == revision { append(shape) }
     }
+  }
+
+  private var selectingRegion: Bool { probe.mode == .wand || probe.mode == .eyedropper }
+
+  private func acceptSelection() {
+    guard let shape = probe.region, !probe.fitting, probe.status != .loading, !full else { return }
+    probe.stop()
+    append(shape)
   }
 
   private func tool(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -387,18 +432,25 @@ private struct TF2DChannelEditor: View {
             tool("Cancel", "xmark") { polygon = nil }
             Text("Polygon: \(points.count)").font(.caption)
           } else {
-            tool("Undo", "arrow.uturn.backward") {
-              probe.stop()
-              history.undo($function)
+            if selectingRegion {
+              tool("Accept selection", "checkmark", action: acceptSelection)
+                .disabled(full || probe.region == nil || probe.fitting || probe.status == .loading)
+              tool("Clear selection", "arrow.counterclockwise") { probe.clearSelection() }
+              tool("Cancel", "xmark") { probe.stop() }
+            } else {
+              tool("Undo", "arrow.uturn.backward") {
+                probe.stop()
+                history.undo($function)
+              }
+              .disabled(!history.canUndo)
+              .keyboardShortcut("z", modifiers: .command)
+              tool("Redo", "arrow.uturn.forward") {
+                probe.stop()
+                history.redo($function)
+              }
+              .disabled(!history.canRedo)
+              .keyboardShortcut("z", modifiers: [.command, .shift])
             }
-            .disabled(!history.canUndo)
-            .keyboardShortcut("z", modifiers: .command)
-            tool("Redo", "arrow.uturn.forward") {
-              probe.stop()
-              history.redo($function)
-            }
-            .disabled(!history.canRedo)
-            .keyboardShortcut("z", modifiers: [.command, .shift])
             Divider()
             tool("Volume preview", probe.mode == .preview ? "viewfinder.circle.fill" : "viewfinder.circle") {
               toggleProbe(.preview)
@@ -407,6 +459,9 @@ private struct TF2DChannelEditor: View {
               toggleProbe(.eyedropper)
             }
             if histogramImage != nil {
+              tool("Magic wand", probe.mode == .wand ? "wand.and.stars.inverse" : "wand.and.stars") {
+                toggleProbe(.wand)
+              }
               tool("Automatic arc", "rainbow") { toggleProbe(.arc) }
                 .disabled(full && probe.mode != .arc)
             }
@@ -422,15 +477,13 @@ private struct TF2DChannelEditor: View {
                 .disabled(full || probe.arc == nil)
               tool("Clear preview", "pin.slash") { probe.preview(at: nil, in: function, pin: true) }
               tool("Cancel", "xmark") { probe.stop() }
-            } else {
+            } else if probe.mode == .preview {
               tool("Add ellipse", "plus.circle") {
                 guard let ellipse = probe.ellipse else { return }
                 probe.stop()
                 append(ellipse)
               }.disabled(full || probe.point == nil)
-              if probe.mode == .preview {
-                tool("Clear preview", "pin.slash") { probe.activate(.preview, channel: channel) }
-              }
+              tool("Clear preview", "pin.slash") { probe.activate(.preview, channel: channel) }
             }
           }
           Divider()

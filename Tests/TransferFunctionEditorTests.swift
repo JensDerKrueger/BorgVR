@@ -239,7 +239,7 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
       return host.hitTest(location)
     }
     try await waitUntil("Missing underlying volume surface") { hit() === volume }
-    probe.activate(.eyedropper, channel: 0) { position, _ in SIMD2(position.x, position.y) }
+    probe.activate(.eyedropper, channel: 0, function: .initial) { position, _ in SIMD2(position.x, position.y) }
     try await waitUntil("Pipette did not intercept the volume") { hit() !== volume && hit()?.acceptsFirstMouse(for: nil) == true }
     guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -250,6 +250,22 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     try await waitUntil("No volume pick received") { probe.point != nil }
     guard probe.point == SIMD2(0.25, 0.75) else {
       throw EditorTestFailure(message: "Incorrect pick coordinates or click leaked to the underlying volume")
+    }
+    let target = hit()
+    for location in [NSPoint(x: 160, y: 120), NSPoint(x: 240, y: 100)] {
+      guard let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: location, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 2, clickCount: 1, pressure: 1) else {
+        throw EditorTestFailure(message: "Cannot construct surface drag")
+      }
+      target?.mouseDragged(with: drag)
+    }
+    try await waitUntil("Volume drag did not produce an editable contour") {
+      probe.samples.count == 3 && !probe.fitting && probe.region?.shape == .polygon
+    }
+    guard probe.samples.last == SIMD2(0.75, 0.5),
+          let shape = probe.region, probe.samples.allSatisfy({ shape.inset(shape.local($0)) >= 0 }) else {
+      throw EditorTestFailure(message: "Drag samples were not included in the proposed primitive")
     }
     probe.stop()
     try await waitUntil("Normal click not restored") { hit() === volume }
@@ -294,8 +310,9 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
       let canvas = TransferFunction2DCanvas(function: TransferFunction2D([box]),
         histogram: nil, intensity: 0, viewport: .constant(TF2DViewport()),
         selection: .constant(box.id), polygon: .constant(nil), panning: false,
-        probeMode: .off, probeRegion: nil, probeArc: nil, preview: { _, _ in },
-        acceptArc: {}, adjustThickness: { _ in }, editingChanged: { _ in }, change: { _ in })
+        probeMode: .off, probeRegion: nil, proposal: nil, samples: [], erasingSamples: false,
+        preview: { _, _ in }, acceptArc: {}, adjustSelection: { _ in },
+        editingChanged: { _ in }, change: { _ in })
         .frame(width: 256, height: 256)
       let renderer = ImageRenderer(content: canvas)
       renderer.scale = 1

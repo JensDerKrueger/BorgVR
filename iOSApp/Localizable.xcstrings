@@ -20777,6 +20777,66 @@
         }
       }
     },
+    "Tolerance" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toleranz"
+          }
+        }
+      }
+    },
+    "Magic wand" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zauberstab"
+          }
+        }
+      }
+    },
+    "Accept selection" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auswahl übernehmen"
+          }
+        }
+      }
+    },
+    "Clear selection" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auswahl leeren"
+          }
+        }
+      }
+    },
+    "Remove samples" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proben entfernen"
+          }
+        }
+      }
+    },
+    "Empty bin" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leerer Bereich"
+          }
+        }
+      }
+    },
     "Volume preview" : {
       "localizations" : {
         "de" : {
