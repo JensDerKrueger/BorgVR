@@ -53,6 +53,7 @@ struct InterfaceVisibility: Equatable {
   var panels = allPanels
   var showsResets = true
   var showsPanels = true
+  var uses2DTransferFunction = false
 
   var renderModeIDs: [UInt8] {
     let mask = renderModes & Self.allRenderModes
@@ -65,7 +66,8 @@ struct InterfaceVisibility: Equatable {
     return (allowed + [active]).sorted()
   }
   var interactionModes: [Interaction] {
-    let mask = interactions & Self.allInteractions
+    var mask = interactions & Self.allInteractions
+    if uses2DTransferFunction { mask &= ~Interaction.transferEditing.bit }
     return Interaction.allCases.filter { (mask == 0 ? 1 : mask) & $0.bit != 0 }
   }
   func allowsInteraction(_ rawValue: String) -> Bool {
@@ -77,7 +79,8 @@ struct InterfaceVisibility: Equatable {
     guard showsPanel(panel) else { return false }
     switch panel {
       case .lighting: return true
-      case .transfer: return interactionModes.contains(.transferEditing)
+      // The editor is still available when only the on-volume gesture is disabled.
+      case .transfer: return interactions & Interaction.transferEditing.bit != 0
       case .objects: return interactionModes.contains(.drawing) || interactionModes.contains(.objectPlacement)
       case .measurements: return interactionModes.contains(.measurement)
       case .brush: return interactionModes.contains(.volumeEditing)
@@ -85,12 +88,13 @@ struct InterfaceVisibility: Equatable {
   }
   var hasPanels: Bool { showsPanels && panels & Self.allPanels != 0 }
   var hasScreenPanels: Bool { Panel.allCases.contains(where: showsScreenPanel) }
-  var isCustomized: Bool { self != Self() }
+  var isCustomized: Bool { self != Self(uses2DTransferFunction: uses2DTransferFunction) }
 
   /// Dataset-specific controls are hidden without changing the saved UI preferences.
-  func forDataset(supportsTransferFunctions: Bool) -> Self {
-    guard !supportsTransferFunctions else { return self }
+  func forDataset(supportsTransferFunctions: Bool, uses2DTransferFunction: Bool = false) -> Self {
     var result = self
+    result.uses2DTransferFunction = uses2DTransferFunction
+    guard !supportsTransferFunctions else { return result }
     result.interactions = interactionModes.reduce(0) { $0 | $1.bit } & ~Interaction.transferEditing.bit
     if result.interactions == 0 { result.interactions = Interaction.model.bit }
     result.panels &= ~(Panel.lighting.bit | Panel.transfer.bit)

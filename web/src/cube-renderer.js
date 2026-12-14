@@ -1,4 +1,5 @@
-import { BrickAtlas } from "./brick-atlas.js?v=20261213-native-astc";
+import { BrickAtlas } from "./brick-atlas.js?v=20261214-tf2d";
+import { TransferFunction2D } from "./transfer-function-2d.js?v=20261214";
 import { ASTC_SLICED_3D_FEATURE, colorInterpretation } from "./astc.js?v=20261213-native-astc";
 import { buildMarkerRenderGeometry } from "./marker-tube-mesh.js?v=20260922-marker-direction";
 import { createDefaultTransferFunction } from "./transfer-function.js?v=20261101-filter-footprint";
@@ -79,6 +80,8 @@ const MAX_BRICK_ITERATIONS: u32 = 4096u;
 const RENDER_MODE_TF: u32 = 0u;
 const RENDER_MODE_TF_LIGHTING: u32 = 1u;
 const RENDER_MODE_ISO: u32 = 2u;
+const RENDER_MODE_TF2D: u32 = 3u;
+const RENDER_MODE_TF2D_LIGHTING: u32 = 4u;
 
 struct VertexIn {
   @location(0) position: vec3<f32>,
@@ -419,26 +422,26 @@ struct TransferFunctionSamples {
   values: array<vec4<f32>, 4>,
 };
 
-fn sampleTransferFunctions(components: vec4<f32>) -> TransferFunctionSamples {
+fn sampleTransferFunctions(u: vec4<f32>, v: vec4<f32>) -> TransferFunctionSamples {
   let componentCount = max(u32(uniforms.dataInfo.w + 0.5), 1u);
   var samples: TransferFunctionSamples;
   samples.values[0] = textureSampleLevel(
     transferFunction1,
     transferSampler,
-    vec2<f32>(components.x * uniforms.transferBias.x, 0.5),
+    vec2<f32>(u.x, v.x),
     0.0
   );
   samples.values[1] = vec4<f32>(0.0);
   samples.values[2] = vec4<f32>(0.0);
   samples.values[3] = vec4<f32>(0.0);
   if (componentCount >= 2u) {
-    samples.values[1] = textureSampleLevel(transferFunction2, transferSampler, vec2<f32>(components.y * uniforms.transferBias.y, 0.5), 0.0);
+    samples.values[1] = textureSampleLevel(transferFunction2, transferSampler, vec2<f32>(u.y, v.y), 0.0);
   }
   if (componentCount >= 3u) {
-    samples.values[2] = textureSampleLevel(transferFunction3, transferSampler, vec2<f32>(components.z * uniforms.transferBias.z, 0.5), 0.0);
+    samples.values[2] = textureSampleLevel(transferFunction3, transferSampler, vec2<f32>(u.z, v.z), 0.0);
   }
   if (componentCount >= 4u) {
-    samples.values[3] = textureSampleLevel(transferFunction4, transferSampler, vec2<f32>(components.w * uniforms.transferBias.w, 0.5), 0.0);
+    samples.values[3] = textureSampleLevel(transferFunction4, transferSampler, vec2<f32>(u.w, v.w), 0.0);
   }
   return samples;
 }
@@ -694,7 +697,20 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
           continue;
         }
 
-        let transferSamples = sampleTransferFunctions(components);
+        let is2D = renderMode == RENDER_MODE_TF2D || renderMode == RENDER_MODE_TF2D_LIGHTING;
+        let lit = renderMode == RENDER_MODE_TF_LIGHTING || renderMode == RENDER_MODE_TF2D_LIGHTING;
+        var u = components * uniforms.transferBias;
+        var v = vec4<f32>(0.5);
+        var componentGradients: ComponentGradients;
+        if (is2D) {
+          let g = computeComponentGradientsForBrick(brick.index, brick.coords, brick.lod, samplePoint);
+          componentGradients = g;
+          let magnitude = sqrt(g.x*g.x + g.y*g.y + g.z*g.z) * (2.0 / sqrt(3.0));
+          // Map both axes to texel centers, matching the native 256 x 256 LUT.
+          u = (saturate(u) * 255.0 + 0.5) / 256.0;
+          v = (saturate(magnitude * uniforms.transferBias) * 255.0 + 0.5) / 256.0;
+        }
+        let transferSamples = sampleTransferFunctions(u, v);
         var correctedAlphas = vec4<f32>(0.0);
         var needsLighting = false;
         for (var channel = 0u; channel < 4u; channel = channel + 1u) {
@@ -706,11 +722,7 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
           needsLighting = needsLighting || alpha > 0.01;
         }
 
-        var componentGradients: ComponentGradients;
-        componentGradients.x = vec4<f32>(0.0);
-        componentGradients.y = vec4<f32>(0.0);
-        componentGradients.z = vec4<f32>(0.0);
-        if (renderMode == RENDER_MODE_TF_LIGHTING && needsLighting) {
+        if (lit && !is2D && needsLighting) {
           componentGradients = computeComponentGradientsForBrick(
             brick.index, brick.coords, brick.lod, samplePoint
           );
@@ -722,7 +734,7 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
           let transferSample = transferSamples.values[channel];
           let alpha = correctedAlphas[channel];
           var sampleColor = transferSample.rgb;
-          if (renderMode == RENDER_MODE_TF_LIGHTING && alpha > 0.01) {
+          if (lit && alpha > 0.01) {
             sampleColor = lighting(
               samplePoint,
               componentNormal(componentGradients, channel),
@@ -862,7 +874,9 @@ const APPLE_MOBILE_RENDER_PIXEL_RATIO = 1.0;
 const RENDER_MODES = new Map([
   ["tf", 0],
   ["tf-lighting", 1],
-  ["iso", 2]
+  ["iso", 2],
+  ["tf2d", 3],
+  ["tf2d-lighting", 4]
 ]);
 
 export class CoordinateCubeRenderer {
@@ -1231,7 +1245,16 @@ export class CoordinateCubeRenderer {
     if (mode === undefined || this.renderMode === mode) {
       return;
     }
+    const previous = this.is2D;
     this.renderMode = mode;
+    if (previous !== this.is2D && this.device) {
+      if (this.is2D) this.transferFunctions2D ??= Array.from({length: 4}, () => new TransferFunction2D());
+      this.transferFunctions = this.is2D ? this.transferFunctions2D : this.transferFunctions1D;
+      for (let channel = 0; channel < this.transferFunctions.length; channel++) {
+        this.recreateTransferFunctionTexture(channel);
+        this.updateTransferFunctionTexture(channel);
+      }
+    }
     this.reclassifyCurrentDataset();
     this.drawNow();
     this.reportStatus(`Render mode: ${modeName}`);
@@ -1259,6 +1282,10 @@ export class CoordinateCubeRenderer {
 
   getNormalizedIsoValue() {
     return this.normIsoValue;
+  }
+
+  get is2D() {
+    return this.renderMode === RENDER_MODES.get("tf2d") || this.renderMode === RENDER_MODES.get("tf2d-lighting");
   }
 
   activeTransferFunctions() {
@@ -1300,7 +1327,7 @@ export class CoordinateCubeRenderer {
   }
 
   setTransferFunctionSmoothStep({ start, shift, channels }) {
-    if (!this.transferFunction || !this.transferFunctionTexture) {
+    if (this.is2D || !this.transferFunction || !this.transferFunctionTexture) {
       return;
     }
     this.transferFunction.setSmoothStep(
@@ -1316,7 +1343,7 @@ export class CoordinateCubeRenderer {
   }
 
   paintTransferFunction(previousPoint, point, channels) {
-    if (!this.transferFunction || !this.transferFunctionTexture) {
+    if (this.is2D || !this.transferFunction || !this.transferFunctionTexture) {
       return;
     }
     this.transferFunction.paintLine(
@@ -1458,7 +1485,7 @@ export class CoordinateCubeRenderer {
     }
     this.transferFunctionTextures[channel]?.destroy();
     this.transferFunctionTextures[channel] = this.device.createTexture({
-      size: [transferFunction.width, 1, 1],
+      size: [transferFunction.width, transferFunction.height ?? 1, 1],
       format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
     });
@@ -1695,10 +1722,11 @@ export class CoordinateCubeRenderer {
   }
 
   createTextureResources() {
-    this.transferFunctions = Array.from(
+    this.transferFunctions1D = Array.from(
       { length: 4 },
       () => createDefaultTransferFunction()
     );
+    this.transferFunctions = this.is2D ? this.transferFunctions2D : this.transferFunctions1D;
     this.transferFunctionTextures = Array(4).fill(null);
     this.selectTransferFunctionChannel(0, false);
     this.transferFunctionSampler = this.device.createSampler({
@@ -1750,8 +1778,8 @@ export class CoordinateCubeRenderer {
     this.device.queue.writeTexture(
       { texture: transferFunctionTexture },
       transferFunction.data,
-      { bytesPerRow: transferFunction.width * 4, rowsPerImage: 1 },
-      [transferFunction.width, 1, 1]
+      { bytesPerRow: transferFunction.width * 4, rowsPerImage: transferFunction.height ?? 1 },
+      [transferFunction.width, transferFunction.height ?? 1, 1]
     );
   }
 

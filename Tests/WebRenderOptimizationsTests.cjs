@@ -60,6 +60,7 @@ async function main() {
   };
   let brickReplyMode = "normal";
   let overviewBrickRequests = 0;
+  let histogramRequests = 0;
   let forbidOverviewBrick = false;
   const server = http.createServer((request, response) => {
     const name = new URL(request.url, "http://localhost").pathname;
@@ -88,8 +89,20 @@ async function main() {
     for (const kind of Object.keys(colorVolumes)) if (name.startsWith(`/${kind}/bricks/`)) {
       response.end(colorVolumes[kind]); return;
     }
+    if (name === "/web-data/histogram.bin") {
+      histogramRequests++;
+      const block = Buffer.alloc(17 + 256*256*8);
+      block.writeBigUInt64LE(256n*256n*8n,1);
+      block.writeBigUInt64LE(256n*256n*8n,9);
+      for (let x=10; x<246; x++) {
+        const y = Math.round(Math.sqrt(118**2 - (x-128)**2));
+        block.writeBigUInt64LE(70n,17 + (y*256+x)*8);
+      }
+      response.end(block); return;
+    }
     if (name === "/web-data/test.lz4") {
-      const json = Buffer.from(JSON.stringify(manifest));
+      const json = Buffer.from(JSON.stringify({ ...manifest, hasHistogram: true,
+        gradientBounds: [0,255,0,0,0,0] }));
       const header = [0xf0];
       let length = json.length - 15;
       while (length >= 255) { header.push(255); length -= 255; }
@@ -238,7 +251,7 @@ async function main() {
     assert.equal(result.errors.length, 0);
     const screenshots = process.env.WEBGPU_SCREENSHOTS || "/private/tmp/borgvr-web-optimizations";
     fs.mkdirSync(screenshots, { recursive: true });
-    for (const mode of ["tf", "tf-lighting", "iso"]) {
+    for (const mode of ["tf", "tf-lighting", "iso", "tf2d", "tf2d-lighting"]) {
       const images = [];
       for (const enabled of [false, true]) {
         await page.evaluate(async ({ mode, enabled }) => {
@@ -252,6 +265,39 @@ async function main() {
       }
       assert.deepEqual(images[1], images[0], `${mode}: subbrick skipping shifted the sampling lattice`);
     }
+    // The bottom band includes the uniform interior; the top only isolated edge points.
+    const coverage = [];
+    for (const y of [0.05, 0.95, null]) {
+      await page.evaluate(async y => {
+        const r = window.testRenderer;
+        r.setRenderMode("tf2d");
+        const shape = {...r.transferFunction.primitives[0], center:[0.85,y],size:[0.3,0.12],
+          color:[0,0,1], gradient:false,opacity:1,softness:0};
+        r.transferFunction.setPrimitives(y == null ? [] : [shape]);
+        r.finishTransferFunctionEdit();
+        r.draw();
+        await r.device.queue.onSubmittedWorkDone();
+      }, y);
+      const png = await page.locator("canvas").screenshot({path:path.join(screenshots,`gradient-${y}.png`)});
+      coverage.push(bluePixelCount(png));
+    }
+    assert.ok(coverage[0] > 1000 && coverage[0] > 5 * coverage[1], "Gradient selection in 2D shader: " + coverage);
+    assert.equal(coverage[2], 0, "Empty 2D transfer function must be transparent");
+    const empty = await page.evaluate(async () => {
+      const { TransferFunction2D, makePrimitive } = await import("/src/transfer-function-2d.js");
+      const tf = new TransferFunction2D();
+      const fill = { ...makePrimitive(), center: [0.5, 0.8], softness: 0 };
+      tf.setPrimitives([fill]);
+      const checks = [tf.isRangeEmpty(125, 130, 255), // Legacy dataset: all gradient rows possible.
+        tf.isRangeEmpty(125, 130, 255, [0, 40]), tf.isRangeEmpty(125, 130, 255, [200, 202])];
+      tf.setPrimitives([fill, { ...makePrimitive("ellipse"), center: fill.center,
+        subtract: true, opacity: 1, softness: 0 }]);
+      const restored = new TransferFunction2D();
+      restored.loadNative(tf.serializeNative());
+      checks.push(restored.isRangeEmpty(125, 130, 255, [200, 202]));
+      return checks;
+    });
+    assert.deepEqual(empty, [false,true,false,true], "2D emptiness must respect gradient bounds and cutouts");
     await page.evaluate(async () => {
       testRenderer.setRenderMode("tf");
       testRenderer.setRenderOptimizations({ subbrickSkipping: true, opacityAdaptiveSampling: true });
@@ -403,6 +449,38 @@ async function main() {
       page.waitForEvent("download"), page.getByRole("button", { name: "Save transfer function locally" }).click()
     ]);
     assert.deepEqual(fs.readFileSync(await savedTF.path()), nativeTF);
+    assert.equal(histogramRequests, 0, "Only the 2D editor should download the histogram");
+    await page.locator('[data-render-mode="tf2d"]').click();
+    await page.locator("#tf2d-intensity").waitFor();
+    assert.equal(histogramRequests, 1);
+    await page.locator("#tf-load-input").setInputFiles(path.resolve(__dirname,"../TransferFunctions/Edges.tf2d"));
+    await page.waitForFunction(() => document.querySelector("#tf2d-selection").length === 2);
+    await page.locator("#tf2d-rectangle").click();
+    assert.ok(await page.locator("#tf2d-global-row").isHidden());
+    const box = await page.locator("#tf2d-canvas").boundingBox();
+    await page.mouse.move(box.x+box.width/2, box.y+box.height/2);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width*0.72, box.y+box.height*0.4,{steps:10});
+    await page.mouse.up();
+    await page.locator("#tf2d-undo").click();
+    assert.equal(await page.locator("#tf2d-selection option").count(),3,"A drag is one undo step");
+    await page.locator("#tf2d-redo").click();
+    await page.locator("#tf2d-copy").click();
+    assert.ok(await page.locator("#tf2d-global-row").isVisible());
+    await page.locator('[data-render-mode="tf2d-lighting"]').click();
+    assert.match(page.url(), /#TF=l\./);
+    const [saved2D] = await Promise.all([page.waitForEvent("download"),page.locator("#tf-save").click()]);
+    const saved = JSON.parse(fs.readFileSync(await saved2D.path(),"utf8"));
+    assert.ok(saved2D.suggestedFilename().endsWith(".tf2d"));
+    assert.equal(saved.version,2);
+    assert.deepEqual(saved.primitives[2].curve.samples,samples);
+    assert.ok(Math.abs(saved.primitives[2].center[0]-0.72)<0.01);
+    const viewport = await page.locator("#render-canvas").boundingBox();
+    assert.ok(viewport.x >= box.x + box.width, "2D editor obscures the volume on desktop");
+    await page.screenshot({path:path.join(screenshots,"desktop-tf2d.png")});
+    await page.locator('[data-render-mode="tf"]').click();
+    const [again] = await Promise.all([page.waitForEvent("download"),page.locator("#tf-save").click()]);
+    assert.deepEqual(fs.readFileSync(await again.path()), nativeTF, "2D edits modified the 1D transfer function");
     await page.getByRole("button", { name: "Alpha channel", exact: true }).click();
     await page.getByRole("button", { name: "Reset transfer function" }).click();
     const exportDialog = page.getByRole("dialog", { name: "Export dataset" });
@@ -522,6 +600,14 @@ async function main() {
     const tfActions = page.locator(".tf-action-row");
     assert.ok(await tfActions.evaluate(element => element.scrollWidth <= element.clientWidth), "TF file controls overflow on mobile");
     await tfActions.screenshot({ path: path.join(screenshots, "mobile-tf-actions.png") });
+    await page.locator('[data-render-mode="tf2d"]').click();
+    await page.locator("#tf2d-arc").click();
+    await page.locator("#tf2d-canvas").scrollIntoViewIfNeeded();
+    const mobileView = await page.locator("#render-canvas").boundingBox();
+    const controls = await page.locator("#render-controls").boundingBox();
+    assert.ok(mobileView.y + mobileView.height <= controls.y, "2D editor obscures the volume on mobile");
+    assert.ok(await page.locator("#tf2d").evaluate(el => el.scrollWidth <= el.clientWidth+1));
+    await page.screenshot({path:path.join(screenshots,"mobile-tf2d.png")});
     console.log("WebGPU RGB/RGBA pixel tests (desktop/mobile, no TF/ISO, alpha epsilon), scalar pipelines, subbrick occupancy and provenance passed:", result.reports.join(", "));
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 }

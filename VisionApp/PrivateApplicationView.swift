@@ -25,7 +25,8 @@ struct HandInteractionControlsView: View {
 
   private var interfaceVisibility: InterfaceVisibility {
     storedAppModel.interfaceVisibility.forDataset(supportsTransferFunctions:
-      runtimeAppModel.activeDatasetInfo.map { $0.channelInterpretation == .independentChannels } ?? true)
+      runtimeAppModel.activeDatasetInfo.map { $0.channelInterpretation == .independentChannels } ?? true,
+      uses2DTransferFunction: sharedAppModel.renderMode.is2D)
   }
 
   var body: some View {

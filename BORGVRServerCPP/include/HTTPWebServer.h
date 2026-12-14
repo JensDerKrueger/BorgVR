@@ -54,7 +54,7 @@ private:
   bool sendMeasurementFile(TcpSocket& socket, const std::string& id, bool closeAfterSend);
   bool sendMeshCatalog(TcpSocket& socket, bool closeAfterSend);
   bool sendMeshFile(TcpSocket& socket, const std::string& id, bool closeAfterSend);
-  bool sendDatasetManifest(TcpSocket& socket, const std::string& datasetID, bool closeAfterSend);
+  bool sendDatasetManifest(TcpSocket& socket, const std::string& datasetID, bool closeAfterSend, bool histogramOnly);
   bool sendBrick(TcpSocket& socket, const std::string& datasetID, const std::string& filename, bool closeAfterSend);
   bool sendBrickBatch(TcpSocket& socket, const std::string& datasetID, const std::string& idsText, bool closeAfterSend);
   bool sendStaticFile(TcpSocket& socket, const std::string& requestPath, bool closeAfterSend);

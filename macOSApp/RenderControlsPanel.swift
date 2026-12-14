@@ -31,7 +31,8 @@ struct RenderControlsPanel: View {
 
   private var interfaceVisibility: InterfaceVisibility {
     appSettings.interfaceVisibility.forDataset(supportsTransferFunctions:
-      appModel.activeDatasetMetadata.map { $0.channelInterpretation == .independentChannels } ?? true)
+      appModel.activeDatasetMetadata.map { $0.channelInterpretation == .independentChannels } ?? true,
+      uses2DTransferFunction: renderingParameters.renderMode.is2D)
   }
 
   var body: some View {
@@ -617,6 +618,7 @@ struct RenderControlsPanel: View {
       baseURL: baseURL,
       datasetID: dataset.uniqueId,
       transferFunctions: Array(renderingParameters.activeTransferFunctions),
+      transferFunctions2D: renderingParameters.transferFunctions2D,
       renderMode: renderingParameters.renderMode,
       normalizedIsoValue: renderingParameters.normIsoValue
     )

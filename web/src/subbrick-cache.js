@@ -18,6 +18,14 @@ export function subbrickVisibility(transferFunctions, biases, renderMode, isoVal
   values.fill(-Infinity, 4, 8);
   for (const [channel, tf] of transferFunctions.entries()) {
     if (!tf || tf.minVisibleIndex < 0) continue;
+    if (tf.height > 1) {
+      // Subbricks store only scalar ranges. Project over every gradient row
+      // and include the linear filter footprint at both edges.
+      const scale = (tf.width - 1) * biases[channel];
+      values[channel] = (tf.minVisibleIndex - 1) / scale - 8 * 2 ** -23;
+      values[4 + channel] = (tf.maxVisibleIndex + 1) / scale + 8 * 2 ** -23;
+      continue;
+    }
     const scale = tf.width * biases[channel];
     const margin = 8 * 2 ** -23;
     values[channel] = (tf.minVisibleIndex - 0.5) / scale - margin;

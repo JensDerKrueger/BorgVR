@@ -1,4 +1,6 @@
-import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261213-native-astc";
+import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261214-tf2d";
+import { installTF2DEditor } from "./tf2d-editor.js?v=20261214";
+import { MAX_TF2D_BYTES, decodeHistogram } from "./transfer-function-2d.js?v=20261214";
 import { renderDatasetProvenance } from "./dataset-provenance.js?v=20261101";
 import { decodeAppleLZ4, encodeLZ4Block } from "./lz4.js?v=20260911-urltf";
 import {
@@ -87,10 +89,11 @@ const PERSISTENT_BRICK_CACHE_SETTING = "borgvr.persistentBrickCache";
 const RENDER_CONTROLS_COLLAPSED_SETTING = "borgvr.renderControlsCollapsed";
 const DATASET_PANEL_COLLAPSED_SETTING = "borgvr.datasetPanelCollapsed";
 const OPEN_UI_PANELS_SETTING = "borgvr.openUIPanels";
-const VALID_RENDER_MODES = new Set(["tf", "tf-lighting", "iso"]);
+const VALID_RENDER_MODES = new Set(["tf", "tf-lighting", "tf2d", "tf2d-lighting", "iso"]);
 const MAX_TRANSFER_FUNCTION_URL_BYTES = MAX_TRANSFER_FUNCTION_FILE_BYTES;
 
 let renderer = null;
+let editor2D;
 let datasetCatalog = [];
 let currentManifest = null;
 let datasetExportWorker = null;
@@ -131,6 +134,15 @@ async function main() {
   datasetPanelCollapsed = loadDatasetPanelCollapsedSetting();
   restoreOpenUIPanels();
   renderer = new CoordinateCubeRenderer(canvas);
+  editor2D = installTF2DEditor({ renderer, commit: updateURLState, report: setStatus,
+    loadHistogram: async manifest => {
+      const response = await fetch(new URL("histogram.bin", manifest.baseURL));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const channels = manifest.volume.componentCount;
+      const buffer = await responseArrayBufferWithLimit(response, channels * 256 * 256 * 8 + 17, "histogram");
+      return decodeHistogram(buffer, channels);
+    }
+  });
   const renderOptimizations = {};
   for (const control of renderOptimizationControls) {
     const name = control.dataset.renderOptimization;
@@ -344,7 +356,7 @@ async function loadTransferFunctionCatalog() {
   options[0].disabled = true;
   options[0].selected = true;
   tfCatalogSelect.replaceChildren(...options);
-  tfCatalogSelect.hidden = transferFunctionCatalog.length === 0;
+  tfCatalogSelect.hidden = renderer?.is2D || transferFunctionCatalog.length === 0;
 }
 
 async function loadCatalogTransferFunction(id) {
@@ -359,7 +371,9 @@ async function loadCatalogTransferFunction(id) {
   }
 
   try {
-    renderer?.loadTransferFunction(await fetchCatalogTransferFunction(entry));
+    const data = await fetchCatalogTransferFunction(entry);
+    if (renderer.is2D) return;
+    renderer.loadTransferFunction(data);
     drawTransferFunctionEditor();
     updateTransferFunctionURL();
     tfCatalogSelect.value = id;
@@ -762,7 +776,8 @@ function installRenderControls() {
   tfReset.addEventListener("click", () => {
     renderer?.resetTransferFunction();
     drawTransferFunctionEditor();
-    clearTransferFunctionURL();
+    if (renderer?.is2D) updateURLState();
+    else clearTransferFunctionURL();
     clearTransferFunctionSelection();
   });
 
@@ -1203,8 +1218,9 @@ function selectRenderMode(mode) {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
-  updateVisibleEditor();
   renderer?.setRenderMode(mode);
+  updateVisibleEditor();
+  drawTransferFunctionEditor();
 }
 
 function setControlsCollapsed(collapsed, options = {}) {
@@ -1229,7 +1245,8 @@ function saveTransferFunction() {
   }
 
   const blob = new Blob([buffer], { type: "application/octet-stream" });
-  downloadBlob(blob, `${safeFilename(currentManifest?.name ?? "BorgVR-TransferFunction")}.tf1d`);
+  const suffix = renderer.is2D ? "tf2d" : "tf1d";
+  downloadBlob(blob, `${safeFilename(currentManifest?.name ?? "BorgVR-TransferFunction")}.${suffix}`);
   setStatus("Transfer function saved.");
 }
 
@@ -1270,10 +1287,13 @@ async function loadTransferFunction(file) {
   }
 
   try {
+    if (file.size > (renderer.is2D ? MAX_TF2D_BYTES : MAX_TRANSFER_FUNCTION_FILE_BYTES)) {
+      throw new Error("Transfer function too large.");
+    }
     renderer?.loadTransferFunction(await file.arrayBuffer());
     drawTransferFunctionEditor();
     updateTransferFunctionURL();
-    await selectMatchingCatalogTransferFunction(renderer?.serializeTransferFunction());
+    if (!renderer.is2D) await selectMatchingCatalogTransferFunction(renderer?.serializeTransferFunction());
     setStatus(`Transfer function loaded: ${file.name}`);
   } catch (error) {
     setStatus(`Transfer function load failed: ${error.message ?? String(error)}`);
@@ -1301,7 +1321,7 @@ async function applyTransferFunctionFromURL() {
       renderer?.loadTransferFunction(transferFunction, channel);
       loadedTransferFunctions.push(transferFunction);
     }
-    const matchingEntry = loadedTransferFunctions.length === 1
+    const matchingEntry = !renderer.is2D && loadedTransferFunctions.length === 1
       ? await selectMatchingCatalogTransferFunction(loadedTransferFunctions[0])
       : null;
     if (matchingEntry) {
@@ -1316,7 +1336,8 @@ async function applyTransferFunctionFromURL() {
 }
 
 function requestedTransferFunctions() {
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(renderer.is2D && location.hash.startsWith("#TF=")
+    ? location.hash.slice(1) : location.search);
   const count = Math.min(4, renderer?.getTransferFunctionChannelCount() ?? 1);
   return Array.from({ length: count }, (_, channel) => {
     if (channel === 0) {
@@ -1357,6 +1378,7 @@ function requestedIsoValue() {
 
 function updateURLState() {
   const url = new URL(window.location.href);
+  if (url.hash.startsWith("#TF=")) url.hash = "";
   url.searchParams.delete("tf");
   for (let channel = 1; channel <= 4; channel += 1) {
     url.searchParams.delete(channel === 1
@@ -1373,15 +1395,18 @@ function updateURLState() {
   } else {
     url.searchParams.delete(ISO_VALUE_URL_PARAMETER);
     const count = Math.min(4, renderer?.getTransferFunctionChannelCount() ?? 1);
+    // Large editable curves belong in the fragment, not in an HTTP request line.
+    const destination = renderer.is2D ? new URLSearchParams() : url.searchParams;
     for (let channel = 0; channel < count; channel += 1) {
       const buffer = renderer?.serializeTransferFunction(channel);
       if (buffer?.byteLength) {
-        url.searchParams.set(
+        destination.set(
           channel === 0 ? TRANSFER_FUNCTION_URL_PARAMETER : `${TRANSFER_FUNCTION_URL_PARAMETER}${channel + 1}`,
           encodeTransferFunctionURLValue(buffer)
         );
       }
     }
+    if (renderer.is2D) url.hash = destination.toString();
   }
 
   window.history.replaceState(null, "", url);
@@ -1696,6 +1721,7 @@ function encodeTransferFunctionURLValue(buffer) {
     : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   const nativeCompressed = encodeLZ4Block(bytes);
   const nativeToken = `l.${bytes.byteLength}.${bytesToBase64URL(nativeCompressed)}`;
+  if (renderer.is2D) return nativeToken;
 
   const rgba = transferFunctionRGBAData(bytes);
   const deltaCompressed = encodeLZ4Block(deltaEncodeRGBA(rgba));
@@ -1711,7 +1737,8 @@ function decodeTransferFunctionURLValue(value) {
 
   if (parts[0] === "lz4" || parts[0] === "l") {
     const byteLength = Number(parts[1]);
-    if (!Number.isInteger(byteLength) || byteLength <= 0 || byteLength > MAX_TRANSFER_FUNCTION_URL_BYTES) {
+    const limit = renderer.is2D ? MAX_TF2D_BYTES : MAX_TRANSFER_FUNCTION_URL_BYTES;
+    if (!Number.isInteger(byteLength) || byteLength <= 0 || byteLength > limit) {
       throw new Error("Invalid transfer function byte length.");
     }
 
@@ -1809,6 +1836,17 @@ function drawTransferFunctionEditor() {
   if (!transferEditorCanvas || !renderer) {
     return;
   }
+  const twoD = renderer.is2D;
+  renderControls.classList.toggle("editing-2d", twoD && !renderer.colorMode);
+  document.querySelector("#tf2d").hidden = !twoD;
+  transferEditorCanvas.hidden = twoD;
+  document.querySelector("#tf-editor .tf-channel-row").hidden = twoD;
+  document.querySelector("#tf-editor .panel-title").textContent = twoD ? "2D Transfer Function" : "Transfer Function";
+  tfExportCSV.hidden = twoD;
+  tfCatalogSelect.hidden = twoD || transferFunctionCatalog.length === 0;
+  tfLoadInput.accept = twoD ? ".tf2d,application/json" : ".tf1d,application/octet-stream";
+  editor2D.sync(currentManifest);
+  if (twoD) return;
   const rect = transferEditorCanvas.getBoundingClientRect();
   const scale = window.devicePixelRatio || 1;
   const width = Math.max(1, Math.round((rect.width || 320) * scale));

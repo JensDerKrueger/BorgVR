@@ -1958,7 +1958,7 @@ class ImmersiveInteraction {
     var measurementPointID: UUID?
     var transferFunctionStart: SIMD2<Float>?
 
-    if let hit = transferFunctionPanelInteractionState.hitTest(
+    if !sharedAppModel.renderMode.is2D, let hit = transferFunctionPanelInteractionState.hitTest(
       origin: sample.aimOrigin,
       direction: sample.aimDirection
     ) {
@@ -2314,7 +2314,7 @@ class ImmersiveInteraction {
         updateScreenView(fromWorldTransform: sample.gripTransform)
 
       case .transferFunction:
-        guard let start = action.transferFunctionStart,
+        guard !sharedAppModel.renderMode.is2D, let start = action.transferFunctionStart,
               let hit = transferFunctionPanelInteractionState.hitTest(
                 origin: sample.aimOrigin,
                 direction: sample.aimDirection
@@ -2931,6 +2931,12 @@ class ImmersiveInteraction {
     _ transferEditState: RuntimeAppModel.TransferEditState,
     toggleChannel: @escaping @MainActor (Int) -> Void
   ) -> Bool {
+    guard !sharedAppModel.renderMode.is2D else {
+      transferFunctionPanelDragStart = nil
+      transferFunctionPanelHandStart = nil
+      transferFunctionPanelChannelToggleActive = false
+      return false
+    }
     let isEditingPanel = transferFunctionPanelDragStart != nil
     let hit = ray(from: event).flatMap {
       transferFunctionPanelInteractionState.hitTest(
@@ -3215,7 +3221,7 @@ class ImmersiveInteraction {
       return
     }
     if interactionMode == .transferEditing {
-      guard events.count == 1, let event = events.first else {
+      guard !sharedAppModel.renderMode.is2D, events.count == 1, let event = events.first else {
         transferGestureStartPosition = nil
         transferGestureStartIsoValue = nil
         return

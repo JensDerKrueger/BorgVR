@@ -330,7 +330,8 @@ struct RenderView: View {
 
   private var interfaceVisibility: InterfaceVisibility {
     appSettings.interfaceVisibility.forDataset(supportsTransferFunctions:
-      appModel.activeDatasetMetadata.map { $0.channelInterpretation == .independentChannels } ?? true)
+      appModel.activeDatasetMetadata.map { $0.channelInterpretation == .independentChannels } ?? true,
+      uses2DTransferFunction: renderingParameters.renderMode.is2D)
   }
 
   private func applyInterfaceVisibility() {
@@ -1177,6 +1178,7 @@ struct RenderView: View {
   }
 
   private func applyTransferInteraction(update: RenderDragUpdate) {
+    guard !renderingParameters.renderMode.is2D else { return }
     if renderingParameters.renderMode == .isoValue {
       let transferDelta = Float(update.delta.width) * 0.0006
       renderingParameters.normIsoValue = min(1, max(0, renderingParameters.normIsoValue + transferDelta))

@@ -1,4 +1,5 @@
 import Darwin
+import BorgVRTF2D
 import Foundation
 #if canImport(UIKit)
 import UIKit
@@ -21,11 +22,11 @@ enum WebGPUShareLink {
     baseURL: URL,
     datasetID: String,
     transferFunctions: [TransferFunction1D],
+    transferFunctions2D: [TransferFunction2D],
     renderMode: RenderMode,
     normalizedIsoValue: Float
   ) -> URL? {
-    // WebGPU links only support one-dimensional transfer functions.
-    guard let mode = renderModeURLValue(renderMode) else { return nil }
+    let mode = renderModeURLValue(renderMode)
     var queryItems = [
       URLQueryItem(name: "ID", value: datasetID),
       URLQueryItem(name: "mode", value: mode)
@@ -35,8 +36,14 @@ enum WebGPUShareLink {
       queryItems.append(URLQueryItem(name: "iso", value: normalizedIsoValueURLString(normalizedIsoValue)))
     } else {
       for (index, transferFunction) in transferFunctions.prefix(4).enumerated() {
-        guard let encodedTransferFunction = encodeTransferFunctionURLValue(transferFunction) else {
-          return nil
+        let encodedTransferFunction: String
+        if renderMode.is2D {
+          guard transferFunctions2D.indices.contains(index),
+                let data = try? transferFunctions2D[index].encoded() else { return nil }
+          encodedTransferFunction = "l.\(data.count).\(base64URL(encodeLZ4Block(Array(data))))"
+        } else {
+          guard let token = encodeTransferFunctionURLValue(transferFunction) else { return nil }
+          encodedTransferFunction = token
         }
         queryItems.append(URLQueryItem(
           name: index == 0 ? "TF" : "TF\(index + 1)",
@@ -47,7 +54,13 @@ enum WebGPUShareLink {
 
     var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
     components?.path = "/"
-    components?.queryItems = queryItems
+    // Keep potentially large 2D curves out of the server's HTTP request line.
+    if renderMode.is2D {
+      components?.queryItems = Array(queryItems.prefix(2))
+      components?.fragment = queryItems.dropFirst(2).map { $0.name + "=" + ($0.value ?? "") }.joined(separator: "&")
+    } else {
+      components?.queryItems = queryItems
+    }
     return components?.url
   }
 
@@ -71,10 +84,12 @@ enum WebGPUShareLink {
     return deltaToken.count < nativeToken.count ? deltaToken : nativeToken
   }
 
-  private static func renderModeURLValue(_ renderMode: RenderMode) -> String? {
+  private static func renderModeURLValue(_ renderMode: RenderMode) -> String {
     switch renderMode {
-      case .transferFunction2D, .transferFunction2DLighting:
-        return nil
+      case .transferFunction2D:
+        return "tf2d"
+      case .transferFunction2DLighting:
+        return "tf2d-lighting"
       case .transferFunction1D:
         return "tf"
       case .transferFunction1DLighting:

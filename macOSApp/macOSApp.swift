@@ -1091,7 +1091,7 @@ private struct BorgVRMenuCommands: Commands {
       case .lighting2DRendering: return visibility.renderModeIDs.contains(4)
       case .model: return visibility.allowsInteraction("model")
       case .clipping: return visibility.allowsInteraction("clipping")
-      case .transferInteraction: return visibility.allowsInteraction("transferEditing")
+      case .transferInteraction: return !renderingParameters.renderMode.is2D && visibility.allowsInteraction("transferEditing")
       case .drawing: return visibility.allowsInteraction("drawing")
       case .placement: return visibility.allowsInteraction("objectPlacement")
       case .measurement: return visibility.allowsInteraction("measurement")
@@ -1126,6 +1126,7 @@ private struct BorgVRMenuCommands: Commands {
       baseURL: baseURL,
       datasetID: dataset.uniqueId,
       transferFunctions: Array(renderingParameters.activeTransferFunctions),
+      transferFunctions2D: renderingParameters.transferFunctions2D,
       renderMode: renderingParameters.renderMode,
       normalizedIsoValue: renderingParameters.normIsoValue
     ) else { return }

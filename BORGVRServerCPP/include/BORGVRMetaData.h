@@ -96,6 +96,8 @@ public:
 
   const std::vector<LevelMetadata>& levelMetadata() const { return levelMetadata_; }
   const std::vector<BrickMetadata>& brickMetadata() const { return brickMetadata_; }
+  const std::vector<uint8_t>& histogramBlock() const { return histogramBlock_; }
+  const std::vector<uint8_t>& gradientBounds() const { return gradientBounds_; }
 
   const BrickMetadata& getBrickMetadata(int index) const { return brickMetadata_.at(static_cast<size_t>(index)); }
 

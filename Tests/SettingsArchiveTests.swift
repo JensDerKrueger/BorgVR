@@ -236,6 +236,12 @@ private enum SettingsArchiveTests {
     for mask in 1...127 {
       let original = InterfaceVisibility(interactions: mask)
       let enabled = original.interactionModes
+      let twoD = original.forDataset(supportsTransferFunctions: true, uses2DTransferFunction: true)
+      try expect(!twoD.interactionModes.contains(.transferEditing) && !twoD.interactionModes.isEmpty,
+        "2D modes must not expose the 1D volume gesture")
+      try expect(twoD.showsScreenPanel(.transfer) == original.showsScreenPanel(.transfer)
+          && twoD.showsPanel(.transfer) == original.showsPanel(.transfer),
+        "Disabling the 1D gesture must not hide the 2D editor")
       try expect(original.forDataset(supportsTransferFunctions: true) == original,
         "Scalar dataset filtering changed the saved interface")
       let color = original.forDataset(supportsTransferFunctions: false)

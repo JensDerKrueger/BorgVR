@@ -396,6 +396,14 @@ final class HTTPWebServer {
       if tail == "dataset.json.lz4" {
         return try datasetManifestResponse(datasetID: datasetID)
       }
+      if tail == "histogram.bin" {
+        guard let info = datasetServer.findDatasetById(datasetID),
+              let histogram = try BORGVRFileData(filename: info.filename).getMetadata().histogram else {
+          throw HTTPWebServerError.notFound
+        }
+        return HTTPResponse(status: 200, reason: "OK", contentType: "application/octet-stream",
+                            body: histogram.block)
+      }
       if tail == "bricks.batch" {
         return try brickBatchResponse(
           datasetID: datasetID,
@@ -646,6 +654,9 @@ final class HTTPWebServer {
         supportedCompressions: ["none", "lz4"]
       ),
       levels: levels,
+      hasHistogram: metadata.histogram != nil,
+      gradientBounds: metadata.brickMetadata.first?.gradientBounds == nil ? nil
+        : metadata.brickMetadata.flatMap { $0.gradientBounds ?? Data() },
       brickMetadata: WebDatasetBrickMetadata(
         format: "component-min-max-byteLength-v2",
         fields: brickFields,
@@ -1154,6 +1165,8 @@ private struct WebDatasetManifest: Encodable {
   let volume: WebDatasetVolume
   let bricking: WebDatasetBricking
   let levels: [WebDatasetLevel]
+  let hasHistogram: Bool
+  let gradientBounds: [UInt8]?
   let brickMetadata: WebDatasetBrickMetadata
 }
 

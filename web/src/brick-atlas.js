@@ -3,7 +3,7 @@ import {
   ASTC_SLICED_3D_FEATURE, astcBlockSize, astcBrickLayout, colorInterpretation,
   decodeASTCBrick, prepareASTCBrickUpload
 } from "./astc.js?v=20261213-native-astc";
-import { SubbrickCache, subbrickDivisions } from "./subbrick-cache.js?v=20261102-astc";
+import { SubbrickCache, subbrickDivisions } from "./subbrick-cache.js?v=20261214-tf2d";
 
 export const BI_MISSING = 0;
 const BI_CHILD_EMPTY = 1;
@@ -1026,7 +1026,11 @@ function classifyBricks(manifest, transferFunctions, options = {}) {
             return false;
           }
           const componentRangeMax = Math.max(1, componentRange[1] ?? 1);
-          return transferFunction.isRangeEmpty(channelRange[0], channelRange[1], componentRangeMax);
+          const bounds = manifest.gradientBounds;
+          const offset = (brick.index * componentRanges.length + channel) * 2;
+          const gradient = transferFunction.height > 1 && bounds?.length === bricks.length * componentRanges.length * 2
+            ? [bounds[offset], bounds[offset + 1]] : null;
+          return transferFunction.isRangeEmpty(channelRange[0], channelRange[1], componentRangeMax, gradient);
         }
       );
       fullyOpaque[brick.index] = activeTransferFunctions.some(

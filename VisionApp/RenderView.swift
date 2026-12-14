@@ -544,6 +544,7 @@ struct RenderView: View {
       baseURL: baseURL,
       datasetID: dataset.uniqueId,
       transferFunctions: Array(sharedAppModel.activeTransferFunctions),
+      transferFunctions2D: sharedAppModel.transferFunctions2D,
       renderMode: sharedAppModel.renderMode,
       normalizedIsoValue: sharedAppModel.normIsoValue
     )

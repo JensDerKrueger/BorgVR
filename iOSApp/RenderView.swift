@@ -111,7 +111,8 @@ struct RenderView: View {
 
   private var interfaceVisibility: InterfaceVisibility {
     appSettings.interfaceVisibility.forDataset(supportsTransferFunctions:
-      appModel.activeDatasetMetadata.map { $0.channelInterpretation == .independentChannels } ?? true)
+      appModel.activeDatasetMetadata.map { $0.channelInterpretation == .independentChannels } ?? true,
+      uses2DTransferFunction: renderingParameters.renderMode.is2D)
   }
 
   private var shows2DEditor: Bool {
@@ -944,6 +945,7 @@ struct RenderView: View {
       baseURL: baseURL,
       datasetID: dataset.uniqueId,
       transferFunctions: Array(renderingParameters.activeTransferFunctions),
+      transferFunctions2D: renderingParameters.transferFunctions2D,
       renderMode: renderingParameters.renderMode,
       normalizedIsoValue: renderingParameters.normIsoValue
     )
@@ -1381,6 +1383,7 @@ struct RenderView: View {
   }
 
   private func applyTransferInteraction(delta: CGSize) {
+    guard !renderingParameters.renderMode.is2D else { return }
     if renderingParameters.renderMode == .isoValue {
       let transferDelta = Float(delta.width) * 0.0006
       renderingParameters.normIsoValue = min(1, max(0, renderingParameters.normIsoValue + transferDelta))

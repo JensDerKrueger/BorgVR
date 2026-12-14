@@ -453,7 +453,9 @@ Older v5-only clients and servers need updating before they can open v6 files.
 
 - Responsive desktop and mobile UI with touch interaction and shareable renderer URLs.
 - Optional persistent brick cache backed by IndexedDB, including cache statistics and clearing.
-- Per-channel transfer-function editing, lighting, and physical dataset dimensions.
+- Independent 1D and 2D transfer functions per scalar channel, with optional lighting.
+  The 2D editor uses the stored scalar/gradient histogram when available, supports
+  editable `.tf2d` files, and includes the active functions in shareable links.
 - Dataset provenance with timestamps is available in the dataset information panel.
 - GPU-generated subbrick skipping and opacity-adaptive sampling are enabled by default.
   Both can be toggled in the Rendering panel; adaptive sampling applies to TF modes only.
@@ -952,7 +954,16 @@ to preview, scroll to adjust thickness and click to apply. On touch and visionOS
 the anchor and confirm with the checkmark. The preview affects only the display.
 Drag the endpoints or the top handle of a committed arc to change its chord or rise.
 
-The UTF-8 JSON document has `version: 1` and an array of up to 64 `primitives`. Each has a
+**Replace with 1D TF** replaces the selected channel's primitives with one full-range
+rectangle using a copy of the active 1D transfer function. To edit just one primitive,
+choose **1D TF** as its fill. The folder menu copies the active curve or loads a
+`.tf1d` file. Click the curve preview to show or hide the editor below the histogram.
+Draw freehand, drag a ramp between two points or smooth the selected RGBA components.
+The curve histogram counts only bins inside the primitive, projected onto the fill axis.
+Undo and redo are per channel; a stroke, ramp or shape drag is a single step.
+
+The UTF-8 JSON document uses version 2 for embedded curves and version 1 otherwise.
+It contains an array of up to 64 `primitives`. Each has a
 unique UUID `id`, a `shape` (rectangle, ellipse, polygon or arc), and a normalized `center` and
 `size` in the plot. A polygon has 3 to 64 local `vertices` in the unit square. Other shapes
 use an empty array. For an arc the box bounds the centerline: `size` is [chord length,
@@ -960,7 +971,10 @@ rise], with the rise at most half the chord. The arc-only field `thickness` is t
 diameter of the brush in normalized coordinates (2/255 to 0.4, less than the circle
 diameter). Positive `rotation` is counterclockwise in radians. A linear ramp from
 `color` to `endColor` (linear RGB triples in [0,1]) runs along local X, rotated by
-`gradientAngle` radians; with `gradient: false`, only `color` is used.
+`gradientAngle` radians. With `gradient: false`, the fill is either `color` or an embedded
+`curve` with 256 RGBA8 quadruples in `samples`. The curve's `mapping` is either `local`
+(stretched along the same axis as a linear ramp) or `global` (the histogram's scalar axis).
+The curve alpha multiplies the primitive's opacity, including for cutouts.
 
 Each visible primitive contributes its `opacity` multiplied by a smoothstep mask fading
 inwards over `softness` (0 means a hard edge). Both parameters range from 0 to 1.

@@ -750,8 +750,8 @@ bool HTTPWebServer::routeRequest(TcpSocket& socket, const Request& request, bool
 
     const std::string datasetID = rest.substr(0, slash);
     const std::string tail = rest.substr(slash + 1);
-    if (tail == "dataset.json.lz4") {
-      return sendDatasetManifest(socket, datasetID, closeAfterSend);
+    if (tail == "dataset.json.lz4" || tail == "histogram.bin") {
+      return sendDatasetManifest(socket, datasetID, closeAfterSend, tail == "histogram.bin");
     }
     if (tail == "bricks.batch") {
       return sendBrickBatch(socket, datasetID, queryValue(request.target, "ids"), closeAfterSend);
@@ -996,7 +996,8 @@ bool HTTPWebServer::sendMeshFile(TcpSocket& socket, const std::string& id, bool 
   return sendResponse(socket, 200, "OK", "application/octet-stream", body, {}, closeAfterSend);
 }
 
-bool HTTPWebServer::sendDatasetManifest(TcpSocket& socket, const std::string& datasetID, bool closeAfterSend) {
+bool HTTPWebServer::sendDatasetManifest(TcpSocket& socket, const std::string& datasetID,
+                                        bool closeAfterSend, bool histogramOnly) {
   DatasetInfo info;
   if (!datasetServer_.findDatasetById(datasetID, info)) {
     return false;
@@ -1005,6 +1006,10 @@ bool HTTPWebServer::sendDatasetManifest(TcpSocket& socket, const std::string& da
   try {
     BORGVRFileData dataset(info.filename);
     const BORGVRMetaData& md = dataset.metadata();
+    if (histogramOnly) {
+      if (md.histogramBlock().empty()) return false;
+      return sendResponse(socket, 200, "OK", "application/octet-stream", md.histogramBlock(), {}, closeAfterSend);
+    }
     const bool floating = md.componentType() == ComponentType::FloatingPoint;
     const bool signedType = md.componentType() == ComponentType::SignedInteger;
     const char* channelInterpretation = "independentChannels";
@@ -1081,7 +1086,14 @@ bool HTTPWebServer::sendDatasetManifest(TcpSocket& socket, const std::string& da
     }
 
     oss << "  ],\n"
-        << "  \"brickMetadata\": {\n"
+        << "  \"hasHistogram\": " << (md.histogramBlock().empty() ? "false" : "true") << ",\n";
+    if (!md.gradientBounds().empty()) {
+      oss << "  \"gradientBounds\": [";
+      for (size_t i = 0; i < md.gradientBounds().size(); ++i)
+        oss << (i ? "," : "") << unsigned(md.gradientBounds()[i]);
+      oss << "],\n";
+    }
+    oss << "  \"brickMetadata\": {\n"
         << "    \"format\": \"component-min-max-byteLength-v2\",\n"
         << "    \"fields\": [\"min\", \"max\", \"byteLength\"";
     for (size_t component = 0; component < md.componentRanges().size(); ++component) {

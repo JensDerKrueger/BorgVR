@@ -188,6 +188,7 @@ p {
 
 .viewer-panel {
   position: relative;
+  container-type: size;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -587,6 +588,9 @@ p {
 
 .render-controls {
   position: absolute;
+  max-height: calc(100% - 28px);
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
   left: 14px;
   bottom: 14px;
   z-index: 3;
@@ -641,7 +645,7 @@ p {
 
 .segmented-control {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -661,7 +665,7 @@ p {
 
 .segmented-control button {
   min-height: 42px;
-  padding: 4px 8px;
+  padding: 4px 2px;
   white-space: normal;
 }
 
@@ -940,6 +944,48 @@ p {
 .tf-channel-row {
   display: grid;
 }
+
+#tf-editor [hidden] { display: none !important; }
+#tf2d { padding: 0 9px 8px; }
+.tf2d-tools, .tf2d-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.tf2d-tools button {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+}
+.tf2d-tools button:disabled { opacity: 0.4; cursor: default; }
+.tf2d-tools button[aria-pressed="true"] { color: var(--cyan); border-color: currentColor; }
+.tf2d-plot {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+.tf2d-plot span, .tf2d-scale { font-size: 11px; color: var(--muted); }
+.tf2d-plot span { writing-mode: vertical-rl; transform: rotate(180deg); }
+.tf2d-scale { display: flex; justify-content: space-between; margin: 3px 0 8px 18px; }
+#tf2d-canvas {
+  display: block;
+  width: 100%;
+  height: clamp(135px, 23vh, 220px);
+  border-radius: 5px;
+  background: #101010;
+  cursor: crosshair;
+  touch-action: none;
+}
+#tf2d .tf2d-line label { display: flex; padding: 0; gap: 3px; align-items: center; }
+#tf2d input { min-width: 0; margin: 0; accent-color: var(--cyan); }
+#tf2d input[type=color] { width: 34px; height: 28px; padding: 0; border: 0; background: none; }
+.tf2d-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); gap: 0 10px; }
+#tf2d .tf2d-sliders label, #tf2d-histogram-row { padding: 4px 0; grid-template-columns: 60px minmax(0, 1fr); }
+#tf2d .tf2d-line select { width: 0; }
 
 .channel-row {
   display: grid;
@@ -1274,12 +1320,45 @@ p {
     max-height: 54vh;
   }
 
-  .segmented-control {
-    grid-template-columns: 1fr;
-  }
-
   .segmented-control button {
     min-height: 34px;
+  }
+}
+
+/* Keep the whole subject visible while editing the 2D function. Measurements
+   are projected into the same viewport as the WebGPU canvas. */
+.viewer-panel:has(.render-controls.editing-2d:not(.collapsed):not([hidden])) {
+  background: #0d2136;
+}
+.render-controls.editing-2d:not(.collapsed) {
+  grid-auto-rows: max-content;
+  width: min(410px, 44cqw);
+  max-height: calc(100% - 28px);
+}
+.render-controls.editing-2d:not(.collapsed) .render-controls-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #08151c;
+}
+.viewer-panel:has(.render-controls.editing-2d:not(.collapsed):not([hidden])) :is(#render-canvas, .measurement-label-overlay) {
+  --available: calc(100cqw - min(410px, 44cqw) - 24px);
+  position: absolute;
+  inset: 50% 0 auto auto;
+  transform: translateY(-50%);
+  width: var(--available);
+  height: min(100%, var(--available));
+}
+@container (width < 720px) {
+  .render-controls.editing-2d:not(.collapsed) {
+    width: calc(100% - 28px);
+    max-height: 54cqh;
+  }
+  .viewer-panel:has(.render-controls.editing-2d:not(.collapsed):not([hidden])) :is(#render-canvas, .measurement-label-overlay) {
+    --available: calc(46cqh - 22px);
+    top: calc(var(--available) / 2);
+    width: 100%;
+    height: min(100cqw, var(--available));
   }
 }
 
