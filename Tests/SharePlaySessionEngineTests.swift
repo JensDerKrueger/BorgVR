@@ -59,6 +59,14 @@ private func testVersionAndWireCodecs() throws {
   try expect(decoded.stateVersion == stateVersion, "Wire state version changed")
   try expect(decoded.payload == payload, "Wire payload changed")
 
+  let edit = try BorgVRSharePlayWireCodec.encode(payload, type: .volumeEditing, stateVersion: stateVersion)
+  let decodedEdit = try BorgVRSharePlayWireCodec.decode(edit)
+  try expect(decodedEdit.type == .volumeEditing && decodedEdit.stateVersion == stateVersion
+             && decodedEdit.payload == payload, "Volume edit left the versioned state channel")
+  try expectThrows("An unversioned volume edit was accepted") {
+    _ = try BorgVRSharePlayWireCodec.encode(payload, type: .volumeEditing, stateVersion: nil)
+  }
+
   try expectThrows("A stateful message without a state version was accepted") {
     _ = try BorgVRSharePlayWireCodec.encode(
       payload,
@@ -100,12 +108,27 @@ private func testHandshakeAndStateInitialization() throws {
     "Host did not answer an unknown state version with initial state"
   )
 
+  let firstCompatibleRelease = BorgVRSemanticVersion(major: 3, minor: 9)
+  let legacy = BorgVRSharePlayVersionCodec.encode(BorgVRSemanticVersion(major: 3, minor: 3))
+  guard case .incompatible(let issue) = try host.receiveProtocolVersion(legacy, from: clientID) else {
+    throw TestFailure.failed("A client using reliable tool previews was accepted")
+  }
+  try expect(issue.kind == .remoteVersionTooOld && issue.requiredVersion == firstCompatibleRelease,
+             "The handshake must report the first release with unified spatial previews")
   let versionData = BorgVRSharePlayVersionCodec.encode()
+  try expect(!host.acceptsLivePreview(from: clientID, version: hostVersion, activeDatasetID: "dataset-a"),
+             "A preview was accepted before a compatible version handshake")
   switch try host.receiveProtocolVersion(versionData, from: clientID) {
     case .accepted: break
     default: throw TestFailure.failed("Compatible participant was rejected")
   }
   try expect(host.acceptsMessages(from: clientID), "Handshake was not retained")
+  try expect(host.acceptsLivePreview(from: clientID, version: hostVersion, activeDatasetID: "dataset-a"),
+             "A compatible participant's current hand pose was rejected")
+  try expect(!host.acceptsLivePreview(from: clientID, version: hostVersion.nextRevision, activeDatasetID: "dataset-a")
+             && !host.acceptsLivePreview(from: clientID, version: hostVersion, activeDatasetID: "dataset-b")
+             && !host.acceptsLivePreview(from: hostID, version: hostVersion, activeDatasetID: "dataset-a"),
+             "A preview leaked between datasets, revisions or back to its sender")
   switch try host.receiveProtocolVersion(versionData, from: clientID) {
     case .alreadyAccepted: break
     default: throw TestFailure.failed("Repeated handshake was not idempotent")

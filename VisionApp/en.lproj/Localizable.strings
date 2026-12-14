@@ -456,8 +456,8 @@
 "settings_hand_display" = "Hand display";
 "settings_hand_mesh" = "3D hands";
 "settings_hand_hidden" = "Off";
-"settings_toggle_share_stylus_position" = "Share Tool Positions";
-"settings_share_stylus_position_description" = "Show the tips of your spatial stylus and tracked controllers to other SharePlay participants.";
+"settings_toggle_share_stylus_position" = "Share hand and tool positions";
+"settings_share_stylus_position_description" = "Other SharePlay participants see your stylus and controller tips and, when enabled, your 3D hands near the volume.";
 "settings_toggle_show_notifications" = "Show Notifications (requires permission)";
 "settings_toggle_hide_built_in_datasets" = "Hide built-in datasets";
 "settings_toggle_enable_voice_input" = "Enable Voice Input (requires permission)";

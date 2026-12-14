@@ -11,31 +11,7 @@ enum ScreenViewPresentation {
   }
 
   static func detachedColor(for participantID: UUID) -> SIMD4<Float> {
-    var hash: UInt32 = 2_166_136_261
-    withUnsafeBytes(of: participantID.uuid) { bytes in
-      for byte in bytes {
-        hash = (hash ^ UInt32(byte)) &* 16_777_619
-      }
-    }
-
-    let hue = Float(hash % 360) / 360
-    let sector = hue * 6
-    let index = Int(floor(sector)) % 6
-    let fraction = sector - floor(sector)
-    let saturation: Float = 0.72
-    let minimum = 1 - saturation
-    let rising = minimum + saturation * fraction
-    let falling = 1 - saturation * fraction
-    let rgb: SIMD3<Float>
-    switch index {
-      case 0: rgb = SIMD3<Float>(1, rising, minimum)
-      case 1: rgb = SIMD3<Float>(falling, 1, minimum)
-      case 2: rgb = SIMD3<Float>(minimum, 1, rising)
-      case 3: rgb = SIMD3<Float>(minimum, falling, 1)
-      case 4: rgb = SIMD3<Float>(rising, minimum, 1)
-      default: rgb = SIMD3<Float>(1, minimum, falling)
-    }
-    return SIMD4<Float>(rgb, 1)
+    SharedHandMeshRenderer.participantColor(for: participantID)
   }
 }
 
@@ -182,8 +158,7 @@ class SharedAppModel {
       }
     }
   }
-  /// Short-lived tool-tip previews received from other SharePlay participants.
-  var remoteSpatialToolPreviews: [UUID: [SpatialToolPreview]]
+  var remoteSpatialPreviews = RemoteSpatialPreviews()
   /// Participants announced in the current SharePlay session.
   var sharePlayParticipants: [BorgVRSharePlayParticipant]
   /// Shared camera used by all iOS and macOS participants.
@@ -265,7 +240,6 @@ class SharedAppModel {
     selectedSceneMeshInstanceID = nil
     selectedVolumeMarkerIDs = []
     selectedVolumeMarkerID = nil
-    remoteSpatialToolPreviews = [:]
     sharePlayParticipants = []
     screenSharePlayViewState = nil
     detachedScreenSharePlayViewStates = [:]
@@ -324,26 +298,11 @@ class SharedAppModel {
     groupActivityHelper?.participantInfoChanged()
   }
 
-  func synchronizeSpatialToolPreviews(
-    points: [VolumeMarkerPoint],
-    color: SIMD4<Float>
-  ) {
-    groupActivityHelper?.synchronizeSpatialToolPreviews(points: points, color: color)
-  }
-
-  func updateRemoteSpatialToolPreviews(
-    _ previews: [SpatialToolPreview],
-    participantID: UUID
-  ) {
-    remoteSpatialToolPreviews[participantID] = previews
-  }
-
-  func activeRemoteSpatialToolPreviews() -> [SpatialToolPreview] {
-    remoteSpatialToolPreviews.values.flatMap { $0.filter(\.isActive) }
-  }
-
-  func clearRemoteSpatialToolPreviews() {
-    remoteSpatialToolPreviews.removeAll()
+  @MainActor
+  func synchronizeSpatialPreviews(_ sample: SpatialPreviewSample, modelMatrix: simd_float4x4,
+                                  datasetID: String, sequence: UInt64) async {
+    await groupActivityHelper?.sendSpatialPreviews(
+      sample, modelMatrix: modelMatrix, datasetID: datasetID, sequence: sequence)
   }
 
   func nextVolumeMarkerName(for kind: VolumeMarkerKind = .sphere) -> String {
@@ -749,7 +708,7 @@ class SharedAppModel {
     armedSceneObjectPrototype = nil
     selectedSceneMeshInstanceID = nil
     selectedVolumeMarkerID = nil
-    remoteSpatialToolPreviews = [:]
+    remoteSpatialPreviews = RemoteSpatialPreviews()
     screenViewInteractionActive = false
     defaultVolumeMarkerRadius = VolumeMarkerRadius.sphereDefault
     defaultVolumeMarkerShowsDirection = false
@@ -1434,7 +1393,7 @@ class SharedAppModel {
         throw SharedAppModelError.unsupportedPacket(packetKindRaw)
       case .visionTransform:
         throw SharedAppModelError.unsupportedPacket(packetKindRaw)
-      case .volumeMarkers, .spatialToolPreview, .volumeMeasurements:
+      case .volumeMarkers, .volumeMeasurements:
         throw SharedAppModelError.unsupportedPacket(packetKindRaw)
     }
 

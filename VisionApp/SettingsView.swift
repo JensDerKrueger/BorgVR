@@ -767,7 +767,7 @@ struct SettingsView: View {
           Section(header: Text("settings_section_markers").bold()) {
             Toggle(
               "settings_toggle_share_stylus_position",
-              isOn: session.settingsBinding($storedAppModel.shareSpatialStylusPosition)
+              isOn: session.settingsBinding($storedAppModel.shareHandAndToolPositions)
             )
             Text("settings_share_stylus_position_description")
               .font(.footnote)

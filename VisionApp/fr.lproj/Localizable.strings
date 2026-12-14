@@ -456,8 +456,8 @@
 "settings_hand_display" = "Affichage des mains";
 "settings_hand_mesh" = "Mains 3D";
 "settings_hand_hidden" = "Désactivé";
-"settings_toggle_share_stylus_position" = "Partager les positions des outils";
-"settings_share_stylus_position_description" = "Affiche les pointes de votre stylet spatial et des contrôleurs suivis aux autres participants SharePlay.";
+"settings_toggle_share_stylus_position" = "Partager la position des mains et des outils";
+"settings_share_stylus_position_description" = "Les autres participants SharePlay voient les pointes de votre stylet et de vos manettes ainsi que vos mains 3D près du volume si elles sont activées.";
 "settings_toggle_show_notifications" = "Afficher les notifications (autorisation requise)";
 "settings_toggle_hide_built_in_datasets" = "Masquer les jeux de données intégrés";
 "settings_toggle_enable_voice_input" = "Activer l’entrée vocale (autorisation requise)";

@@ -8,6 +8,16 @@ mkdir -p "$BUILD_DIR/swift-module-cache"
 swiftc \
   -parse-as-library \
   -module-cache-path "$BUILD_DIR/swift-module-cache" \
+  -import-objc-header "$ROOT/AppSupport/Rendering/Shaders/ShaderTypes.h" \
+  "$ROOT/BORGVR-Render/Helpers/Tesselation.swift" \
+  "$ROOT/AppSupport/Rendering/VolumeBoundingBoxRenderer.swift" \
+  "$ROOT/BORGVR-IO/BorgVRSharedConstants.swift" \
+  "$ROOT/BORGVR-Render/Hands/VisionHandMesh.swift" \
+  "$ROOT/BORGVR-Render/VolumeMarkerPoint.swift" \
+  "$ROOT/BORGVR-Render/SpatialPreview.swift" \
+  "$ROOT/BORGVR-Render/Hands/SharedHandMeshRenderer.swift" \
+  "$ROOT/VisionApp/Rendering/VisionHandMeshRenderer.swift" \
+  "$ROOT/Tests/VisionHandMeshTests.swift" \
   "$ROOT/Tests/VisionReprojectionDepthTests.swift" \
   -o "$BUILD_DIR/vision-reprojection-depth-tests"
 

@@ -173,6 +173,7 @@ private enum VisionReprojectionDepthTests {
       }
       """ + depthComparisonShader
     let library = try device.makeLibrary(source: shaderSource, options: options)
+    try VisionHandMeshTests.run(device: device, queue: queue, library: library)
     try testMarkerDepth(device: device, queue: queue, library: library)
     for channels in [2, 4] {
       let multichannelOptions = MTLCompileOptions()

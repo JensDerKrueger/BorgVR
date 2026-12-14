@@ -89,7 +89,7 @@ struct BorgVRRenderAnnotationsSnapshot: Sendable {
   let meshAssets: [UUID: SceneMeshAsset]
   let meshInstances: [SceneMeshInstance]
   let measurements: [VolumeMeasurement]
-  let remoteToolPreviews: [SpatialToolPreview]
+  let remoteSpatialPreviews: RemoteSpatialPreviews
   let selectedMarkerIDs: Set<UUID>
   let selectedMeasurementID: UUID?
   let selectedMeasurementPointID: UUID?
@@ -101,7 +101,7 @@ struct BorgVRRenderAnnotationsSnapshot: Sendable {
     meshAssets: [:],
     meshInstances: [],
     measurements: [],
-    remoteToolPreviews: [],
+    remoteSpatialPreviews: RemoteSpatialPreviews(),
     selectedMarkerIDs: [],
     selectedMeasurementID: nil,
     selectedMeasurementPointID: nil,
@@ -1521,7 +1521,7 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
             meshAssets: appModel.sceneMeshAssets,
             meshInstances: appModel.sceneMeshInstances,
             measurements: appModel.volumeMeasurements,
-            remoteToolPreviews: appModel.activeRemoteSpatialToolPreviews(),
+            remoteSpatialPreviews: appModel.remoteSpatialPreviews,
             selectedMarkerIDs: appModel.selectedVolumeMarkerIDs,
             selectedMeasurementID: appModel.selectedVolumeMeasurementID,
             selectedMeasurementPointID: appModel.selectedVolumeMeasurementPointID,

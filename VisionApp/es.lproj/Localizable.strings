@@ -456,8 +456,8 @@
 "settings_hand_display" = "Visualización de las manos";
 "settings_hand_mesh" = "Manos 3D";
 "settings_hand_hidden" = "Desactivado";
-"settings_toggle_share_stylus_position" = "Compartir posiciones de herramientas";
-"settings_share_stylus_position_description" = "Muestra las puntas del lápiz espacial y de los mandos rastreados a los demás participantes de SharePlay.";
+"settings_toggle_share_stylus_position" = "Compartir posiciones de manos y herramientas";
+"settings_share_stylus_position_description" = "Los demás participantes de SharePlay ven las puntas del lápiz y de los mandos y, si están activadas, sus manos 3D cerca del volumen.";
 "settings_toggle_show_notifications" = "Mostrar notificaciones (requiere permiso)";
 "settings_toggle_hide_built_in_datasets" = "Ocultar conjuntos de datos integrados";
 "settings_toggle_enable_voice_input" = "Activar entrada de voz (requiere permiso)";

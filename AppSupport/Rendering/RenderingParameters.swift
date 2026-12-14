@@ -285,7 +285,7 @@ final class RenderingParameters: ObservableObject {
         throw RenderingParametersUpdateError.unsupportedPacket(packetKindRaw)
       case .visionTransform:
         return true
-      case .volumeMarkers, .spatialToolPreview, .volumeMeasurements:
+      case .volumeMarkers, .volumeMeasurements:
         return true
     }
 

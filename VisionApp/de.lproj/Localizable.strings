@@ -523,8 +523,8 @@
 "settings_hand_display" = "Handdarstellung";
 "settings_hand_mesh" = "3D-Hände";
 "settings_hand_hidden" = "Aus";
-"settings_toggle_share_stylus_position" = "Werkzeugpositionen teilen";
-"settings_share_stylus_position_description" = "Zeigt anderen SharePlay-Teilnehmern die Spitzen Ihres räumlichen Stifts und der erfassten Controller.";
+"settings_toggle_share_stylus_position" = "Hand- und Werkzeugpositionen teilen";
+"settings_share_stylus_position_description" = "Andere SharePlay-Teilnehmer sehen die Spitzen von Stift und Controllern sowie Ihre 3D-Hände in der Nähe des Volumens, wenn diese aktiviert sind.";
 "settings_toggle_show_notifications" = "Benachrichtigungen anzeigen (erfordert Berechtigung)";
 "settings_toggle_hide_built_in_datasets" = "Eingebaute Datensätze ausblenden";
 "settings_toggle_enable_voice_input" = "Spracheingabe aktivieren (erfordert Berechtigung)";

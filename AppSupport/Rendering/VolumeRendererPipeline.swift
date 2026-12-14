@@ -169,6 +169,7 @@ enum VolumeRendererPipeline {
 @MainActor
 final class ScreenOpaqueGeometryRenderer {
   private let boundingBoxRenderer = VolumeBoundingBoxRenderer()
+  private let sharedHandRenderer = SharedHandMeshRenderer()
   private var markerPipeline: MTLRenderPipelineState?
   private var measurementPointPipeline: MTLRenderPipelineState?
   private var sceneMeshPipeline: MTLRenderPipelineState?
@@ -271,7 +272,7 @@ final class ScreenOpaqueGeometryRenderer {
     markers: [VolumeMarker],
     sceneMeshAssets: [UUID: SceneMeshAsset],
     sceneMeshInstances: [SceneMeshInstance],
-    spatialToolPreviews: [SpatialToolPreview],
+    remoteSpatialPreviews: RemoteSpatialPreviews,
     selectedMarkerIDs: Set<UUID>,
     measurements: [VolumeMeasurement],
     selectedMeasurementID: UUID?,
@@ -615,9 +616,10 @@ final class ScreenOpaqueGeometryRenderer {
       encoder.setRenderPipelineState(markerPipeline)
       encoder.setDepthStencilState(markerDepthState)
       encoder.setCullMode(.back)
-      for preview in spatialToolPreviews {
+      for preview in remoteSpatialPreviews.activeTools() {
         drawSphere(preview.point, color: preview.color)
       }
+      sharedHandRenderer.draw(remoteSpatialPreviews, modelMatrix: modelMatrix, encoder: encoder)
     }
 
     renderObjects()

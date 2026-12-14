@@ -41,6 +41,7 @@ final class SharePlayCoordinator: ObservableObject {
   private var messenger: GroupSessionMessenger?
   private var sessionObservationTask: Task<Void, Never>?
   private var messageTask: Task<Void, Never>?
+  private var previewMessageTask: Task<Void, Never>?
   private var sessionGeneration = 0
   private var appModel: AppModel?
   private var renderingParameters: RenderingParameters?
@@ -402,6 +403,7 @@ final class SharePlayCoordinator: ObservableObject {
             )
           }
           let change = self.sessionEngine.updateActiveParticipants(activeIDs)
+          self.appModel?.remoteSpatialPreviews.retainParticipants(activeIDs)
           self.handleHostParticipantChanges(change)
           self.publishParticipants()
           guard !newParticipants.isEmpty else { return }
@@ -430,8 +432,17 @@ final class SharePlayCoordinator: ObservableObject {
       }
       .store(in: &subscriptions)
 
-    let messenger = GroupSessionMessenger(session: session)
+    let messenger = GroupSessionMessenger(session: session, deliveryMode: .reliable)
     self.messenger = messenger
+    let previewMessenger = GroupSessionMessenger(session: session, deliveryMode: .unreliable)
+    previewMessageTask = Task { @MainActor [weak self] in
+      for await (message, context) in previewMessenger.messages(of: SpatialPreviewMessage.self) {
+        guard let self, !Task.isCancelled, self.sessionGeneration == generation else { return }
+        guard self.sessionEngine.acceptsLivePreview(from: context.source.id, version: message.version,
+          activeDatasetID: self.appModel?.activeDataset?.uniqueId) else { continue }
+        self.appModel?.remoteSpatialPreviews.receive(message, from: context.source.id)
+      }
+    }
     refreshEditCollaboration()
     messageTask = Task.detached { [weak self] in
       for await (data, context) in messenger.messages(of: Data.self) {
@@ -554,6 +565,8 @@ final class SharePlayCoordinator: ObservableObject {
     editCollaboration = nil
     messageTask?.cancel()
     messageTask = nil
+    previewMessageTask?.cancel()
+    previewMessageTask = nil
     groupSession = nil
     messenger = nil
     subscriptions.removeAll()
@@ -573,7 +586,7 @@ final class SharePlayCoordinator: ObservableObject {
     sceneMeshResolutionRetryRequested = false
     showsHostDeparturePrompt = false
     participants = []
-    appModel?.clearRemoteSpatialToolPreviews()
+    appModel?.remoteSpatialPreviews = RemoteSpatialPreviews()
   }
 
   private func resetPendingSynchronizationForDatasetChange() {
@@ -810,11 +823,6 @@ final class SharePlayCoordinator: ObservableObject {
     do {
       if let update = try BorgVRSharePlayCommonUpdateDecoder.decode(data) {
         switch update {
-          case .spatialToolPreviews(let previews):
-            appModel?.updateRemoteSpatialToolPreviews(
-              previews,
-              participantID: participant.id
-            )
           case .annotations(let annotations):
             appModel?.replaceVolumeMarkers(annotations.markers)
             appModel?.replaceSceneMeshInstances(annotations.meshInstances)
@@ -1265,6 +1273,7 @@ final class SharePlayCoordinator: ObservableObject {
 
   private func setSessionDatasetID(_ datasetID: String?) {
     guard sessionEngine.setSessionDatasetID(datasetID) else { return }
+    appModel?.remoteSpatialPreviews = RemoteSpatialPreviews()
     refreshEditCollaboration()
     platformAdapter.stopSharePlayServer()
     if let datasetID {

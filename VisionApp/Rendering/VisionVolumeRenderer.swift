@@ -181,9 +181,7 @@ final actor VisionVolumeRenderer {
   var spatialSceneObjectPreviewInstances: [SceneMeshInstance] = []
   /// Local-only glyphs that show each controller's independently selected tool.
   var spatialControllerModePreviewMarkers: [VolumeMarker] = []
-  /// Timestamp and activity state for the most recent SharePlay tool-tip update.
-  var lastSpatialToolPreviewShareTime: TimeInterval
-  var spatialToolPreviewsWereShared: Bool
+  private var spatialPreviewThrottle = SpatialPreviewThrottle()
   /// Initial state while the primary stylus button adjusts stroke radius.
   var spatialStylusRadiusAdjustmentStart: (
     position: SIMD3<Float>,
@@ -322,8 +320,6 @@ final actor VisionVolumeRenderer {
     self.spatialStylusMeasurementPreviewMarkers = []
     self.spatialSceneObjectPreviewInstances = []
     self.spatialControllerModePreviewMarkers = []
-    self.lastSpatialToolPreviewShareTime = 0
-    self.spatialToolPreviewsWereShared = false
     self.spatialStylusRadiusAdjustmentStart = nil
     self.sharedAppModel.defaultVolumeStrokeColor = SharedAppModel.saturatedStrokeColor(
       preservingHueOf: storedAppModel.markerDefaultColorSIMD
@@ -1884,32 +1880,21 @@ extension VisionVolumeRenderer {
       updateSpatialStylusStroke(sample: stylusSample)
     }
     spatialSceneObjectPreviewInstances = objectPreviewInstances
-    var previewPoints = spatialControllerPreviewPoints
-    if let spatialStylusPreviewPoint {
-      previewPoints.append(spatialStylusPreviewPoint)
-    }
-    synchronizeSpatialToolPreviewsIfNeeded(
-      previewPoints,
-      at: timestamp
-    )
   }
 
-  private func synchronizeSpatialToolPreviewsIfNeeded(
-    _ points: [VolumeMarkerPoint],
-    at timestamp: TimeInterval
-  ) {
-    let sharedPoints = storedAppModel.shareSpatialStylusPosition ? points : []
-    if sharedPoints.isEmpty {
-      guard spatialToolPreviewsWereShared else { return }
-    } else {
-      guard timestamp - lastSpatialToolPreviewShareTime >= 0.05 else { return }
+  private func shareSpatialPreviews(_ meshes: [VisionHandPose], at timestamp: TimeInterval) {
+    guard runtimeAppModel.spatialAnchorSessionState.snapshot().sharePlayIsActive else { return }
+    let sample = SpatialPreviewSample(
+      hands: meshes, controllers: spatialControllerPreviewPoints, stylus: spatialStylusPreviewPoint,
+      toolColor: sharedAppModel.defaultVolumeStrokeColor
+    ).permitted(sharing: storedAppModel.shareHandAndToolPositions,
+                trackHands: storedAppModel.handDisplay == .mesh)
+    guard spatialPreviewThrottle.shouldSend(sample, at: timestamp) else { return }
+    let sequence = DispatchTime.now().uptimeNanoseconds
+    Task { @MainActor [weak sharedAppModel, lastUnscaledModelMatrix, datasetID] in
+      await sharedAppModel?.synchronizeSpatialPreviews(
+        sample, modelMatrix: lastUnscaledModelMatrix, datasetID: datasetID, sequence: sequence)
     }
-    lastSpatialToolPreviewShareTime = timestamp
-    spatialToolPreviewsWereShared = !sharedPoints.isEmpty
-    sharedAppModel.synchronizeSpatialToolPreviews(
-      points: sharedPoints,
-      color: sharedAppModel.defaultVolumeStrokeColor
-    )
   }
 
   private func rgbToHSV(_ color: SIMD4<Float>) -> (
@@ -2048,6 +2033,7 @@ extension VisionVolumeRenderer {
       rasterizationRateMap: rasterizationRateMap
     )
 
+    shareSpatialPreviews(opaqueGeometryTargets.localHandMeshes, at: trackingTime)
     let renderPassDescriptor = MTLRenderPassDescriptor()
     let interactionDepthTexture = frameResources.interactionDepthTexture(drawable: drawable)
 

@@ -59,7 +59,6 @@ enum BorgVRSharePlayWireCodec {
 }
 
 enum BorgVRSharePlayCommonUpdate {
-  case spatialToolPreviews([SpatialToolPreview])
   case annotations(VolumeMarkerSharePlayContents)
   case measurements([VolumeMeasurement])
   case screenView(BorgVRScreenViewUpdate)
@@ -67,9 +66,6 @@ enum BorgVRSharePlayCommonUpdate {
 
 enum BorgVRSharePlayCommonUpdateDecoder {
   static func decode(_ data: Data) throws -> BorgVRSharePlayCommonUpdate? {
-    if let previews = try SpatialToolPreviewSharePlayCodec.decodeIfPresent(data) {
-      return .spatialToolPreviews(previews)
-    }
     if let annotations = try VolumeMarkerSharePlayCodec.decodeIfPresent(data) {
       return .annotations(annotations)
     }
@@ -278,6 +274,14 @@ struct BorgVRSharePlaySessionEngine {
 
   func acceptsMessages(from participantID: UUID) -> Bool {
     protocolHandshake.acceptsMessages(from: participantID)
+  }
+
+  /// Transient previews must not initiate state synchronization or change the dataset.
+  func acceptsLivePreview(from participantID: UUID, version: BorgVRSharePlayStateVersion,
+                          activeDatasetID: String?) -> Bool {
+    participantID != localParticipantID && activeParticipantIDs.contains(participantID)
+      && acceptsMessages(from: participantID) && stateVersion == version
+      && activeDatasetID != nil && activeDatasetID == sessionDatasetID
   }
 
   mutating func setParticipantInfo(

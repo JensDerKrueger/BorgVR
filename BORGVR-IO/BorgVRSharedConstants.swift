@@ -75,7 +75,8 @@ enum BorgVRMeshFormat {
 
 enum BorgVRSharePlayProtocol {
   static let magic: UInt32 = 0x4256_5350 // "BVSP"
-  static let version = BorgVRSemanticVersion(major: 3, minor: 3)
+  // First BorgVR release with this wire format. Keep it across compatible releases.
+  static let version = BorgVRSemanticVersion(major: 3, minor: 9)
 
   enum MessageType: UInt8 {
     case initMessage = 0x00
@@ -106,12 +107,12 @@ enum BorgVRSharePlayProtocol {
     case screenTransform = 2
     case visionTransform = 3
     case volumeMarkers = 4
-    case spatialToolPreview = 5
+    // 5 was the reliable tool preview before 3.9.
     case volumeMeasurements = 6
   }
 }
 
-struct BorgVRSharePlayStateVersion: Equatable, Hashable, Sendable {
+struct BorgVRSharePlayStateVersion: Equatable, Hashable, Codable, Sendable {
   let sessionID: UUID
   let revision: UInt64
 

@@ -341,7 +341,7 @@ final class ScreenVolumeRendererCore {
       markers: (frameState.objectsVisible ? frame.annotations.markers : []) + brushMarkers,
       sceneMeshAssets: frame.annotations.meshAssets,
       sceneMeshInstances: frameState.objectsVisible ? frame.annotations.meshInstances : [],
-      spatialToolPreviews: frame.annotations.remoteToolPreviews.filter(\.isActive),
+      remoteSpatialPreviews: frame.annotations.remoteSpatialPreviews,
       selectedMarkerIDs: frame.annotations.selectedMarkerIDs,
       measurements: frame.annotations.measurements,
       selectedMeasurementID: frame.annotations.selectedMeasurementID,

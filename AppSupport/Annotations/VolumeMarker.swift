@@ -11,68 +11,6 @@ extension UTType {
   )
 }
 
-struct VolumeMarkerPoint: Equatable, Sendable {
-  var position: SIMD3<Float>
-  var radius: Float
-}
-
-struct SpatialToolPreview: Equatable, Sendable {
-  static let expirationInterval: TimeInterval = 0.35
-
-  var point: VolumeMarkerPoint
-  var color: SIMD4<Float>
-  var receivedAt: TimeInterval
-
-  var isActive: Bool {
-    Date.timeIntervalSinceReferenceDate - receivedAt <= Self.expirationInterval
-  }
-}
-
-enum VolumeMarkerGeometry: Equatable, Sendable {
-  case sphere(VolumeMarkerPoint)
-  case stroke([VolumeMarkerPoint])
-}
-
-enum VolumeMarkerKind: UInt8, Sendable {
-  case sphere = 1
-  case stroke = 2
-}
-
-enum VolumeMarkerRadius {
-  static let sphereDefault: Float = 0.01
-  static let sphereMinimum: Float = 0.005
-  static let sphereMaximum: Float = 1
-
-  static let strokeDefault: Float = 0.002
-  static let strokeMinimum: Float = 0.0002
-  static let strokeMaximum: Float = 0.25
-
-  static let sphereRange = sphereMinimum...sphereMaximum
-  static let strokeRange = strokeMinimum...strokeMaximum
-
-  static func defaultValue(for kind: VolumeMarkerKind) -> Float {
-    kind == .sphere ? sphereDefault : strokeDefault
-  }
-
-  static func range(for kind: VolumeMarkerKind) -> ClosedRange<Float> {
-    kind == .sphere ? sphereRange : strokeRange
-  }
-
-  static func clamp(_ value: Float, for kind: VolumeMarkerKind) -> Float {
-    let limits = range(for: kind)
-    return min(limits.upperBound, max(limits.lowerBound, value))
-  }
-
-  static func pressureAdjustedStrokeRadius(
-    maximumRadius: Float,
-    pressure: Float
-  ) -> Float {
-    let maximumRadius = clamp(maximumRadius, for: .stroke)
-    let pressure = min(1, max(0, pressure))
-    return clamp(maximumRadius * (0.5 + 0.5 * pressure), for: .stroke)
-  }
-}
-
 enum VolumeMarkerPresentation {
   static let selectedColorBoost: Float = 0.25
 
@@ -616,75 +554,6 @@ enum VolumeMarkerSharePlayCodec {
   }
 }
 
-enum SpatialToolPreviewSharePlayCodec {
-  private static let maximumPreviewCount = 8
-
-  static func encode(points: [VolumeMarkerPoint], color: SIMD4<Float>) -> Data {
-    let points = Array(points.prefix(maximumPreviewCount))
-    var writer = MarkerDataWriter()
-    writer.write(BorgVRSharePlayProtocol.magic)
-    writer.write(BorgVRSharePlayProtocol.PacketKind.spatialToolPreview.rawValue)
-    writer.write(UInt8(0))
-    writer.write(UInt8(points.count))
-    writer.write(UInt8(0))
-    writer.write(UInt16(0))
-    for point in points {
-      writer.writeSIMD3(point.position)
-      writer.write(point.radius)
-      writer.writeSIMD4(color)
-    }
-    return writer.data
-  }
-
-  /// Returns `nil` when the data is a different SharePlay packet kind.
-  static func decodeIfPresent(_ data: Data) throws -> [SpatialToolPreview]? {
-    var reader = MarkerDataReader(data)
-    let magic: UInt32 = try reader.read()
-    guard magic == BorgVRSharePlayProtocol.magic else { return nil }
-    let packet: UInt8 = try reader.read()
-    _ = try reader.read() as UInt8
-    guard packet == BorgVRSharePlayProtocol.PacketKind.spatialToolPreview.rawValue else {
-      return nil
-    }
-    let count: UInt8 = try reader.read()
-    _ = try reader.read() as UInt8
-    _ = try reader.read() as UInt16
-    guard Int(count) <= maximumPreviewCount else {
-      throw VolumeMarkerCodecError.invalidPreview
-    }
-
-    let receivedAt = Date.timeIntervalSinceReferenceDate
-    var previews: [SpatialToolPreview] = []
-    previews.reserveCapacity(Int(count))
-    for _ in 0..<count {
-      let position = try reader.readSIMD3()
-      let radius: Float = try reader.read()
-      let color = try reader.readSIMD4()
-      guard position.x.isFinite, position.y.isFinite, position.z.isFinite,
-            radius.isFinite,
-            color.x.isFinite, color.y.isFinite, color.z.isFinite, color.w.isFinite else {
-        throw VolumeMarkerCodecError.invalidPreview
-      }
-      previews.append(SpatialToolPreview(
-        point: VolumeMarkerPoint(
-          position: simd_clamp(
-            position,
-            SIMD3<Float>(repeating: BorgVRMarkerFormat.positionRange.lowerBound),
-            SIMD3<Float>(repeating: BorgVRMarkerFormat.positionRange.upperBound)
-          ),
-          radius: VolumeMarkerRadius.clamp(radius, for: .stroke)
-        ),
-        color: simd_clamp(color, .zero, .one),
-        receivedAt: receivedAt
-      ))
-    }
-    guard reader.isAtEnd else {
-      throw VolumeMarkerCodecError.invalidPreview
-    }
-    return previews
-  }
-}
-
 enum VolumeMarkerBinaryCodec {
   // Each marker stores kind, flags, UUID, name, RGBA, points, and a sphere viewpoint.
   static func encode(_ markers: [VolumeMarker], to writer: inout MarkerDataWriter) throws {
@@ -838,7 +707,6 @@ enum VolumeMarkerCodecError: LocalizedError {
   case unsupportedVersion(UInt16)
   case outOfBounds
   case invalidString
-  case invalidPreview
   case trailingBytes(Int)
 
   var errorDescription: String? {
@@ -849,8 +717,6 @@ enum VolumeMarkerCodecError: LocalizedError {
         return "Unexpected end of marker update."
       case .invalidString:
         return "Marker update contains invalid text."
-      case .invalidPreview:
-        return "Spatial stylus preview contains invalid values."
       case .trailingBytes(let count):
         return "Marker update has \(count) trailing bytes."
     }

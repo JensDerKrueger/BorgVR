@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import GroupActivities
+import simd
 import SwiftUI
 import LinkPresentation
 import Combine
@@ -30,6 +31,8 @@ class GroupActivityHelper {
   private var groupSession : GroupSession<BorgVRActivity>? = nil
   private var messenger : GroupSessionMessenger? = nil
   private var messageTask: Task<Void, Never>?
+  private var previewMessenger: GroupSessionMessenger?
+  private var previewMessageTask: Task<Void, Never>?
   private var sessionGeneration = 0
   private weak var sharedAppModel : SharedAppModel?
   private weak var runtimeAppModel : RuntimeAppModel? = nil
@@ -172,6 +175,7 @@ class GroupActivityHelper {
           let activeIDs = Set(activeParticipants.map(\.id))
           Task { @MainActor in
             let change = self.sessionEngine.updateActiveParticipants(activeIDs)
+            self.sharedAppModel?.remoteSpatialPreviews.retainParticipants(activeIDs)
             self.screenViewStateByParticipantID = self.screenViewStateByParticipantID.filter {
               activeIDs.contains($0.key)
             }
@@ -222,8 +226,19 @@ class GroupActivityHelper {
         }
         .store(in: &subscriptions)
 
-      let messenger = GroupSessionMessenger(session: session)
+      // Strokes, volume edits and other persistent state must survive lost previews.
+      let messenger = GroupSessionMessenger(session: session, deliveryMode: .reliable)
       self.messenger = messenger
+      let previewMessenger = GroupSessionMessenger(session: session, deliveryMode: .unreliable)
+      self.previewMessenger = previewMessenger
+      previewMessageTask = Task { @MainActor [weak self] in
+        for await (message, context) in previewMessenger.messages(of: SpatialPreviewMessage.self) {
+          guard let self, !Task.isCancelled, self.sessionGeneration == generation else { return }
+          guard self.sessionEngine.acceptsLivePreview(from: context.source.id, version: message.version,
+            activeDatasetID: self.runtimeAppModel?.activeDataset?.uniqueId) else { continue }
+          self.sharedAppModel?.remoteSpatialPreviews.receive(message, from: context.source.id)
+        }
+      }
       await refreshEditCollaboration()
 
       if let pose = systemCoordinator.localParticipantState.pose {
@@ -458,23 +473,19 @@ class GroupActivityHelper {
     }
   }
 
-  func synchronizeSpatialToolPreviews(
-    points: [VolumeMarkerPoint],
-    color: SIMD4<Float>
-  ) {
-    guard messenger != nil else { return }
-    Task {
-      do {
-        try await sendData(
-          data: SpatialToolPreviewSharePlayCodec.encode(points: points, color: color),
-          of: .renderingUpdate
-        )
-      } catch {
-        runtimeAppModel?.logger.error(
-          "Failed to send spatial tool previews: \(error)"
-        )
-      }
-    }
+  @MainActor
+  func sendSpatialPreviews(_ sample: SpatialPreviewSample, modelMatrix: simd_float4x4,
+                           datasetID: String, sequence: UInt64) async {
+    guard let previewMessenger, let version = sessionEngine.stateVersion,
+          sessionEngine.sessionDatasetID == datasetID,
+          runtimeAppModel?.activeDataset?.uniqueId == datasetID else { return }
+    // A setting or permission may have changed since the render thread sampled the devices.
+    let allowed = sample.permitted(
+      sharing: storedAppModel?.shareHandAndToolPositions == true,
+      trackHands: storedAppModel?.handDisplay == .mesh && runtimeAppModel?.handTrackingActive == true)
+    let message = SpatialPreviewMessage(sample: allowed, modelMatrix: modelMatrix,
+                                        version: version, sequence: sequence)
+    try? await previewMessenger.send(message)
   }
 
   @MainActor
@@ -835,6 +846,9 @@ class GroupActivityHelper {
     editCollaboration = nil
     messageTask?.cancel()
     messageTask = nil
+    previewMessageTask?.cancel()
+    previewMessageTask = nil
+    previewMessenger = nil
     groupSession = nil
     messenger = nil
     subscriptions.removeAll()
@@ -862,7 +876,7 @@ class GroupActivityHelper {
     sharedAppModel?.screenSharePlayViewState = nil
     sharedAppModel?.detachedScreenSharePlayViewStates = [:]
     sharedAppModel?.screenViewInteractionActive = false
-    sharedAppModel?.clearRemoteSpatialToolPreviews()
+    sharedAppModel?.remoteSpatialPreviews = RemoteSpatialPreviews()
   }
 
   static func registerGroupActivity() {
@@ -1343,6 +1357,7 @@ class GroupActivityHelper {
   @MainActor
   private func setSessionDatasetID(_ datasetID: String?) {
     guard sessionEngine.setSessionDatasetID(datasetID) else { return }
+    sharedAppModel?.remoteSpatialPreviews = RemoteSpatialPreviews()
     refreshEditCollaboration()
     stopSharePlayServer()
     if let datasetID {
@@ -1594,11 +1609,6 @@ class GroupActivityHelper {
       }
       if let update = try BorgVRSharePlayCommonUpdateDecoder.decode(data) {
         switch update {
-          case .spatialToolPreviews(let previews):
-            sharedAppModel.updateRemoteSpatialToolPreviews(
-              previews,
-              participantID: from.id
-            )
           case .measurements(let measurements):
             let extent = runtimeAppModel?.activeDatasetInfo?.physicalExtentMeters
             sharedAppModel.volumeMeasurements = measurements.map { measurement in

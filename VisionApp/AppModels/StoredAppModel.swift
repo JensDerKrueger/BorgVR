@@ -113,7 +113,7 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
     "quickMarkerDoublePinchInterval": 0.25,
     "showHandsAndAccessories": HandDisplayMode.defaultMode == .system,
     "showHandMeshes": HandDisplayMode.defaultMode == .mesh,
-    "shareSpatialStylusPosition": false,
+    "shareSpatialStylusPosition": true,
     "sharePlayDisplayName": "",
     "markerSpawnAtGaze": false,
     "projectObjectsOntoVolume": false,
@@ -318,8 +318,8 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
       showHandMeshes = newValue == .mesh
     }
   }
-  /// Whether SharePlay participants can see the local spatial stylus tip.
-  @AppStorage("shareSpatialStylusPosition") var shareSpatialStylusPosition: Bool = StoredAppModel.bool("shareSpatialStylusPosition")
+  /// Keep the original key so an explicit decision not to share remains in effect.
+  @AppStorage("shareSpatialStylusPosition") var shareHandAndToolPositions: Bool = StoredAppModel.bool("shareSpatialStylusPosition")
   /// Name shown to the other participants in a SharePlay session.
   @AppStorage("sharePlayDisplayName") var sharePlayDisplayName: String = StoredAppModel.string("sharePlayDisplayName")
   /// Whether hand-based object interaction uses the gaze ray instead of the pinch position.

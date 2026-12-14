@@ -234,7 +234,7 @@ final class AppModel: ObservableObject {
     }
   }
   @Published private(set) var measurementScreenLabels: [MeasurementScreenLabel] = []
-  @Published private(set) var remoteSpatialToolPreviews: [UUID: [SpatialToolPreview]] = [:]
+  @Published var remoteSpatialPreviews = RemoteSpatialPreviews()
   /// Radius used for sphere markers created locally during this app session.
   var defaultVolumeMarkerRadius = VolumeMarkerRadius.sphereDefault
   /// Direction visibility used for sphere markers created later in this app session.
@@ -688,21 +688,6 @@ final class AppModel: ObservableObject {
     if measurementScreenLabels != labels {
       measurementScreenLabels = labels
     }
-  }
-
-  func updateRemoteSpatialToolPreviews(
-    _ previews: [SpatialToolPreview],
-    participantID: UUID
-  ) {
-    remoteSpatialToolPreviews[participantID] = previews
-  }
-
-  func activeRemoteSpatialToolPreviews() -> [SpatialToolPreview] {
-    remoteSpatialToolPreviews.values.flatMap { $0.filter(\.isActive) }
-  }
-
-  func clearRemoteSpatialToolPreviews() {
-    remoteSpatialToolPreviews.removeAll()
   }
 
   @discardableResult

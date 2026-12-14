@@ -31,6 +31,7 @@ final class VisionOpaqueGeometryRenderer {
   struct Output {
     let color: MTLTexture
     let depth: MTLTexture
+    let localHandMeshes: [VisionHandPose]
     let measurementLabels: [ScreenViewLabelDescriptor]
     let frame: Frame
   }
@@ -67,6 +68,7 @@ final class VisionOpaqueGeometryRenderer {
   /// The number of vertices in the marker sphere buffer.
   let markerSphereVertexCount: Int
   private let handRenderer = VisionHandMeshRenderer()
+  private let sharedHandRenderer = SharedHandMeshRenderer()
   private let mixedImmersion: Bool
   /// A tapered pointer rendered at each tracked spatial controller's aim pose.
   let spatialControllerPointerBuffer: MTLBuffer
@@ -511,7 +513,7 @@ final class VisionOpaqueGeometryRenderer {
       (frame.snapshot.visualization.objectsVisible ? persistentMeshInstances : [])
       + previewMeshInstances
     sceneMeshGPUCache.retainOnly(assetIDs: Set(visibleMeshInstances.map(\.asset.assetID)))
-    let remoteToolPreviews = frame.snapshot.annotations.remoteToolPreviews.filter(\.isActive)
+    let remotePreviews = frame.snapshot.annotations.remoteSpatialPreviews
     guard
       (frame.snapshot.visualization.objectsVisible
         && (!persistentMarkers.isEmpty || !persistentMeshInstances.isEmpty))
@@ -520,9 +522,9 @@ final class VisionOpaqueGeometryRenderer {
         || !screenViewMarkers.isEmpty || !screenViews.labels.isEmpty
         || !previewMeshInstances.isEmpty
         || !hands.isEmpty
+        || !remotePreviews.participants.isEmpty
         || (!suppressLocalToolWidgets && frame.eyedropperTip != nil)
         || (!suppressLocalToolWidgets && frame.stylusPreviewPoint != nil)
-        || !remoteToolPreviews.isEmpty
         || (!suppressLocalToolWidgets && !frame.controllerSamples.isEmpty)
         || (!suppressLocalToolWidgets && !frame.controllerPreviewPoints.isEmpty)
     else {
@@ -571,6 +573,7 @@ final class VisionOpaqueGeometryRenderer {
     }
     bindMarkerViewData()
     handRenderer.draw(hands, encoder: renderEncoder)
+    sharedHandRenderer.draw(remotePreviews, modelMatrix: frame.modelMatrix, encoder: renderEncoder)
 
     let physicalExtent = frame.physicalExtentMeters
     let datasetMaximumExtentMeters = max(
@@ -780,7 +783,7 @@ final class VisionOpaqueGeometryRenderer {
           drawControllerPointer(sample)
         }
       }
-      for preview in remoteToolPreviews {
+      for preview in remotePreviews.activeTools() {
         drawSphere(preview.point, color: preview.color)
       }
       renderEncoder.popDebugGroup()
@@ -1375,7 +1378,8 @@ final class VisionOpaqueGeometryRenderer {
     renderEncoder.endEncoding()
 
     return Output(
-      color: targets.color, depth: targets.depth, measurementLabels: measurementLabels, frame: frame
+      color: targets.color, depth: targets.depth, localHandMeshes: hands.meshes,
+      measurementLabels: measurementLabels, frame: frame
     )
   }
 
