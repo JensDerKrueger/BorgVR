@@ -88,8 +88,63 @@ final class TF2DRegionTests: XCTestCase {
     XCTAssertNotEqual(probe.status, .loading)
   }
 
+  func testSpatialTipUsesTheRenderedVolumeTransform() throws {
+    // Rotate by 90 degrees, scale each axis differently and move the center.
+    let matrix = simd_float4x4([0, 2, 0, 0], [-4, 0, 0, 0], [0, 0, 0.5, 0], [1, 2, -3, 1])
+    let hand: SIMD3<Float> = [2, 2.5, -2.875]
+    let position: SIMD3<Float> = [0.75, 0.25, 0.75]
+    let direct = try XCTUnwrap(TF2DProbe.SpatialTip(pinch: hand, worldFromVolume: matrix))
+    XCTAssertEqual(direct.samplePosition, position)
+    XCTAssertEqual(direct.worldPosition, hand)
+    let projected = try XCTUnwrap(TF2DProbe.SpatialTip(projected: position, worldFromVolume: matrix))
+    XCTAssertEqual(projected.samplePosition, position)
+    XCTAssertEqual(projected.worldPosition, hand)
+    let outside = try XCTUnwrap(TF2DProbe.SpatialTip(pinch: .zero, worldFromVolume: matrix))
+    XCTAssertEqual(outside.worldPosition, .zero)
+    XCTAssertNil(outside.samplePosition)
+    XCTAssertNil(TF2DProbe.SpatialTip(projected: [0, 1.1, 0], worldFromVolume: matrix))
+  }
+
   @MainActor
-  func testDelayedPickingAccumulatesErasesAndPreservesDepth() async throws {
+  func testSpatialPickingPreservesSelectionAcrossModesAndRejectsLateEvents() async throws {
+    let probe = TF2DProbe()
+    let matrix = matrix_identity_float4x4
+    let surface = try XCTUnwrap(TF2DProbe.SpatialTip(projected: [0.25, 0.5, 0.8], worldFromVolume: matrix))
+    let inside = try XCTUnwrap(TF2DProbe.SpatialTip(pinch: .zero, worldFromVolume: matrix))
+    let outside = try XCTUnwrap(TF2DProbe.SpatialTip(pinch: [0, 0, 0.6], worldFromVolume: matrix))
+    var reads: [SIMD3<Float>] = []
+    probe.activate(.eyedropper, channel: 0, function: TransferFunction2D([])) { position, _ in
+      reads.append(position)
+      return SIMD2(position.x, position.z)
+    }
+    XCTAssertEqual(probe.activeSpatialMode, .projected)
+    probe.pickSpatial(surface, mode: .projected, continuing: false)
+    try await settle(probe)
+    XCTAssertEqual(probe.spatialTip?.worldPosition, surface.worldPosition)
+    probe.spatialMode = .direct
+    XCTAssertEqual(probe.activeSpatialMode, .direct)
+    XCTAssertNil(probe.spatialTip)
+    XCTAssertEqual(probe.samples, [[0.25, 0.8]])
+    probe.pickSpatial(surface, mode: .projected, continuing: false)
+    XCTAssertNil(probe.spatialTip)
+    probe.pickSpatial(outside, mode: .direct, continuing: false)
+    XCTAssertEqual(probe.spatialTip?.worldPosition, outside.worldPosition)
+    XCTAssertEqual(probe.status, .background)
+    probe.pickSpatial(inside, mode: .direct, continuing: true)
+    XCTAssertEqual(probe.spatialTip?.worldPosition, .zero)
+    probe.endSpatialPick()
+    XCTAssertNil(probe.spatialTip)
+    try await settle(probe)
+    XCTAssertEqual(reads, [[0.25, 0.5, 0.8], [0.5, 0.5, 0.5]])
+    XCTAssertEqual(probe.samples, [[0.25, 0.8], [0.5, 0.5]])
+    probe.pickSpatial(inside, mode: .direct, continuing: false)
+    probe.stop()
+    XCTAssertNil(probe.spatialTip)
+    XCTAssertNil(probe.activeSpatialMode)
+  }
+
+  @MainActor
+  func testDelayedPickingAccumulatesAndPreviewsCommittedOpacity() async throws {
     let probe = TF2DProbe()
     let base = TransferFunction2D.initial
     probe.activate(.eyedropper, channel: 0, function: base) { position, _ in
@@ -110,8 +165,10 @@ final class TF2DRegionTests: XCTestCase {
     var frame = [base]
     probe.apply(to: &frame)
     XCTAssertNotEqual(frame[0].revision, base.revision)
-    XCTAssertEqual(frame[0].pixels.map(\.w), base.pixels.map(\.w))
-    XCTAssertEqual(frame[0].projection, base.projection)
+    let committed = try TransferFunction2D(validating: base.primitives + probe.proposals)
+    XCTAssertGreaterThan(frame[0].pixels[35*256 + 120].w, base.pixels[35*256 + 120].w)
+    XCTAssertTrue(frame[0].pixels == committed.pixels)
+    XCTAssertTrue(frame[0].projection == committed.projection)
     XCTAssertEqual(frame[0].primitives, base.primitives)
     probe.erasingSamples = true
     probe.pick(at: SIMD3(a, 0))
@@ -119,15 +176,81 @@ final class TF2DRegionTests: XCTestCase {
     try await settle(probe)
     XCTAssertEqual(probe.samples, [c])
     XCTAssertEqual(probe.region?.shape, .ellipse)
+    XCTAssertEqual(probe.proposals.filter(\.subtract).count, 2)
     probe.pick(at: SIMD3(c, 0))
     probe.clearSelection()
     try await Task.sleep(nanoseconds: 20_000_000)
     XCTAssertTrue(probe.isPicking)
     XCTAssertTrue(probe.samples.isEmpty)
+    XCTAssertTrue(probe.exclusions.isEmpty)
+    XCTAssertTrue(probe.proposals.isEmpty)
     XCTAssertNil(probe.region)
     frame = [base]
     probe.apply(to: &frame)
     XCTAssertEqual(frame[0].revision, base.revision)
+  }
+
+  @MainActor
+  func testPipetteRevealsInvisibleBandAndCanExcludeInterpolatedBins() async throws {
+    let probe = TF2DProbe()
+    let base = TransferFunction2D([])
+    func preview() -> TransferFunction2D {
+      var frame = [base]
+      probe.apply(to: &frame)
+      return frame[0]
+    }
+    probe.activate(.eyedropper, channel: 0, function: base) { position, _ in SIMD2(position.x, position.y) }
+    probe.pick(at: SIMD3(point(32, 90), 0))
+    probe.pick(at: SIMD3(point(224, 90), 0))
+    try await settle(probe)
+    let band = preview()
+    XCTAssertGreaterThan(band.pixels[90*256 + 96].w, 0)
+    XCTAssertGreaterThan(band.projection[96].w, 0)
+    XCTAssertTrue(band.primitives.isEmpty)
+    XCTAssertTrue(base.pixels.allSatisfy { $0.w == 0 })
+    probe.pick(at: SIMD3(point(224, 90), 0.5))
+    try await settle(probe)
+    XCTAssertEqual(preview().revision, band.revision)
+
+    probe.erasingSamples = true
+    probe.pick(at: SIMD3(point(96, 90), 0))
+    probe.pick(at: SIMD3(point(160, 90), 0))
+    try await settle(probe)
+    let masked = preview()
+    XCTAssertEqual(masked.pixels[90*256 + 96].w, 0)
+    XCTAssertEqual(masked.pixels[90*256 + 160].w, 0)
+    XCTAssertGreaterThan(masked.pixels[90*256 + 128].w, 0)
+    XCTAssertEqual(probe.proposals.filter(\.subtract).count, 2)
+    let saved = try TransferFunction2D(validating: probe.proposals).encoded()
+    let restored = try TransferFunction2D(data: saved)
+    XCTAssertTrue(masked.pixels == restored.pixels)
+    XCTAssertTrue(masked.projection == restored.projection)
+
+    probe.erasingSamples = false
+    probe.pick(at: SIMD3(point(96, 90), 0))
+    try await settle(probe)
+    XCTAssertGreaterThan(preview().pixels[90*256 + 96].w, 0)
+    XCTAssertEqual(preview().pixels[90*256 + 160].w, 0)
+    probe.stop()
+    XCTAssertEqual(preview().revision, base.revision)
+  }
+
+  @MainActor
+  func testRemoveOnlyFromExistingTFWithOverlappingStamps() async throws {
+    let probe = TF2DProbe()
+    let base = TransferFunction2D.initial
+    probe.activate(.eyedropper, channel: 0, function: base) { position, _ in SIMD2(position.x, position.y) }
+    probe.erasingSamples = true
+    probe.pick(at: SIMD3(point(125, 80), 0))
+    probe.pick(at: SIMD3(point(130, 80), 0), continuing: true)
+    try await settle(probe)
+    var frame = [base]
+    probe.apply(to: &frame)
+    XCTAssertEqual(probe.proposals.count, 1)
+    XCTAssertTrue(try XCTUnwrap(probe.proposals.first).subtract)
+    XCTAssertEqual(frame[0].pixels[80*256 + 127].w, 0)
+    XCTAssertGreaterThan(base.pixels[80*256 + 127].w, 0)
+    XCTAssertEqual(frame[0].pixels[80*256 + 180], base.pixels[80*256 + 180])
   }
 
   @MainActor

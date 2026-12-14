@@ -3,12 +3,38 @@ import Foundation
 import simd
 
 /// One local probe per volume. Neither the session snapshot nor its command history
-/// ever contains a preview. The compositor only reads the immutable overlay below.
+/// ever contains a preview. The compositor reads the overlay and tool tip under a lock.
 @MainActor
 public final class TF2DProbe: ObservableObject {
   public typealias Sample = @MainActor (SIMD3<Float>, Int) async -> SIMD2<Float>?
   package enum Mode { case off, preview, eyedropper, wand, arc }
   package enum PickStatus { case idle, loading, background, unavailable }
+  public enum SpatialMode: Sendable { case projected, direct }
+
+  /// The tip follows the hand even outside the data. A miss must never
+  /// turn into a sample on the nearest face of the volume.
+  public struct SpatialTip: Sendable {
+    public let worldPosition: SIMD3<Float>
+    public let samplePosition: SIMD3<Float>?
+
+    public init?(pinch: SIMD3<Float>, worldFromVolume: simd_float4x4) {
+      let local = worldFromVolume.inverse * SIMD4<Float>(pinch, 1)
+      guard abs(local.w) > 0.000001 else { return nil }
+      let point = simd_make_float3(local) / local.w + 0.5
+      guard point.x.isFinite, point.y.isFinite, point.z.isFinite else { return nil }
+      worldPosition = pinch
+      samplePosition = point.min() >= 0 && point.max() <= 1 ? point : nil
+    }
+
+    public init?(projected: SIMD3<Float>, worldFromVolume: simd_float4x4) {
+      guard (0...1).contains(projected.x), (0...1).contains(projected.y),
+            (0...1).contains(projected.z) else { return nil }
+      let world = worldFromVolume * SIMD4<Float>(projected - 0.5, 1)
+      guard abs(world.w) > 0.000001 else { return nil }
+      worldPosition = simd_make_float3(world) / world.w
+      samplePosition = projected
+    }
+  }
 
   private final class RenderState: @unchecked Sendable {
     private struct Overlay {
@@ -21,15 +47,25 @@ public final class TF2DProbe: ObservableObject {
     static let empty = TransferFunction2D([])
     private let lock = NSLock()
     private var overlay: Overlay?
-    private var picking = false
+    private var picking: SpatialMode?
+    private var tip: SpatialTip?
 
-    var isPicking: Bool { lock.withLock { picking } }
+    var activeSpatialMode: SpatialMode? { lock.withLock { picking } }
+    var spatialTip: SpatialTip? { lock.withLock { tip } }
 
-    fileprivate func reset(picking: Bool) {
+    func setTip(_ tip: SpatialTip?) {
+      lock.withLock { self.tip = tip }
+    }
+
+    func setPicking(_ mode: SpatialMode?) {
       lock.withLock {
-        self.picking = picking
-        overlay = nil
+        picking = mode
+        tip = nil
       }
+    }
+
+    func clearOverlay() {
+      lock.withLock { overlay = nil }
     }
 
     func publish(_ table: TransferFunction2D, revision: UInt64, channel: Int, isolated: Bool) {
@@ -48,22 +84,35 @@ public final class TF2DProbe: ObservableObject {
   }
 
   nonisolated private let renderState = RenderState()
-  public nonisolated var isPicking: Bool { renderState.isPicking }
+  public nonisolated var isPicking: Bool { activeSpatialMode != nil }
+  public nonisolated var activeSpatialMode: SpatialMode? { renderState.activeSpatialMode }
+  public nonisolated var spatialTip: SpatialTip? { renderState.spatialTip }
 
   public nonisolated func apply(to tables: inout [TransferFunction2D]) {
     renderState.apply(to: &tables)
   }
 
   @Published package private(set) var mode: Mode = .off
+  @Published package var spatialMode: SpatialMode = .projected {
+    didSet {
+      guard mode == .eyedropper, spatialMode != oldValue else { return }
+      lastPosition = nil
+      renderState.setPicking(spatialMode)
+    }
+  }
   @Published package private(set) var point: SIMD2<Float>?
   @Published package private(set) var status: PickStatus = .idle
   @Published package var radius: Float = 0.035
   @Published package var thickness: Float = 5 / 255
-  @Published package private(set) var region: TF2DPrimitive?
+  @Published package private(set) var proposals: [TF2DPrimitive] = []
+  package var region: TF2DPrimitive? { proposals.first { !$0.subtract } }
   package var arc: TF2DPrimitive? { mode == .arc ? region : nil }
   @Published package private(set) var fitting = false
   @Published package private(set) var samples: [SIMD2<Float>] = []
-  @Published package var erasingSamples = false
+  @Published package private(set) var exclusions: [SIMD2<Float>] = []
+  @Published package var erasingSamples = false {
+    didSet { lastPosition = nil }
+  }
   @Published package var tolerance: Float = 0.45
   @Published package var isolated = false
   private var pinned = false
@@ -87,10 +136,11 @@ public final class TF2DProbe: ObservableObject {
     read?.cancel()
     read = nil
     positions.removeAll()
-    lastPosition = nil
+    endSpatialPick()
     if !samples.isEmpty { samples = [] }
+    if !exclusions.isEmpty { exclusions = [] }
     if erasingSamples { erasingSamples = false }
-    renderState.reset(picking: mode == .eyedropper)
+    renderState.clearOverlay()
     pinned = false
     if point != nil { point = nil }
     if status != .idle { status = .idle }
@@ -102,7 +152,7 @@ public final class TF2DProbe: ObservableObject {
     wand = nil
     sample = nil
     sampleBase = nil
-    renderState.reset(picking: false)
+    renderState.setPicking(nil)
     if mode != .off { mode = .off }
   }
 
@@ -121,7 +171,7 @@ public final class TF2DProbe: ObservableObject {
     self.channel = channel
     self.sample = sample
     self.mode = mode
-    renderState.reset(picking: mode == .eyedropper)
+    if mode == .eyedropper { renderState.setPicking(spatialMode) }
   }
 
   package func preview(at location: SIMD2<Float>?, in tf: TransferFunction2D, pin: Bool) {
@@ -153,9 +203,9 @@ public final class TF2DProbe: ObservableObject {
   package func refresh(in tf: TransferFunction2D) {
     if mode == .eyedropper {
       sampleBase = tf
-      if samples.isEmpty {
+      if samples.isEmpty && exclusions.isEmpty {
         clearSearch()
-        renderState.reset(picking: true)
+        renderState.clearOverlay()
       } else {
         scheduleSearch(in: tf)
       }
@@ -165,14 +215,14 @@ public final class TF2DProbe: ObservableObject {
       guard anchor != nil else {
         clearSearch()
         point = nil
-        renderState.reset(picking: false)
+        renderState.clearOverlay()
         return
       }
       scheduleSearch(in: tf)
       return
     }
     guard mode == .preview else { return }
-    guard let ellipse else { renderState.reset(picking: false); return }
+    guard let ellipse else { renderState.clearOverlay(); return }
     let table = TransferFunction2D(previewOf: isolated ? RenderState.empty : tf, region: ellipse)
     renderState.publish(table, revision: tf.revision, channel: channel, isolated: isolated)
   }
@@ -184,10 +234,10 @@ public final class TF2DProbe: ObservableObject {
     accept = nil
     anchor = nil
     if fitting { fitting = false }
-    if region != nil { region = nil }
+    if !proposals.isEmpty { proposals = [] }
   }
 
-  /// One fit in flight, plus the latest input. Preview and commit use the same polygon.
+  /// One fit in flight, plus the latest input. Preview and commit use the same shapes.
   private func scheduleSearch(in tf: TransferFunction2D) {
     pending = tf
     guard search == nil else { return }
@@ -198,21 +248,29 @@ public final class TF2DProbe: ObservableObject {
         pending = nil
         let target = anchor
         let picking = mode == .eyedropper, solo = isolated && !picking
-        let worker = Task.detached(priority: .userInitiated) { [finder, wand, thickness, tolerance, samples, radius] in
+        let worker = Task.detached(priority: .userInitiated) { [finder, wand, thickness, tolerance, samples, exclusions, radius] in
+          if picking {
+            var shapes = [TF2DPrimitive]()
+            if let band = TF2DRegion.stroke(samples, radius: radius) { shapes.append(band) }
+            shapes += TF2DRegion.cutouts(exclusions, radius: radius)
+            let fits = base.primitives.count + shapes.count <= TransferFunction2D.maximumPrimitives
+            let table = fits && !shapes.isEmpty ? TransferFunction2D(base.primitives, preview: shapes) : nil
+            return (shapes, table)
+          }
           let shape: TF2DPrimitive?
           if let target, let finder {
             shape = finder.fit(through: target, thickness: thickness)
           } else if let target, let wand {
             shape = wand.select(at: target, tolerance: tolerance)
           } else {
-            shape = TF2DRegion.stroke(samples, radius: radius)
+            shape = nil
           }
           let table = shape.map {
-            TransferFunction2D(previewOf: solo ? RenderState.empty : base, region: $0, preserveOpacity: picking)
+            TransferFunction2D(previewOf: solo ? RenderState.empty : base, region: $0)
           }
-          return (shape, table)
+          return (shape.map { [$0] } ?? [], table)
         }
-        let (shape, table) = await withTaskCancellationHandler {
+        let (shapes, table) = await withTaskCancellationHandler {
           await worker.value
         } onCancel: { worker.cancel() }
         guard !Task.isCancelled else { return }
@@ -220,11 +278,11 @@ public final class TF2DProbe: ObservableObject {
           continue
         }
         if !picking { point = target }
-        region = shape
+        proposals = shapes
         if let table {
           renderState.publish(table, revision: base.revision, channel: channel, isolated: solo)
         } else {
-          renderState.reset(picking: picking)
+          renderState.clearOverlay()
         }
       }
       search = nil
@@ -242,6 +300,17 @@ public final class TF2DProbe: ObservableObject {
     let diameter = mode == .arc ? arc?.thickness ?? thickness : 2 * radius
     return TF2DPrimitive(shape: .ellipse, center: point, size: SIMD2(repeating: diameter),
                          color: SIMD3(0, 0.9, 1))
+  }
+
+  public func pickSpatial(_ tip: SpatialTip?, mode: SpatialMode, continuing: Bool) {
+    guard self.mode == .eyedropper, spatialMode == mode else { return }
+    renderState.setTip(tip)
+    pick(at: tip?.samplePosition, continuing: continuing)
+  }
+
+  public func endSpatialPick() {
+    renderState.setTip(nil)
+    lastPosition = nil
   }
 
   /// Keep reads in stroke order. If a streamed brick is slow, thin out only
@@ -271,12 +340,16 @@ public final class TF2DProbe: ObservableObject {
           if positions.isEmpty { status = .unavailable }
           continue
         }
-        point = result
+        if point != result { point = result }
         if input.erase {
-          samples.removeAll { distance_squared($0, result) <= radius * radius }
-        } else if !samples.contains(result) {
+          guard !exclusions.contains(result) else { continue }
+          if !samples.isEmpty { samples.removeAll { distance_squared($0, result) <= radius * radius } }
+          exclusions.append(result)
+        } else {
+          guard !samples.contains(result) else { continue }
+          if !exclusions.isEmpty { exclusions.removeAll { distance_squared($0, result) <= radius * radius } }
           samples.append(result)
-        } else { continue }
+        }
         if let sampleBase { refresh(in: sampleBase) }
       }
       guard !Task.isCancelled else { return }

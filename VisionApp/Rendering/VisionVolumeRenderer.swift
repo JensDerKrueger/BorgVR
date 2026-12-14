@@ -2030,6 +2030,7 @@ extension VisionVolumeRenderer {
         headPosition: lastHeadPosition, physicalExtentMeters: borgData.getMetadata().physicalExtentMeters,
         pendingProjectionCaptureMarkerIDs: immersiveInteraction.pendingStrokeProjectionCaptureMarkerIDs(),
         brushPreviewMarkers: immersiveInteraction.volumeBrushContext.previewMarkers(),
+        eyedropperTip: frameState.renderMode.is2D ? session.tf2DProbe.spatialTip : nil,
         stylusPreviewPoint: spatialStylusPreviewPoint,
         stylusMeasurementPreviewMarkers: spatialStylusMeasurementPreviewMarkers,
         controllerModePreviewMarkers: spatialControllerModePreviewMarkers,

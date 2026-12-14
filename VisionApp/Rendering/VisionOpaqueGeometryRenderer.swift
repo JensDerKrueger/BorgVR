@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import CompositorServices
 import Metal
 import RealityKit
@@ -17,6 +18,7 @@ final class VisionOpaqueGeometryRenderer {
     let physicalExtentMeters: SIMD3<Float>
     let pendingProjectionCaptureMarkerIDs: Set<UUID>
     let brushPreviewMarkers: [VolumeMarker]
+    let eyedropperTip: TF2DProbe.SpatialTip?
     let stylusPreviewPoint: VolumeMarkerPoint?
     let stylusMeasurementPreviewMarkers: [VolumeMarker]
     let controllerModePreviewMarkers: [VolumeMarker]
@@ -511,6 +513,7 @@ final class VisionOpaqueGeometryRenderer {
         || frame.snapshot.settings.showDatasetBoundingBox
         || !screenViewMarkers.isEmpty || !screenViews.labels.isEmpty
         || !previewMeshInstances.isEmpty
+        || (!suppressLocalToolWidgets && frame.eyedropperTip != nil)
         || (!suppressLocalToolWidgets && frame.stylusPreviewPoint != nil)
         || !remoteToolPreviews.isEmpty
         || (!suppressLocalToolWidgets && !frame.controllerSamples.isEmpty)
@@ -594,13 +597,8 @@ final class VisionOpaqueGeometryRenderer {
       )
     }
 
-    func drawSphere(_ point: VolumeMarkerPoint, color: SIMD4<Float>) {
-      let markerVolumePosition = simd_make_float3(
-        frame.volumeScale * SIMD4<Float>(point.position - SIMD3<Float>(repeating: 0.5), 1.0)
-      )
-      var modelMatrix =
-        frame.modelMatrix * Transform(translation: markerVolumePosition).matrix
-        * Transform(scale: SIMD3<Float>(repeating: point.radius)).matrix
+    func drawSphere(matrix: simd_float4x4, color: SIMD4<Float>) {
+      var modelMatrix = matrix
       renderEncoder.setVertexBuffer(
         markerSphereBuffer,
         offset: 0,
@@ -620,9 +618,18 @@ final class VisionOpaqueGeometryRenderer {
       )
     }
 
-    func drawControllerPointer(_ sample: BorgSpatialInputSample) {
-      let color = SIMD4<Float>(0.62, 0.65, 0.7, 1)
-      var pointerMatrix = sample.aimTransform
+    func drawSphere(_ point: VolumeMarkerPoint, color: SIMD4<Float>) {
+      let markerVolumePosition = simd_make_float3(
+        frame.volumeScale * SIMD4<Float>(point.position - SIMD3<Float>(repeating: 0.5), 1.0)
+      )
+      let matrix =
+        frame.modelMatrix * Transform(translation: markerVolumePosition).matrix
+        * Transform(scale: SIMD3<Float>(repeating: point.radius)).matrix
+      drawSphere(matrix: matrix, color: color)
+    }
+
+    func drawCone(matrix: simd_float4x4, color: SIMD4<Float>) {
+      var pointerMatrix = matrix
       renderEncoder.setVertexBuffer(
         spatialControllerPointerBuffer,
         offset: 0,
@@ -644,26 +651,35 @@ final class VisionOpaqueGeometryRenderer {
         vertexStart: 0,
         vertexCount: spatialControllerPointerVertexCount
       )
+    }
 
-      var bodyMatrix =
+    func drawControllerPointer(_ sample: BorgSpatialInputSample) {
+      let color = SIMD4<Float>(0.62, 0.65, 0.7, 1)
+      drawCone(matrix: sample.aimTransform, color: color)
+      let bodyMatrix =
         sample.aimTransform * Transform(translation: SIMD3<Float>(0, 0, 0.055)).matrix
         * Transform(scale: SIMD3<Float>(repeating: 0.015)).matrix
-      renderEncoder.setVertexBuffer(
-        markerSphereBuffer,
-        offset: 0,
-        index: VertexBufferIndex.meshPositions.rawValue
-      )
-      renderEncoder.setVertexBuffer(markerSphereNormalBuffer, offset: 0, index: 24)
-      renderEncoder.setVertexBytes(
-        &bodyMatrix,
-        length: MemoryLayout<simd_float4x4>.stride,
-        index: 21
-      )
-      renderEncoder.drawPrimitives(
-        type: .triangle,
-        vertexStart: 0,
-        vertexCount: markerSphereVertexCount
-      )
+      drawSphere(matrix: bodyMatrix, color: color)
+    }
+
+    func drawEyedropper(_ tip: TF2DProbe.SpatialTip) {
+      // Reuse the controller meshes in world space. Only the handle faces
+      // the viewer; the tip stays at the exact sample, independent of zoom.
+      let axis = simd_normalize(simd_make_float3(frame.originFromDevice * SIMD4<Float>(0.7, 1, 0.85, 0)))
+      let size = simd_clamp(simd_distance(frame.headPosition, tip.worldPosition), 0.55, 1.6)
+      let pose = Transform(scale: SIMD3(repeating: size),
+                           rotation: simd_quatf(from: SIMD3(0, 0, 1), to: axis),
+                           translation: tip.worldPosition).matrix
+      let accent: SIMD4<Float> = tip.samplePosition == nil ? [1, 0.35, 0.03, 1] : [0.02, 0.95, 1, 1]
+      func part(_ z: Float, radius: Float, length: Float, color: SIMD4<Float>) {
+        let local = Transform(scale: [radius, radius, length / 2], rotation: .init(.identity),
+                              translation: [0, 0, z])
+        drawSphere(matrix: pose * local.matrix, color: color)
+      }
+      drawCone(matrix: pose * Transform(scale: [0.42, 0.42, 1]).matrix, color: [0.8, 0.94, 1, 1])
+      part(0.055, radius: 0.010, length: 0.006, color: accent)
+      part(0.069, radius: 0.008, length: 0.032, color: [0.06, 0.23, 0.42, 1])
+      part(0, radius: 0.0025, length: 0.005, color: accent)
     }
 
     func drawTube(for marker: VolumeMarker, color: SIMD4<Float>) {
@@ -740,6 +756,7 @@ final class VisionOpaqueGeometryRenderer {
         )
         renderEncoder.setRenderPipelineState(pipelineStateVolumeMarker)
         drawMarkerGeometry(toolWidgetMarkers, groupName: "Tool Mode Glyphs")
+        if let tip = frame.eyedropperTip { drawEyedropper(tip) }
         if frame.stylusMeasurementPreviewMarkers.isEmpty,
           let spatialStylusPreviewPoint = frame.stylusPreviewPoint
         {

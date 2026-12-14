@@ -159,13 +159,15 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
     return try encoder.encode(self)
   }
 
-  package init(_ primitives: [TF2DPrimitive]) {
+  // Preview additions use exactly the same blending, cutouts and brick
+  // visibility as an accepted edit, without changing the saved primitives.
+  package init(_ primitives: [TF2DPrimitive], preview: [TF2DPrimitive] = []) {
     self.primitives = primitives
     revision = UInt64.random(in: (1 << 63)...UInt64.max)
     let n = Self.resolution
     var cells = [TF2DCell](repeating: TF2DCell(), count: n * n)
     withUnsafeTemporaryAllocation(of: TF2DSample.self, capacity: n * n) { samples in
-      for shape in primitives where shape.visible && shape.opacity > 0 {
+      for shape in primitives + preview where shape.visible && shape.opacity > 0 {
         let count = shape.rasterize(into: samples)
         let paint = TF2DPaint(color: shape.color, endColor: shape.endColor, softness: shape.softness,
                               opacity: shape.opacity, gradient: shape.gradient, subtract: shape.subtract)
@@ -185,16 +187,13 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
   }
 
   /// Render-only overlay. Touch only the probed region, not all the primitives.
-  init(previewOf base: TransferFunction2D, region: TF2DPrimitive, preserveOpacity: Bool = false) {
+  init(previewOf base: TransferFunction2D, region: TF2DPrimitive) {
     primitives = base.primitives
     revision = UInt64.random(in: (1 << 63)...UInt64.max)
     var lut = base.pixels
     var projected = base.projection
     Self.rasterize(region) { i, _ in
-      // While sampling, changing opacity would change the next depth hit.
-      if preserveOpacity && lut[i].w == 0 { return }
-      lut[i] = SIMD4(0, 230, 255, preserveOpacity ? lut[i].w : 255)
-      if preserveOpacity { return }
+      lut[i] = SIMD4(0, 230, 255, 255)
       let x = i % Self.resolution
       // Keep bilinear neighbours eligible for scalar and subbrick skipping.
       for j in max(0, x-1)...min(Self.resolution-1, x+1) { projected[j].w = 255 }

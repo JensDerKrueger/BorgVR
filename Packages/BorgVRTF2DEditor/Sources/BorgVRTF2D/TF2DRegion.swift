@@ -1,8 +1,8 @@
 import Foundation
 import simd
 
-/// Selections are temporary masks on the histogram grid. Only their editable
-/// outer contour is stored, using the same polygon format as hand-drawn shapes.
+/// Selections are temporary masks on the histogram grid. Their contours
+/// use the same editable polygon format as hand-drawn shapes.
 enum TF2DRegion {
   private static let n = TransferFunction2D.resolution
   private static let scale = Float(n - 1)
@@ -44,25 +44,61 @@ enum TF2DRegion {
       guard density[seed] > 0 else { return nil }
       let threshold = density[seed] * (1 - simd_clamp(tolerance, 0, 1))
       var mask = [Bool](repeating: false, count: density.count)
-      var queue = [seed]
-      mask[seed] = true
-      func visit(_ i: Int) {
-        guard !mask[i], density[i] > 0, density[i] >= threshold else { return }
-        mask[i] = true
-        queue.append(i)
-      }
-      var index = 0
-      while index < queue.count {
-        if index % 256 == 0 && Task.isCancelled { return nil }
-        let i = queue[index]
-        if i % n > 0 { visit(i - 1) }
-        if i % n < n - 1 { visit(i + 1) }
-        if i >= n { visit(i - n) }
-        if i < density.count - n { visit(i + n) }
-        index += 1
-      }
+      _ = flood(from: seed, into: &mask) { density[$0] > 0 && density[$0] >= threshold }
+      guard !Task.isCancelled else { return nil }
       return polygon(mask)
     }
+  }
+
+  private static func flood(from seed: Int, into mask: inout [Bool], accepts: (Int) -> Bool) -> [Int] {
+    var queue = [seed]
+    mask[seed] = true
+    func visit(_ i: Int) {
+      guard !mask[i], accepts(i) else { return }
+      mask[i] = true
+      queue.append(i)
+    }
+    var index = 0
+    while index < queue.count {
+      if index % 256 == 0 && Task.isCancelled { break }
+      let i = queue[index]
+      if i % n > 0 { visit(i - 1) }
+      if i % n < n - 1 { visit(i + 1) }
+      if i >= n { visit(i - n) }
+      if i < mask.count - n { visit(i + n) }
+      index += 1
+    }
+    return queue
+  }
+
+  /// Never interpolate between unrelated exclusions: removing two values
+  /// must not erase everything between them. Merge overlapping stamps only.
+  static func cutouts(_ points: [Point], radius: Float) -> [TF2DPrimitive] {
+    guard !points.isEmpty else { return [] }
+    var remaining = [Bool](repeating: false, count: n*n)
+    let r = max(1, Int((radius * scale).rounded()))
+    for point in points {
+      let i = bin(point), x = i % n, y = i / n
+      for row in max(0, y-r)...min(n-1, y+r) {
+        let w = Int(sqrt(Float(r*r - (row-y)*(row-y))))
+        for col in max(0, x-w)...min(n-1, x+w) { remaining[row*n + col] = true }
+      }
+    }
+    var component = [Bool](repeating: false, count: n*n)
+    var result: [TF2DPrimitive] = []
+    for seed in remaining.indices where remaining[seed] {
+      let cells = flood(from: seed, into: &component) { remaining[$0] }
+      guard !Task.isCancelled else { return [] }
+      if var shape = polygon(component, startingAt: seed) {
+        shape.subtract = true
+        shape.opacity = 1
+        result.append(shape)
+        // Keep one over the limit so the editor can reject an oversized selection.
+        if result.count > TransferFunction2D.maximumPrimitives { break }
+      }
+      for i in cells { remaining[i] = false; component[i] = false }
+    }
+    return result
   }
 
   /// Follow the sample cloud along its longer axis. The envelope keeps curved
@@ -112,8 +148,8 @@ enum TF2DRegion {
     return polygon(mask)
   }
 
-  private static func polygon(_ mask: [Bool]) -> TF2DPrimitive? {
-    guard let first = mask.firstIndex(of: true) else { return nil }
+  private static func polygon(_ mask: [Bool], startingAt seed: Int? = nil) -> TF2DPrimitive? {
+    guard let first = seed ?? mask.firstIndex(of: true) else { return nil }
     // Walk cell edges counterclockwise, keeping the filled side on the left.
     // The first occupied row is necessarily on the exterior, not a hole.
     typealias Vertex = SIMD2<Int>

@@ -348,7 +348,10 @@ struct RenderView: View {
         .simultaneousGesture(zoomGesture)
         .simultaneousGesture(doubleTapInteractionGesture)
         .simultaneousGesture(markerTapGesture)
-        .modifier(TF2DScreenInteraction(probe: session.tf2DProbe) { screen in
+        .modifier(TF2DScreenInteraction(probe: session.tf2DProbe, strokeChanged: { active in
+          if active { appModel.beginProjectedStrokeHandler?() }
+          else { appModel.endProjectedStrokeHandler?() }
+        }) { screen in
           appModel.projectedVolumePositionHandler?(screen, nil)
         })
         .ignoresSafeArea()

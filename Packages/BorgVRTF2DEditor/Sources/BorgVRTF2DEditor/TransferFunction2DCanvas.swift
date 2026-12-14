@@ -134,7 +134,7 @@ struct TransferFunction2DCanvas: View {
   let panning: Bool
   let probeMode: TF2DProbe.Mode
   let probeRegion: TF2DPrimitive?
-  let proposal: TF2DPrimitive?
+  let proposals: [TF2DPrimitive]
   let samples: [SIMD2<Float>]
   let erasingSamples: Bool
   let preview: (SIMD2<Float>?, Bool) -> Void
@@ -187,13 +187,14 @@ struct TransferFunction2DCanvas: View {
         if probeMode == .off, let selected = shapes.first(where: { $0.visible && $0.id == selection }) {
           outline(selected, in: plot, selected: true, context: &context)
         }
-        if let shape = proposal, shape.shape == .polygon || shape.shape == .arc {
+        for shape in proposals where shape.shape == .polygon || shape.shape == .arc {
           var path = Path()
           let contour = shape.arc?.outline() ?? shape.vertices
           path.addLines(contour.map { plot.screen(shape.world($0)) })
           path.closeSubpath()
-          context.fill(path, with: .color(.cyan.opacity(0.35)))
-          context.stroke(path, with: .color(.cyan), lineWidth: 1.3)
+          let tint: Color = shape.subtract ? .orange : .cyan
+          context.fill(path, with: .color(tint.opacity(0.35)))
+          context.stroke(path, with: .color(tint), lineWidth: 1.3)
         }
         if !samples.isEmpty {
           var dots = Path()

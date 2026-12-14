@@ -78,7 +78,7 @@ final class VolumeInteractionDepthSnapshot {
   private let frozenDepthValues: [Float]?
   private let textureToClip: [simd_float4x4]
   private let worldToClip: [simd_float4x4]
-  private let worldFromVolume: simd_float4x4?
+  let worldFromVolume: simd_float4x4?
   private let headPosition: SIMD3<Float>?
   private let rasterizationRateMap: MTLRasterizationRateMap?
 

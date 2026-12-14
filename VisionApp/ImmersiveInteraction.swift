@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import CompositorServices
 import Spatial
 import SwiftUI
@@ -22,7 +23,12 @@ class ImmersiveInteraction {
   ) -> Void
   private let volumeInteractionDepthLock = NSLock()
   private var volumeInteractionDepthSnapshot: VolumeInteractionDepthSnapshot?
-  private var probeStroke: (target: SIMD3<Float>, hand: SIMD3<Float>)?
+  private enum ProbeStroke {
+    case projected(target: SIMD3<Float>, hand: SIMD3<Float>, depth: VolumeInteractionDepthSnapshot)
+    case direct
+  }
+  private var probeStroke: ProbeStroke?
+  private var controllerProbeDepth: VolumeInteractionDepthSnapshot?
   private var frozenStrokeInteractionDepthSnapshot: VolumeInteractionDepthSnapshot?
   private var pendingStrokeProjectionFreezeTokens: Set<UUID> = []
   private var activeStrokeProjectionFreezeTokens: Set<UUID> = []
@@ -2770,6 +2776,10 @@ class ImmersiveInteraction {
 
     let deltaTime = Float(timestamp - (lastSpatialAccessoryAdjustmentTime ?? timestamp))
     lastSpatialAccessoryAdjustmentTime = timestamp
+    let probeMode = session.tf2DProbe.activeSpatialMode
+    if probeMode != .projected || !controllers.contains(where: { $0.primaryPressed }) {
+      controllerProbeDepth = nil
+    }
     for sample in controllers {
       if spatialAccessoryActions.isEmpty {
         let hit = transferFunctionPanelInteractionState.hitTest(
@@ -2780,10 +2790,19 @@ class ImmersiveInteraction {
         transferFunctionPanelInteractionState.updateHitUV(hit)
       }
       let wasPressed = spatialAccessoryPrimaryStates[sample.id] ?? false
-      if session.tf2DProbe.isPicking {
+      if let mode = probeMode {
         if sample.primaryPressed {
-          let target = probeTarget(origin: sample.aimOrigin, direction: sample.aimDirection, datasetInfo: datasetInfo)
-          pickVolume(toward: target, continuing: wasPressed)
+          let target = mode == .direct ? sample.aimOrigin
+            : probeTarget(origin: sample.aimOrigin, direction: sample.aimDirection, datasetInfo: datasetInfo)
+          if mode == .projected, target != nil, controllerProbeDepth == nil {
+            controllerProbeDepth = probeDepthSnapshot?.frozenCopy()
+          }
+          let tip = probeTip(mode: mode, target: target, datasetInfo: datasetInfo, depth: controllerProbeDepth)
+          // Controllers already render their own physical pointer.
+          Task { @MainActor [session] in
+            guard session.tf2DProbe.activeSpatialMode == mode else { return }
+            session.tf2DProbe.pick(at: tip?.samplePosition, continuing: wasPressed)
+          }
         }
         spatialAccessoryPrimaryStates[sample.id] = sample.primaryPressed
         continue
@@ -3164,10 +3183,68 @@ class ImmersiveInteraction {
     return transformPoint(markerVolumeMatrix(for: info), entry - 0.5)
   }
 
-  private func pickVolume(toward target: SIMD3<Float>?, continuing: Bool) {
-    let snapshot = volumeInteractionDepthLock.withLock { volumeInteractionDepthSnapshot }
-    let hit = target.flatMap { snapshot?.normalizedVolumePosition(projectingToward: $0) }
-    Task { @MainActor [session] in session.tf2DProbe.pick(at: hit, continuing: continuing) }
+  private var probeDepthSnapshot: VolumeInteractionDepthSnapshot? {
+    volumeInteractionDepthLock.withLock { volumeInteractionDepthSnapshot }
+  }
+
+  private func probeTip(mode: TF2DProbe.SpatialMode, target: SIMD3<Float>?,
+                        datasetInfo: RuntimeAppModel.DatasetInfo?,
+                        depth: VolumeInteractionDepthSnapshot?) -> TF2DProbe.SpatialTip? {
+    guard let target, let datasetInfo else { return nil }
+    let snapshot = depth ?? probeDepthSnapshot
+    // Use the rendered transform, including auto-rotation. Direct sampling does
+    // not require any depth hit or even a completed frame.
+    let matrix = snapshot?.worldFromVolume ?? markerVolumeMatrix(for: datasetInfo)
+    switch mode {
+    case .direct:
+      return .init(pinch: target, worldFromVolume: matrix)
+    case .projected:
+      guard let hit = snapshot?.normalizedVolumePosition(projectingToward: target) else { return nil }
+      return .init(projected: hit, worldFromVolume: matrix)
+    }
+  }
+
+  private func handleProbe(_ events: SpatialEventCollection, mode: TF2DProbe.SpatialMode,
+                           datasetInfo: RuntimeAppModel.DatasetInfo?) {
+    guard events.count == 1, let event = events.first, event.phase == .active else {
+      probeStroke = nil
+      Task { @MainActor [session] in session.tf2DProbe.endSpatialPick() }
+      return
+    }
+    let hand = inputWorldPosition(from: event)
+    let target: SIMD3<Float>?
+    let continuing: Bool
+    var depth: VolumeInteractionDepthSnapshot?
+    switch (mode, probeStroke) {
+    case (.direct, .direct):
+      target = hand
+      continuing = true
+    case (.direct, _):
+      target = hand
+      continuing = false
+      probeStroke = .direct
+    case (.projected, .projected(let anchor, let start, let initialDepth)):
+      target = hand.map { anchor + ($0 - start) }
+      depth = initialDepth
+      continuing = true
+    case (.projected, _):
+      // The initial gaze ray anchors a pinch. Subsequent samples follow hand motion.
+      target = ray(from: event).flatMap {
+        probeTarget(origin: $0.origin, direction: $0.direction, datasetInfo: datasetInfo)
+      }
+      continuing = false
+      probeStroke = nil
+      // The preview changes opacity. Never let it move the next sample
+      // onto a different structure while the same pinch is still held.
+      if let target, let hand, let frozen = probeDepthSnapshot?.frozenCopy() {
+        depth = frozen
+        probeStroke = .projected(target: target, hand: hand, depth: frozen)
+      }
+    }
+    let tip = probeTip(mode: mode, target: target, datasetInfo: datasetInfo, depth: depth)
+    Task { @MainActor [session] in
+      session.tf2DProbe.pickSpatial(tip, mode: mode, continuing: continuing)
+    }
   }
 
   func handleSpatialEvents(_ events: SpatialEventCollection,
@@ -3176,20 +3253,8 @@ class ImmersiveInteraction {
                            datasetInfo: RuntimeAppModel.DatasetInfo?,
                            toggleChannel: @escaping @MainActor (Int) -> Void) {
     guard spatialAccessoryActions.isEmpty, activeSpatialStylusID == nil else { return }
-    if session.tf2DProbe.isPicking {
-      guard let event = events.first, event.phase == .active else {
-        probeStroke = nil
-        return
-      }
-      // The initial gaze ray anchors a pinch. Subsequent samples follow hand motion.
-      let hand = inputWorldPosition(from: event)
-      if let probeStroke, let hand {
-        pickVolume(toward: probeStroke.target + (hand - probeStroke.hand), continuing: true)
-      } else if let ray = ray(from: event) {
-        let target = probeTarget(origin: ray.origin, direction: ray.direction, datasetInfo: datasetInfo)
-        if let target, let hand { probeStroke = (target, hand) }
-        pickVolume(toward: target, continuing: false)
-      }
+    if let mode = session.tf2DProbe.activeSpatialMode {
+      handleProbe(events, mode: mode, datasetInfo: datasetInfo)
       return
     }
     probeStroke = nil

@@ -37,6 +37,30 @@ final class TF2DEditHistoryTests: XCTestCase {
   }
 
   @MainActor
+  func testPipetteBandAndCutoutsShareOneUndoStep() async throws {
+    let history = TF2DEditHistory()
+    let channel = Channel()
+    let start = channel.tf
+    history.synchronize(start)
+    let band = try XCTUnwrap(TF2DRegion.stroke([[0.1, 0.3], [0.9, 0.3]], radius: 0.05))
+    let cuts = TF2DRegion.cutouts([[0.3, 0.3], [0.7, 0.3]], radius: 0.05)
+    XCTAssertEqual(cuts.count, 2)
+    let additions = [band] + cuts
+    let preview = TransferFunction2D(start.primitives, preview: additions)
+    history.apply(start.primitives + additions, selecting: band.id, to: channel.binding)
+    history.finish(channel.binding)
+    XCTAssertTrue(channel.tf.pixels == preview.pixels)
+    history.undo(channel.binding)
+    history.finish(channel.binding)
+    XCTAssertEqual(channel.tf, start)
+    XCTAssertFalse(history.canUndo)
+    history.redo(channel.binding)
+    history.finish(channel.binding)
+    XCTAssertEqual(channel.tf.primitives, start.primitives + additions)
+    XCTAssertEqual(history.selection, band.id)
+  }
+
+  @MainActor
   func testOneStepPerDragEvenWhenIntermediateTablesHaveBeenPublished() async throws {
     let history = TF2DEditHistory()
     let channel = Channel()

@@ -286,7 +286,7 @@ private struct TF2DChannelEditor: View {
         TransferFunction2DCanvas(function: function,
           histogram: histogramImage, intensity: intensity, viewport: $viewport,
           selection: $history.selection, polygon: $polygon, panning: panning,
-          probeMode: probe.mode, probeRegion: probe.ellipse, proposal: probe.region,
+          probeMode: probe.mode, probeRegion: probe.ellipse, proposals: probe.proposals,
           samples: probe.samples, erasingSamples: probe.erasingSamples,
           preview: { probe.preview(at: $0, in: function, pin: $1) }, acceptArc: acceptArc,
           adjustSelection: { delta in
@@ -313,13 +313,15 @@ private struct TF2DChannelEditor: View {
   private var probeControls: some View {
     HStack(spacing: 8) {
       Group {
-        if probe.mode == .wand {
+        if selectionTooLarge {
+          Text("Too many primitives")
+        } else if probe.mode == .wand {
           if probe.point != nil && probe.region == nil && !probe.fitting { Text("Empty bin") }
           else { Text("Tolerance") }
-        } else if probe.mode == .eyedropper && !probe.samples.isEmpty {
+        } else if probe.mode == .eyedropper && (!probe.samples.isEmpty || !probe.exclusions.isEmpty) {
           HStack(spacing: 4) {
             Image(systemName: "eyedropper")
-            Text(probe.samples.count, format: .number).monospacedDigit()
+            Text(probe.samples.count + probe.exclusions.count, format: .number).monospacedDigit()
             if probe.status == .loading {
               ProgressView().controlSize(.small)
             } else if probe.status == .unavailable {
@@ -348,6 +350,17 @@ private struct TF2DChannelEditor: View {
       }
       .font(.caption).lineLimit(1).minimumScaleFactor(0.75)
       Spacer(minLength: 0)
+#if os(visionOS)
+      if probe.mode == .eyedropper {
+        Picker("Sampling position", selection: $probe.spatialMode) {
+          Text("Projection").tag(TF2DProbe.SpatialMode.projected)
+          Text("3D position").tag(TF2DProbe.SpatialMode.direct)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+      }
+#endif
       if probe.mode == .wand {
         Slider(value: $probe.tolerance, in: 0...1) { Text("Tolerance") }
           .labelsHidden().frame(minWidth: 60, maxWidth: 230)
@@ -363,10 +376,6 @@ private struct TF2DChannelEditor: View {
         Image(systemName: "circle.dotted").foregroundStyle(.secondary)
         Slider(value: $probe.radius, in: (1 / 255)...0.2) { Text("Radius") }
           .labelsHidden().frame(minWidth: 60, maxWidth: 180)
-        if probe.mode == .eyedropper {
-          Toggle(isOn: $probe.erasingSamples) { Image(systemName: "eraser") }
-            .toggleStyle(.button).accessibilityLabel("Remove samples").help("Remove samples")
-        }
       }
       if probe.mode == .preview || probe.mode == .arc || probe.mode == .wand {
         Toggle(isOn: $probe.isolated) { Image(systemName: "circle.lefthalf.filled") }
@@ -399,11 +408,19 @@ private struct TF2DChannelEditor: View {
   }
 
   private var selectingRegion: Bool { probe.mode == .wand || probe.mode == .eyedropper }
+  private var selectionTooLarge: Bool {
+    selectingRegion && primitives.count + probe.proposals.count > TransferFunction2D.maximumPrimitives
+  }
+  private var canAcceptSelection: Bool {
+    !probe.proposals.isEmpty && !probe.fitting && probe.status != .loading && !selectionTooLarge
+  }
 
   private func acceptSelection() {
-    guard let shape = probe.region, !probe.fitting, probe.status != .loading, !full else { return }
+    guard canAcceptSelection else { return }
+    let additions = probe.proposals
     probe.stop()
-    append(shape)
+    history.apply(primitives + additions, selecting: additions.first?.id, to: $function)
+    panning = false
   }
 
   private func tool(_ title: LocalizedStringKey, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -434,9 +451,18 @@ private struct TF2DChannelEditor: View {
           } else {
             if selectingRegion {
               tool("Accept selection", "checkmark", action: acceptSelection)
-                .disabled(full || probe.region == nil || probe.fitting || probe.status == .loading)
+                .disabled(!canAcceptSelection)
               tool("Clear selection", "arrow.counterclockwise") { probe.clearSelection() }
               tool("Cancel", "xmark") { probe.stop() }
+              if probe.mode == .eyedropper {
+                Picker("Volume eyedropper", selection: $probe.erasingSamples) {
+                  Text("Add").tag(false)
+                  Text("Remove").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+              }
             } else {
               tool("Undo", "arrow.uturn.backward") {
                 probe.stop()

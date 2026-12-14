@@ -65,7 +65,10 @@ struct RenderView: View {
         onPointerHover: updateVolumeBrushHover(_:),
         tracksPointerHover: appModel.interactionMode == .volumeEditing
       )
-        .modifier(TF2DScreenInteraction(probe: session.tf2DProbe) { screen in
+        .modifier(TF2DScreenInteraction(probe: session.tf2DProbe, strokeChanged: { active in
+          if active { appModel.beginProjectedStrokeHandler?() }
+          else { appModel.endProjectedStrokeHandler?() }
+        }) { screen in
           appModel.projectedVolumePositionHandler?(screen, nil)
         })
         .ignoresSafeArea()

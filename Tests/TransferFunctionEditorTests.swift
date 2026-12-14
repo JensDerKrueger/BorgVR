@@ -223,8 +223,11 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
   private func testProbeSurface() async throws {
     let probe = TF2DProbe()
     let volume = NSView()
+    var strokeEvents: [Bool] = []
     let surface = TestVolumeSurface(view: volume)
-      .modifier(TF2DScreenInteraction(probe: probe) { SIMD3($0, 0.4) })
+      .modifier(TF2DScreenInteraction(probe: probe, strokeChanged: { strokeEvents.append($0) }) {
+        SIMD3($0, 0.4)
+      })
       .frame(width: 320, height: 200)
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
                       styleMask: [.titled], backing: .buffered, defer: false)
@@ -267,8 +270,21 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
           let shape = probe.region, probe.samples.allSatisfy({ shape.inset(shape.local($0)) >= 0 }) else {
       throw EditorTestFailure(message: "Drag samples were not included in the proposed primitive")
     }
+    guard strokeEvents == [true],
+          let up = NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 3, clickCount: 1, pressure: 0) else {
+      throw EditorTestFailure(message: "Pipette did not hold one depth snapshot for the stroke")
+    }
+    target?.mouseUp(with: up)
+    guard strokeEvents == [true, false] else {
+      throw EditorTestFailure(message: "Depth snapshot still held after mouse up")
+    }
+    target?.mouseDown(with: event)
     probe.stop()
-    try await waitUntil("Normal click not restored") { hit() === volume }
+    try await waitUntil("Depth snapshot or normal click not restored after stopping the pipette") {
+      hit() === volume && strokeEvents == [true, false, true, false]
+    }
   }
 
   private func testRapidChanges() async throws {
@@ -310,7 +326,7 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
       let canvas = TransferFunction2DCanvas(function: TransferFunction2D([box]),
         histogram: nil, intensity: 0, viewport: .constant(TF2DViewport()),
         selection: .constant(box.id), polygon: .constant(nil), panning: false,
-        probeMode: .off, probeRegion: nil, proposal: nil, samples: [], erasingSamples: false,
+        probeMode: .off, probeRegion: nil, proposals: [], samples: [], erasingSamples: false,
         preview: { _, _ in }, acceptArc: {}, adjustSelection: { _ in },
         editingChanged: { _ in }, change: { _ in })
         .frame(width: 256, height: 256)

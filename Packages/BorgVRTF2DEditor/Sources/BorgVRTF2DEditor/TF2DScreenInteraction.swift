@@ -6,6 +6,7 @@ import SwiftUI
 /// The platform supplies its existing depth picker in normalized, y-up coordinates.
 public struct TF2DScreenInteraction: ViewModifier {
   let probe: TF2DProbe
+  let strokeChanged: (Bool) -> Void
   let project: (SIMD2<Float>) -> SIMD3<Float>?
   @State private var picking = false
 #if os(iOS)
@@ -13,8 +14,10 @@ public struct TF2DScreenInteraction: ViewModifier {
   @State private var previous: CGPoint?
 #endif
 
-  public init(probe: TF2DProbe, project: @escaping (SIMD2<Float>) -> SIMD3<Float>?) {
+  public init(probe: TF2DProbe, strokeChanged: @escaping (Bool) -> Void = { _ in },
+              project: @escaping (SIMD2<Float>) -> SIMD3<Float>?) {
     self.probe = probe
+    self.strokeChanged = strokeChanged
     self.project = project
   }
 
@@ -24,7 +27,9 @@ public struct TF2DScreenInteraction: ViewModifier {
       .overlay {
         if picking {
 #if os(macOS)
-          TF2DPickSurface { screen, continuing in probe.pick(at: project(screen), continuing: continuing) }
+          TF2DPickSurface(strokeChanged: strokeChanged) { screen, continuing in
+            probe.pick(at: project(screen), continuing: continuing)
+          }
 #else
           GeometryReader { geo in
             Color.clear.contentShape(Rectangle())
@@ -36,49 +41,70 @@ public struct TF2DScreenInteraction: ViewModifier {
                         CGRect(origin: .zero, size: geo.size).contains(p) else { return }
                   if let previous, hypot(previous.x - p.x, previous.y - p.y) < 3 { return }
                   let screen = SIMD2(Float(p.x / geo.size.width), 1 - Float(p.y / geo.size.height))
+                  if previous == nil { strokeChanged(true) }
                   probe.pick(at: project(screen), continuing: previous != nil)
                   previous = p
                 })
-              .onChange(of: dragging) { if !dragging { previous = nil } }
-              .onDisappear { previous = nil }
+              .onChange(of: dragging) { if !dragging { endStroke() } }
+              .onDisappear { endStroke() }
           }
 #endif
         }
       }
       .onReceive(probe.$mode) { picking = $0 == .eyedropper }
   }
+
+#if os(iOS)
+  private func endStroke() {
+    if previous != nil { strokeChanged(false) }
+    previous = nil
+  }
+#endif
 }
 
 #if os(macOS)
 /// A detached editor may be the key window when the user clicks the volume.
 private struct TF2DPickSurface: NSViewRepresentable {
+  let strokeChanged: (Bool) -> Void
   let pick: (SIMD2<Float>, Bool) -> Void
 
   final class Surface: NSView {
+    var strokeChanged: ((Bool) -> Void)?
     var pick: ((SIMD2<Float>, Bool) -> Void)?
     private var previous: CGPoint?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
 
     override func mouseDown(with event: NSEvent) {
-      previous = nil
+      endStroke()
       sample(event)
     }
 
     override func mouseDragged(with event: NSEvent) { sample(event) }
+    override func mouseUp(with event: NSEvent) { endStroke() }
+
+    func endStroke() {
+      if previous != nil { strokeChanged?(false) }
+      previous = nil
+    }
 
     private func sample(_ event: NSEvent) {
       guard bounds.width > 0, bounds.height > 0 else { return }
       let p = convert(event.locationInWindow, from: nil)
       guard bounds.contains(p) else { return }
       if let previous, hypot(previous.x - p.x, previous.y - p.y) < 3 { return }
+      if previous == nil { strokeChanged?(true) }
       pick?(SIMD2(Float(p.x / bounds.width), Float(p.y / bounds.height)), previous != nil)
       previous = p
     }
   }
 
   func makeNSView(context: Context) -> Surface { Surface() }
-  func updateNSView(_ view: Surface, context: Context) { view.pick = pick }
+  func updateNSView(_ view: Surface, context: Context) {
+    view.strokeChanged = strokeChanged
+    view.pick = pick
+  }
+  static func dismantleNSView(_ view: Surface, coordinator: ()) { view.endStroke() }
 }
 #elseif os(iOS)
 /// A large system sheet would obscure the volume or consume the pick. Keep the
