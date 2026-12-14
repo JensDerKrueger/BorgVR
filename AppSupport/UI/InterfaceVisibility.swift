@@ -45,10 +45,11 @@ struct InterfaceVisibility: Equatable {
     }
   }
 
-  static let allRenderModes = 31
+  static let defaultRenderModes = 0b00111 // 1D, 1D with lighting, isovalue
+  static let allRenderModes = 0b11111
   static let allInteractions = 127
   static let allPanels = 31
-  var renderModes = allRenderModes
+  var renderModes = defaultRenderModes
   var interactions = allInteractions
   var panels = allPanels
   var showsResets = true

@@ -22,7 +22,7 @@ private enum SettingsArchiveTests {
       "screenFieldOfView": 45.0, "parallelProjection": false,
       "showDatasetBoundingBox": false,
       "foveationSamplingStrength": 1.0,
-      "uiRenderModes": 31, "uiInteractionModes": 127, "uiPanelButtons": 31,
+      "uiRenderModes": InterfaceVisibility.defaultRenderModes, "uiInteractionModes": 127, "uiPanelButtons": 31,
       "showModeResetButtons": true, "showPanelButtons": true, "showPerformanceButton": true,
       "sampleJitter": false, "atlasCompression": 0, "alphaEpsilon": 0.0, "subbrickSkipping": true, "opacityAdaptiveSampling": true, "atlasSizeMB": 512, "mcpAccessToken": "token",
       "webServerCertificateData": Data([1, 2, 3]), "oversamplingMode": "dynamic"
@@ -117,6 +117,9 @@ private enum SettingsArchiveTests {
     try reject(["foveationSamplingStrength": -0.1])
     try reject(["foveationSamplingStrength": 4.1])
     try reject(["foveationSamplingStrength": true])
+    try store.apply(store.prepareImport(data(["uiRenderModes": 31])))
+    let enabledModes = try exported(false)
+    try expect(enabledModes["uiRenderModes"] as? Int == 31, "Import lost explicitly enabled 2D modes")
     try store.apply(store.prepareImport(data(["uiRenderModes": 4, "uiInteractionModes": 32,
       "uiPanelButtons": 0, "showModeResetButtons": false, "showPanelButtons": false,
       "showPerformanceButton": false])))
@@ -170,7 +173,7 @@ private enum SettingsArchiveTests {
     let automationBackup = try store.export(includeCredentials: true)
     defaults.set("keep-this-token", forKey: "mcpAccessToken")
     try store.resetForAutomation()
-    try expect(defaults.integer(forKey: "uiRenderModes") == 31 && defaults.integer(forKey: "uiInteractionModes") == 127 &&
+    try expect(defaults.integer(forKey: "uiRenderModes") == 7 && defaults.integer(forKey: "uiInteractionModes") == 127 &&
       defaults.integer(forKey: "uiPanelButtons") == 31 && defaults.bool(forKey: "showPanelButtons"),
       "Settings reset did not restore interface visibility")
     try expect(defaults.double(forKey: "foveationSamplingStrength") == 1,
@@ -204,9 +207,13 @@ private enum SettingsArchiveTests {
   }
 
   static func verifyInterfaceVisibility() throws {
-    let all = InterfaceVisibility()
-    try expect(all.renderModeIDs == [0, 1, 2, 3, 4] && all.interactionModes.count == 7 &&
-      all.hasPanels && all.showsResets, "Default interface unexpectedly hides controls")
+    var all = InterfaceVisibility()
+    try expect(all.renderModeIDs == [0, 1, 2] && !all.isCustomized && all.interactionModes.count == 7 &&
+      all.hasPanels && all.showsResets, "Only 2D rendering modes should be hidden by default")
+    all.setRenderMode(3, enabled: true)
+    try expect(all.renderModeIDs == [0, 1, 2, 3], "Enabling 2D must not enable 2D lighting")
+    all.setRenderMode(4, enabled: true)
+    try expect(all.renderModeIDs == [0, 1, 2, 3, 4], "Both 2D modes must remain available")
     for mask in 1...31 {
       let original = InterfaceVisibility(renderModes: mask)
       for active in all.renderModeIDs {

@@ -99,7 +99,7 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
     "requestLowResLOD": true,
     "stopOnMiss": false,
     "showProfiling": false,
-    "uiRenderModes": InterfaceVisibility.allRenderModes,
+    "uiRenderModes": InterfaceVisibility.defaultRenderModes,
     "uiInteractionModes": InterfaceVisibility.allInteractions,
     "uiPanelButtons": InterfaceVisibility.allPanels,
     "showModeResetButtons": true,
@@ -286,7 +286,7 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   @AppStorage("stopOnMiss") var stopOnMiss: Bool = StoredAppModel.bool("stopOnMiss")
   /// Whether the Profiling Button should be displayed
   @AppStorage("showProfiling") var showProfiling: Bool = StoredAppModel.bool("showProfiling")
-  @AppStorage("uiRenderModes") var uiRenderModes: Int = InterfaceVisibility.allRenderModes
+  @AppStorage("uiRenderModes") var uiRenderModes: Int = InterfaceVisibility.defaultRenderModes
   @AppStorage("uiInteractionModes") var uiInteractionModes: Int = InterfaceVisibility.allInteractions
   @AppStorage("uiPanelButtons") var uiPanelButtons: Int = InterfaceVisibility.allPanels
   @AppStorage("showModeResetButtons") var showModeResetButtons: Bool = true

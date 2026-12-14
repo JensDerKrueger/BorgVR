@@ -1,10 +1,12 @@
 import SwiftUI
 
 public struct VoiceKnowledgeButton: View {
-  @ObservedObject var agent: VoiceAgentController
+  @ObservedObject private var settings: VoiceAgentSettings
+  private let agent: VoiceAgentController
   let iconOnly: Bool
 
   public init(agent: VoiceAgentController, iconOnly: Bool = false) {
+    _settings = ObservedObject(wrappedValue: agent.settings)
     self.agent = agent
     self.iconOnly = iconOnly
   }
@@ -15,6 +17,10 @@ public struct VoiceKnowledgeButton: View {
   #endif
 
   public var body: some View {
+    if settings.enabled { button }
+  }
+
+  private var button: some View {
     Button {
       #if os(iOS)
       presented = true

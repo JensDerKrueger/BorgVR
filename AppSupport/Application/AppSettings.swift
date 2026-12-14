@@ -154,7 +154,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
     "showBrickVisualization": false,
     "showLogButton": false,
     "showPerformanceButton": true,
-    "uiRenderModes": InterfaceVisibility.allRenderModes,
+    "uiRenderModes": InterfaceVisibility.defaultRenderModes,
     "uiInteractionModes": InterfaceVisibility.allInteractions,
     "uiPanelButtons": InterfaceVisibility.allPanels,
     "showModeResetButtons": true,
@@ -243,7 +243,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
   var showBrickVisualization: Bool = AppSettings.bool("showBrickVisualization")
   @AppStorage("showLogButton") var showLogButton: Bool = AppSettings.bool("showLogButton")
   @AppStorage("showPerformanceButton") var showPerformanceButton: Bool = true
-  @AppStorage("uiRenderModes") var uiRenderModes: Int = InterfaceVisibility.allRenderModes
+  @AppStorage("uiRenderModes") var uiRenderModes: Int = InterfaceVisibility.defaultRenderModes
   @AppStorage("uiInteractionModes") var uiInteractionModes: Int = InterfaceVisibility.allInteractions
   @AppStorage("uiPanelButtons") var uiPanelButtons: Int = InterfaceVisibility.allPanels
   @AppStorage("showModeResetButtons") var showModeResetButtons: Bool = true
