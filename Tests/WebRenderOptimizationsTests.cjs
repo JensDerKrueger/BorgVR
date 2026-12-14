@@ -14,6 +14,22 @@ function bluePixelCount(png) {
   return count;
 }
 
+async function checkModeViewports(page) {
+  const canvas = page.locator("#render-canvas");
+  const labels = page.locator("#measurement-label-overlay");
+  const toggle = page.locator("#controls-collapse-button");
+  const expanded = await canvas.boundingBox();
+  for (const mode of ["tf", "tf-lighting", "iso", "tf2d-lighting", "tf2d"]) {
+    await page.locator(`[data-render-mode="${mode}"]`).click();
+    assert.deepEqual(await canvas.boundingBox(), expanded, `${mode} moved or resized the volume`);
+    assert.deepEqual(await labels.boundingBox(), expanded, `${mode} misaligned measurement labels`);
+  }
+  await toggle.click();
+  assert.deepEqual(await canvas.boundingBox(), await page.locator(".viewer-panel").boundingBox());
+  await toggle.click();
+  assert.deepEqual(await canvas.boundingBox(), expanded, "Reopening the controls changed the viewport");
+}
+
 async function main() {
   const root = path.resolve(__dirname, "../web");
   const volume = Buffer.alloc(32 ** 3);
@@ -472,6 +488,7 @@ async function main() {
     await page.locator('[data-render-mode="tf2d"]').click();
     await page.locator("#tf2d-intensity").waitFor();
     assert.equal(histogramRequests, 1);
+    await checkModeViewports(page);
     const originalURL = page.url();
     const inspector = page.locator("#tf2d-readout");
     const volumeCanvas = page.locator("#render-canvas");
@@ -664,7 +681,7 @@ async function main() {
     const tfActions = page.locator(".tf-action-row");
     assert.ok(await tfActions.evaluate(element => element.scrollWidth <= element.clientWidth), "TF file controls overflow on mobile");
     await tfActions.screenshot({ path: path.join(screenshots, "mobile-tf-actions.png") });
-    await page.locator('[data-render-mode="tf2d"]').click();
+    await checkModeViewports(page);
     await page.locator("#tf2d-arc").click();
     await page.locator("#tf2d-canvas").scrollIntoViewIfNeeded();
     const mobileView = await page.locator("#render-canvas").boundingBox();

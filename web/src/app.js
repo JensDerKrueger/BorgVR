@@ -1838,7 +1838,6 @@ function drawTransferFunctionEditor() {
     return;
   }
   const twoD = renderer.is2D;
-  renderControls.classList.toggle("editing-2d", twoD && !renderer.colorMode);
   document.querySelector("#tf2d").hidden = !twoD;
   transferEditorCanvas.hidden = twoD;
   document.querySelector("#tf-editor .tf-channel-row").hidden = twoD;

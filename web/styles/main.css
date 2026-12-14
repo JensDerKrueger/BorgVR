@@ -189,6 +189,8 @@ p {
 .viewer-panel {
   position: relative;
   container-type: size;
+  --controls-width: min(410px, 44cqw);
+  --controls-height: 54cqh;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -591,11 +593,12 @@ p {
   max-height: calc(100% - 28px);
   overflow: auto;
   grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   left: 14px;
   bottom: 14px;
   z-index: 3;
   display: grid;
-  width: min(440px, calc(100% - 28px));
+  width: var(--controls-width);
   gap: 8px;
   padding: 10px;
   border: 1px solid rgba(190, 249, 255, 0.18);
@@ -620,6 +623,13 @@ p {
   grid-template-columns: minmax(0, 1fr) 36px;
   gap: 8px;
   align-items: stretch;
+}
+
+.render-controls:not(.collapsed) .render-controls-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #08151c;
 }
 
 .render-controls.collapsed .render-controls-top {
@@ -1283,11 +1293,6 @@ p {
     right: 14px;
   }
 
-  .render-controls {
-    max-height: min(62vh, calc(100% - 28px));
-    overflow: auto;
-  }
-
   .render-controls.collapsed {
     overflow: visible;
   }
@@ -1322,34 +1327,18 @@ p {
     display: none;
   }
 
-  .render-controls {
-    width: min(380px, calc(100% - 28px));
-    max-height: 54vh;
-  }
-
   .segmented-control button {
     min-height: 34px;
   }
 }
 
-/* Keep the whole subject visible while editing the 2D function. Measurements
-   are projected into the same viewport as the WebGPU canvas. */
-.viewer-panel:has(.render-controls.editing-2d:not(.collapsed):not([hidden])) {
+/* Reserve the same viewport for every mode, independent of editor height.
+   Measurements are projected into the same rectangle as the WebGPU canvas. */
+.viewer-panel:has(.render-controls:not(.collapsed):not([hidden])) {
   background: #0d2136;
 }
-.render-controls.editing-2d:not(.collapsed) {
-  grid-auto-rows: max-content;
-  width: min(410px, 44cqw);
-  max-height: calc(100% - 28px);
-}
-.render-controls.editing-2d:not(.collapsed) .render-controls-top {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: #08151c;
-}
-.viewer-panel:has(.render-controls.editing-2d:not(.collapsed):not([hidden])) :is(#render-canvas, .measurement-label-overlay) {
-  --available: calc(100cqw - min(410px, 44cqw) - 24px);
+.viewer-panel:has(.render-controls:not(.collapsed):not([hidden])) :is(#render-canvas, .measurement-label-overlay) {
+  --available: calc(100cqw - var(--controls-width) - 24px);
   position: absolute;
   inset: 50% 0 auto auto;
   transform: translateY(-50%);
@@ -1357,12 +1346,12 @@ p {
   height: min(100%, var(--available));
 }
 @container (width < 720px) {
-  .render-controls.editing-2d:not(.collapsed) {
+  .render-controls:not(.collapsed) {
     width: calc(100% - 28px);
-    max-height: 54cqh;
+    max-height: var(--controls-height);
   }
-  .viewer-panel:has(.render-controls.editing-2d:not(.collapsed):not([hidden])) :is(#render-canvas, .measurement-label-overlay) {
-    --available: calc(46cqh - 22px);
+  .viewer-panel:has(.render-controls:not(.collapsed):not([hidden])) :is(#render-canvas, .measurement-label-overlay) {
+    --available: calc(100cqh - var(--controls-height) - 22px);
     top: calc(var(--available) / 2);
     width: 100%;
     height: min(100cqw, var(--available));
