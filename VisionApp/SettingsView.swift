@@ -199,6 +199,15 @@ struct SettingsView: View {
           if selectedSettingsPage == .interaction {
         Form {
           settingsIntroSection("settings_description_interaction")
+          Section(header: Text("settings_hand_display").bold()) {
+            Picker("settings_hand_display", selection: session.settingsBinding($storedAppModel.handDisplay)) {
+              Text("settings_hand_mesh").tag(HandDisplayMode.mesh)
+              Text(verbatim: "visionOS").tag(HandDisplayMode.system)
+              Text("settings_hand_hidden").tag(HandDisplayMode.hidden)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+          }
           Section(header: Text("settings_section_markers").bold()) {
             Toggle(isOn: session.settingsBinding($storedAppModel.quickMarker)) {
               HStack(spacing: 8) {
@@ -243,14 +252,6 @@ struct SettingsView: View {
               )
             }
             .disabled(!storedAppModel.quickMarker)
-
-            Toggle(
-              "settings_toggle_show_hands_accessories",
-              isOn: session.settingsBinding($storedAppModel.showHandsAndAccessories)
-            )
-            Text("settings_show_hands_accessories_description")
-              .font(.footnote)
-              .foregroundStyle(.secondary)
 
             ColorPicker(
               "settings_marker_default_color",

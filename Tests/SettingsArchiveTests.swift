@@ -20,7 +20,7 @@ private enum SettingsArchiveTests {
     let store = BorgVRSettingsStore(defaultValues: [
       "brickSize": 64, "brickOverlap": 2, "oversampling": 2.0, "importColorCompression": 0,
       "screenFieldOfView": 45.0, "parallelProjection": false,
-      "showDatasetBoundingBox": false,
+      "showDatasetBoundingBox": false, "showHandMeshes": true,
       "foveationSamplingStrength": 1.0,
       "uiRenderModes": InterfaceVisibility.defaultRenderModes, "uiInteractionModes": 127, "uiPanelButtons": 31,
       "showModeResetButtons": true, "showPanelButtons": true, "showPerformanceButton": true,
@@ -65,6 +65,12 @@ private enum SettingsArchiveTests {
     let full = try exported(true)
     let recording = try store.exportForRecording()
     let recordingValues = (try JSONSerialization.jsonObject(with: recording) as! [String: Any])["settings"] as! [String: Any]
+    try expect(clean["showHandMeshes"] as? Bool == true && recordingValues["showHandMeshes"] == nil,
+      "Hand mesh preference belongs in settings only, not GSC recordings")
+    do {
+      try store.importRecording(data(["showHandMeshes": true]))
+      throw Failure.failed("A recording was allowed to enable hand tracking")
+    } catch is BorgVRSettingsArchiveError {}
     try expect(recordingValues["oversampling"] != nil && recordingValues["serverPassword"] == nil &&
       recordingValues["mcpAccessToken"] == nil && recordingValues["webServerCertificateData"] == nil &&
       recordingValues["zzFailure"] == nil, "Recording leaked private or unclassified settings")

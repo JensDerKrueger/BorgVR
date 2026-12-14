@@ -414,7 +414,8 @@ struct VisionApp: App {
         VisionVolumeRendererBootstrap.run(layerRenderer: layerRenderer,
                                session: session)
       }
-      .upperLimbVisibility(storedAppModel.showHandsAndAccessories ? .visible : .hidden)
+      .upperLimbVisibility(storedAppModel.handDisplay.usesSystemHands(
+        trackingActive: runtimeAppModel.handTrackingActive) ? .visible : .hidden)
     }
     .immersionStyle(selection: .constant(runtimeAppModel.mixedImmersionStyle ? .mixed : .full), in: runtimeAppModel.mixedImmersionStyle ? .mixed : .full)
     .persistentSystemOverlays(.hidden)

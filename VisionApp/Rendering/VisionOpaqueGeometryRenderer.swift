@@ -18,6 +18,7 @@ final class VisionOpaqueGeometryRenderer {
     let physicalExtentMeters: SIMD3<Float>
     let pendingProjectionCaptureMarkerIDs: Set<UUID>
     let brushPreviewMarkers: [VolumeMarker]
+    let hands: [VisionHandPose]
     let eyedropperTip: TF2DProbe.SpatialTip?
     let stylusPreviewPoint: VolumeMarkerPoint?
     let stylusMeasurementPreviewMarkers: [VolumeMarker]
@@ -65,6 +66,8 @@ final class VisionOpaqueGeometryRenderer {
   let markerSphereNormalBuffer: MTLBuffer
   /// The number of vertices in the marker sphere buffer.
   let markerSphereVertexCount: Int
+  private let handRenderer = VisionHandMeshRenderer()
+  private let mixedImmersion: Bool
   /// A tapered pointer rendered at each tracked spatial controller's aim pose.
   let spatialControllerPointerBuffer: MTLBuffer
   let spatialControllerPointerNormalBuffer: MTLBuffer
@@ -92,6 +95,7 @@ final class VisionOpaqueGeometryRenderer {
 
   init(
     device: MTLDevice, layerRenderer: LayerRenderer,
+    mixedImmersion: Bool,
     pipelineStateVolumeMarker: MTLRenderPipelineState,
     pipelineStateSceneMesh: MTLRenderPipelineState,
     pipelineStateMeasurementLine: MTLRenderPipelineState,
@@ -103,6 +107,7 @@ final class VisionOpaqueGeometryRenderer {
   ) {
     self.device = device
     self.layerRenderer = layerRenderer
+    self.mixedImmersion = mixedImmersion
     self.pipelineStateVolumeMarker = pipelineStateVolumeMarker
     self.pipelineStateSceneMesh = pipelineStateSceneMesh
     self.pipelineStateMeasurementLine = pipelineStateMeasurementLine
@@ -480,6 +485,7 @@ final class VisionOpaqueGeometryRenderer {
 
   private func drawOpaqueGeometry(
     frame: Frame,
+    hands: VisionHandMeshRenderer.Batch,
     _ renderEncoder: MTLRenderCommandEncoder,
     drawable: LayerRenderer.Drawable
   ) -> [ScreenViewLabelDescriptor] {
@@ -513,6 +519,7 @@ final class VisionOpaqueGeometryRenderer {
         || frame.snapshot.settings.showDatasetBoundingBox
         || !screenViewMarkers.isEmpty || !screenViews.labels.isEmpty
         || !previewMeshInstances.isEmpty
+        || !hands.isEmpty
         || (!suppressLocalToolWidgets && frame.eyedropperTip != nil)
         || (!suppressLocalToolWidgets && frame.stylusPreviewPoint != nil)
         || !remoteToolPreviews.isEmpty
@@ -563,6 +570,7 @@ final class VisionOpaqueGeometryRenderer {
       }
     }
     bindMarkerViewData()
+    handRenderer.draw(hands, encoder: renderEncoder)
 
     let physicalExtent = frame.physicalExtentMeters
     let datasetMaximumExtentMeters = max(
@@ -1358,7 +1366,10 @@ final class VisionOpaqueGeometryRenderer {
       renderEncoder.setVertexAmplificationCount(viewports.count, viewMappings: &viewMappings)
     }
 
-    let measurementLabels = drawOpaqueGeometry(frame: frame, renderEncoder, drawable: drawable)
+    let hands = handRenderer.prepare(
+      frame.hands, modelMatrix: frame.modelMatrix, extent: frame.boundingBoxExtent,
+      mixedImmersion: mixedImmersion)
+    let measurementLabels = drawOpaqueGeometry(frame: frame, hands: hands, renderEncoder, drawable: drawable)
 
     renderEncoder.popDebugGroup()
     renderEncoder.endEncoding()

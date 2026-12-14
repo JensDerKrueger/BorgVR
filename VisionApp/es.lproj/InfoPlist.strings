@@ -1,2 +1,3 @@
 "NSAccessoryTrackingUsageDescription" = "BorgVR rastrea los controladores espaciales y lápices conectados para que pueda interactuar con volúmenes y crear marcadores.";
+"NSHandsTrackingUsageDescription" = "BorgVR muestra sus manos en 3D cerca del volumen. Los participantes de SharePlay también ven sus movimientos si se activa el uso compartido de las posiciones de las manos.";
 "NSLocalNetworkUsageDescription" = "BorgVR utiliza la red local para cargar conjuntos de datos desde otros dispositivos y servidores BorgVR y, si se activa el uso compartido, ponerlos a disposición de los colaboradores y del renderizador WebGPU.";

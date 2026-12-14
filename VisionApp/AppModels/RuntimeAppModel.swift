@@ -153,6 +153,17 @@ class RuntimeAppModel {
 
   /// A flag indicating if mixed immersion style is enabled.
   var mixedImmersionStyle: Bool = true
+  private(set) var handTrackingActive = false
+
+  func setHandTrackingActive(_ active: Bool, requestID: UUID) {
+    switch datasetSessionState {
+      case .opening(_, let currentID), .rendering(_, let currentID):
+        guard currentID == requestID else { return }
+        handTrackingActive = active
+      default: break
+    }
+  }
+
   /// The maximum number of buffers in the swap chain
   let maxBuffersInFlight = 1
   /// Indicates whether multisampling should be used if available.
@@ -382,6 +393,7 @@ class RuntimeAppModel {
     didSet {
       guard oldValue != datasetSessionState else { return }
       if case .rendering = datasetSessionState {} else {
+        handTrackingActive = false
         mcpRenderBridge.invalidateScreenshot()
 #if !BORGVR_DISABLE_ASSISTANT
         renderPreviewCapture.invalidate()

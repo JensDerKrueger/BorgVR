@@ -35,7 +35,6 @@ enum TransferFunctionDisplayMode: Int {
   case Object = 2
 }
 
-
 // MARK: - StoredAppModel
 
 /**
@@ -112,7 +111,8 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
     "tfMode": TransferFunctionDisplayMode.windowOnly.rawValue,
     "quickMarker": false,
     "quickMarkerDoublePinchInterval": 0.25,
-    "showHandsAndAccessories": false,
+    "showHandsAndAccessories": HandDisplayMode.defaultMode == .system,
+    "showHandMeshes": HandDisplayMode.defaultMode == .mesh,
     "shareSpatialStylusPosition": false,
     "sharePlayDisplayName": "",
     "markerSpawnAtGaze": false,
@@ -310,6 +310,14 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   @AppStorage("quickMarkerDoublePinchInterval") var quickMarkerDoublePinchInterval: Double = StoredAppModel.double("quickMarkerDoublePinchInterval")
   /// Whether visionOS may show the user's hands and tracked accessories in immersive content.
   @AppStorage("showHandsAndAccessories") var showHandsAndAccessories: Bool = StoredAppModel.bool("showHandsAndAccessories")
+  @AppStorage("showHandMeshes") private var showHandMeshes: Bool = StoredAppModel.bool("showHandMeshes")
+  var handDisplay: HandDisplayMode {
+    get { showHandsAndAccessories ? .system : (showHandMeshes ? .mesh : .hidden) }
+    set {
+      showHandsAndAccessories = newValue == .system
+      showHandMeshes = newValue == .mesh
+    }
+  }
   /// Whether SharePlay participants can see the local spatial stylus tip.
   @AppStorage("shareSpatialStylusPosition") var shareSpatialStylusPosition: Bool = StoredAppModel.bool("shareSpatialStylusPosition")
   /// Name shown to the other participants in a SharePlay session.

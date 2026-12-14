@@ -453,8 +453,9 @@
 "settings_quick_marker_double_pinch_window" = "Tiempo de doble pinch";
 "settings_quick_marker_seconds_format" = "%.2f s";
 "settings_marker_default_color" = "Color predeterminado del marcador";
-"settings_toggle_show_hands_accessories" = "Mostrar manos y mandos";
-"settings_show_hands_accessories_description" = "Permite que visionOS muestre tus manos y los mandos rastreados a través del contenido inmersivo.";
+"settings_hand_display" = "Visualización de las manos";
+"settings_hand_mesh" = "Manos 3D";
+"settings_hand_hidden" = "Desactivado";
 "settings_toggle_share_stylus_position" = "Compartir posiciones de herramientas";
 "settings_share_stylus_position_description" = "Muestra las puntas del lápiz espacial y de los mandos rastreados a los demás participantes de SharePlay.";
 "settings_toggle_show_notifications" = "Mostrar notificaciones (requiere permiso)";

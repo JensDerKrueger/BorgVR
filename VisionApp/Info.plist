@@ -41,6 +41,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSHandsTrackingUsageDescription</key>
+	<string>BorgVR tracks your hands to show them in 3D near the volume. SharePlay participants can also see these movements when hand sharing is enabled.</string>
 	<key>GCSupportedGameControllers</key>
 	<array>
 		<dict>

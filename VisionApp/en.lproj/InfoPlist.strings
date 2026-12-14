@@ -1,2 +1,3 @@
 "NSAccessoryTrackingUsageDescription" = "BorgVR tracks connected spatial controllers and styli so you can interact with volumes and create markers.";
+"NSHandsTrackingUsageDescription" = "BorgVR tracks your hands to show them in 3D near the volume. SharePlay participants can also see these movements when hand sharing is enabled.";
 "NSLocalNetworkUsageDescription" = "BorgVR uses the local network to load datasets from other BorgVR devices and servers and, when sharing is enabled, to make datasets available to collaborators and the WebGPU renderer.";

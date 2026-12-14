@@ -109,7 +109,7 @@ struct BorgVRSettingsStore {
     "mcpAllowRemoteConnections", "mcpAccessToken", "mcpServerCertificateData", "mcpServerCertificatePassword",
     "autoloadTF", "autoloadObjects", "autoloadMeasurements", "autoloadRenderState", "sharePlayDisplayName",
     "logLevel", "showNotifications", "hideBuiltInDatasets", "enableVoiceInput", "autostartVoiceInput",
-    "enableVoiceOutput", "shareSpatialStylusPosition", "lastMinute", "dataDirectory", "serversData"
+    "enableVoiceOutput", "showHandMeshes", "shareSpatialStylusPosition", "lastMinute", "dataDirectory", "serversData"
   ]
 
   func exportForRecording() throws -> Data {

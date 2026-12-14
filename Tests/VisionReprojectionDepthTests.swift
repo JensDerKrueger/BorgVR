@@ -256,17 +256,19 @@ private enum VisionReprojectionDepthTests {
         (SIMD4(-1, 0, 0, 0), 0.6),
         (SIMD4(0.65, 0.65, 1, 0), 0)
       ]
-      for (value, markerDepth, overrideBoundingBoxDepth) in cases.flatMap({ value, depth in
-        [false, true].map { (value, depth, $0) }
+      for (value, markerDepth, maskOnly, overrideBoundingBoxDepth) in cases.flatMap({ value, depth in
+        [false, true].flatMap { mask in [false, true].map { (value, depth, mask, $0) } }
       }) {
         let command = queue.makeCommandBuffer()!
-        // A synthetic opaque prepass, like the production renderer's color/depth output.
+        // A distant hand stops the volume ray but supplies no virtual color or compositor depth.
+        let coloredDepth: Float = maskOnly ? 0 : markerDepth
         let opaquePass = MTLRenderPassDescriptor()
         opaquePass.renderTargetArrayLength = 2
         opaquePass.colorAttachments[0].texture = opaqueColor
         opaquePass.colorAttachments[0].loadAction = .clear
         opaquePass.colorAttachments[0].storeAction = .store
-        opaquePass.colorAttachments[0].clearColor = MTLClearColorMake(0, 1, 0, markerDepth > 0 ? 1 : 0)
+        let opacity: Double = coloredDepth > 0 ? 1 : 0
+        opaquePass.colorAttachments[0].clearColor = MTLClearColorMake(0, opacity, 0, opacity)
         opaquePass.depthAttachment.texture = opaqueDepth
         opaquePass.depthAttachment.loadAction = .clear
         opaquePass.depthAttachment.storeAction = .store
@@ -326,7 +328,7 @@ private enum VisionReprojectionDepthTests {
         command.commit(); command.waitUntilCompleted()
         if let error = command.error { throw error }
         let visibleDepth = value.z > 0 ? (value.w > 0 ? value.y : value.x) : 0
-        let expectedDepth: Float = overrideBoundingBoxDepth ? 0.5 : max(visibleDepth, markerDepth)
+        let expectedDepth: Float = overrideBoundingBoxDepth ? 0.5 : max(visibleDepth, coloredDepth)
         for eye in 0..<2 {
           let actualDepth = depthReadback.contents().load(fromByteOffset: eye * 512, as: Float.self)
           var pixel = SIMD4<Float>.zero, pickingDepth: Float = 0
@@ -334,7 +336,9 @@ private enum VisionReprojectionDepthTests {
             from: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, slice: eye)
           interaction.getBytes(&pickingDepth, bytesPerRow: 4, bytesPerImage: 4,
             from: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, slice: eye)
-          let green = markerDepth > 0 ? 1 - value.z : 0
+          let green = coloredDepth > 0 ? 1 - value.z : 0
+          try require(abs(pixel.w - (value.z + green)) < 1e-5,
+            "Passthrough alpha changed during compositing, mask only: \(maskOnly), eye \(eye)")
           try require(abs(actualDepth - expectedDepth) < 1e-5,
             "Incorrect compositor depth: \(value), opaque \(markerDepth), bbox override \(overrideBoundingBoxDepth), depth \(actualDepth), eye \(eye)")
           try require(abs(pixel.x - value.z) < 1e-5 && abs(pixel.y - green) < 1e-5,

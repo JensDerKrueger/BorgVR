@@ -83,6 +83,11 @@ final class BorgARProvider {
   private let spatialAnchorSessionState: SpatialAnchorSessionState
   let session: ARKitSession
   let provider: WorldTrackingProvider
+  // Keep optional hand tracking independent: a failed run stops every provider
+  // in its session, and accessories can be reconfigured while rendering.
+  private let handSession = ARKitSession()
+  private var handProvider: HandTrackingProvider?
+  private var handEventsTask: Task<Void, Never>?
   private var updatesTask: Task<Void, Never>?
   private var sharingAvailabilityTask: Task<Void, Never>?
   private var accessoryConnectionObservers: [NSObjectProtocol] = []
@@ -131,12 +136,14 @@ final class BorgARProvider {
   }
 
   deinit {
+    handEventsTask?.cancel()
     updatesTask?.cancel()
     sharingAvailabilityTask?.cancel()
     accessoryConnectionObservers.forEach(NotificationCenter.default.removeObserver)
     updatesTask = nil
     sharingAvailabilityTask = nil
     accessoryConnectionObservers.removeAll()
+    handSession.stop()
     session.stop()
   }
 
@@ -276,10 +283,40 @@ final class BorgARProvider {
     }
   }
 
+  func handPoses(at timestamp: TimeInterval) -> [VisionHandPose] {
+    stateQueue.sync {
+      guard let handProvider, handProvider.state == .running else { return [] }
+      let hands = handProvider.handAnchors(at: timestamp)
+      return [hands.leftHand, hands.rightHand].compactMap { anchor in
+        guard let anchor, anchor.isTracked, let skeleton = anchor.handSkeleton else { return nil }
+        let originFromAnchor = anchor.originFromAnchorTransform
+        func position(_ joint: HandSkeleton.JointName) -> SIMD3<Float> {
+          let local = skeleton.joint(joint).anchorFromJointTransform.columns.3
+          return simd_make_float3(originFromAnchor * local)
+        }
+        return VisionHandPose(
+          side: anchor.chirality == .left ? .left : .right, wrist: position(.wrist),
+          thumb: .init(position(.thumbKnuckle), position(.thumbIntermediateBase),
+                       position(.thumbIntermediateTip), position(.thumbTip)),
+          index: .init(position(.indexFingerKnuckle), position(.indexFingerIntermediateBase),
+                       position(.indexFingerIntermediateTip), position(.indexFingerTip)),
+          middle: .init(position(.middleFingerKnuckle), position(.middleFingerIntermediateBase),
+                        position(.middleFingerIntermediateTip), position(.middleFingerTip)),
+          ring: .init(position(.ringFingerKnuckle), position(.ringFingerIntermediateBase),
+                      position(.ringFingerIntermediateTip), position(.ringFingerTip)),
+          little: .init(position(.littleFingerKnuckle), position(.littleFingerIntermediateBase),
+                        position(.littleFingerIntermediateTip), position(.littleFingerTip)))
+      }
+    }
+  }
+
   // MARK: - Session
 
   @MainActor
-  public func startARSession() async {
+  public func startARSession(
+    trackHands: Bool,
+    handTrackingChanged: @escaping @MainActor @Sendable (Bool) -> Void
+  ) async {
     stateQueue.sync { worldAnchorState = WorldAnchorState() }
     spatialAnchorSessionState.publishActiveAnchor(id: nil, isShared: false)
     do {
@@ -303,9 +340,38 @@ final class BorgARProvider {
       logger?.error("ARSession failed to start: \(error)")
       fatalError("Failed to initialize ARSession")
     }
+
+    guard trackHands, HandTrackingProvider.isSupported, !Task.isCancelled else { return }
+    let authorization = await handSession.requestAuthorization(for: [.handTracking])
+    guard authorization[.handTracking] == .allowed, !Task.isCancelled else { return }
+    let hands = HandTrackingProvider()
+    do {
+      try await handSession.run([hands])
+      guard !Task.isCancelled else { return }
+      stateQueue.sync { handProvider = hands }
+      handTrackingChanged(hands.state == .running)
+      // The dedicated hand session may pause or lose permission independently of world tracking.
+      handEventsTask = Task { @MainActor [handSession] in
+        for await event in handSession.events {
+          guard !Task.isCancelled else { return }
+          switch event {
+            case .authorizationChanged(.handTracking, let status) where status != .allowed:
+              handTrackingChanged(false)
+              handSession.stop()
+              return
+            case .dataProviderStateChanged(_, let state, _):
+              handTrackingChanged(state == .running)
+            default: break
+          }
+        }
+      }
+    } catch {
+      logger?.warning("Hand tracking unavailable: \(error)")
+    }
   }
 
   public func stopARSession() {
+    handEventsTask?.cancel()
     updatesTask?.cancel()
     sharingAvailabilityTask?.cancel()
     accessoryConnectionObservers.forEach(NotificationCenter.default.removeObserver)
@@ -315,8 +381,10 @@ final class BorgARProvider {
       worldAnchorState = WorldAnchorState()
       trackedSpatialAccessories.removeAll()
       accessoryTrackingProvider = nil
+      handProvider = nil
     }
     spatialAnchorSessionState.publishActiveAnchor(id: nil, isShared: false)
+    handSession.stop()
     session.stop()
   }
 

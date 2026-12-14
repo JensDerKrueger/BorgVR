@@ -260,6 +260,7 @@ final actor VisionVolumeRenderer {
        datasetID: String,
        requestID: UUID,
        initialFrameSnapshot: BorgVRFrameSnapshot,
+       mixedImmersion: Bool,
        transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState,
        immersiveInteraction: ImmersiveInteraction,
        logger: LoggerBase? = nil) throws {
@@ -470,6 +471,7 @@ final actor VisionVolumeRenderer {
 
     self.opaqueGeometryRenderer = VisionOpaqueGeometryRenderer(
       device: device, layerRenderer: layerRenderer,
+      mixedImmersion: mixedImmersion,
       pipelineStateVolumeMarker: pipelineStateVolumeMarker,
       pipelineStateSceneMesh: pipelineStateSceneMesh,
       pipelineStateMeasurementLine: pipelineStateMeasurementLine,
@@ -839,7 +841,10 @@ extension VisionVolumeRenderer {
 
   func initRenderLoop() async {
     initPerformanceTracking()
-    await borgARProvider.startARSession()
+    await borgARProvider.startARSession(trackHands: storedAppModel.handDisplay == .mesh) {
+      [weak runtimeAppModel, datasetRequestID] active in
+      runtimeAppModel?.setHandTrackingActive(active, requestID: datasetRequestID)
+    }
   }
 
   /**
@@ -1756,10 +1761,7 @@ extension VisionVolumeRenderer {
     sharedAppModel.synchronizeMarkers()
   }
 
-  private func updateSpatialAccessoryInteractions(drawable: LayerRenderer.Drawable) {
-    let timestamp = LayerRenderer.Clock.Instant.epoch
-      .duration(to: drawable.frameTiming.trackableAnchorTime)
-      .timeInterval
+  private func updateSpatialAccessoryInteractions(at timestamp: TimeInterval) {
     let samples = borgARProvider.getSpatialInputSamples(atTimestamp: timestamp)
     immersiveInteraction.volumeBrushContext.pruneDevicePreviews(activeIDs: Set(samples.map { $0.id.uuidString }))
     let inputContext = spatialInputContext.snapshot()
@@ -2009,7 +2011,9 @@ extension VisionVolumeRenderer {
     commandBuffer.label = "BorgVR Command Buffer"
 
     self.updateRenderState(drawable: drawable)
-    self.updateSpatialAccessoryInteractions(drawable: drawable)
+    let trackingTime = LayerRenderer.Clock.Instant.epoch
+      .duration(to: drawable.frameTiming.trackableAnchorTime).timeInterval
+    self.updateSpatialAccessoryInteractions(at: trackingTime)
     volumeAtlas.prepareFrame(commandBuffer: commandBuffer)
     do {
       try volumeAtlas.prepareSubbrickSkipping(commandBuffer: commandBuffer,
@@ -2030,6 +2034,7 @@ extension VisionVolumeRenderer {
         headPosition: lastHeadPosition, physicalExtentMeters: borgData.getMetadata().physicalExtentMeters,
         pendingProjectionCaptureMarkerIDs: immersiveInteraction.pendingStrokeProjectionCaptureMarkerIDs(),
         brushPreviewMarkers: immersiveInteraction.volumeBrushContext.previewMarkers(),
+        hands: borgARProvider.handPoses(at: trackingTime),
         eyedropperTip: frameState.renderMode.is2D ? session.tf2DProbe.spatialTip : nil,
         stylusPreviewPoint: spatialStylusPreviewPoint,
         stylusMeasurementPreviewMarkers: spatialStylusMeasurementPreviewMarkers,
@@ -2433,6 +2438,7 @@ extension VisionVolumeRenderer {
     guard case .opening(let activeDataset, let requestID) = runtimeAppModel.datasetSessionState,
           activeDataset.uniqueId == datasetID else { return }
     let initialFrameSnapshot = session.currentFrameSnapshot()
+    let mixedImmersion = runtimeAppModel.mixedImmersionStyle
     runtimeAppModel.renderTask?.cancel()
     runtimeAppModel.renderTask = Task(executorPreference: VisionVolumeRendererTaskExecutor.shared) {
       do {
@@ -2445,6 +2451,7 @@ extension VisionVolumeRenderer {
           datasetID: datasetID,
           requestID: requestID,
           initialFrameSnapshot: initialFrameSnapshot,
+          mixedImmersion: mixedImmersion,
           transferFunctionPanelInteractionState: transferFunctionPanelInteractionState,
           immersiveInteraction: immersiveInteraction,
           logger: logger
