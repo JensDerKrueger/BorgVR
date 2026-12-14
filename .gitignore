@@ -37,6 +37,9 @@ BORGVRServerCPP/src/GeneratedWebAssets.h
 *.vsidx
 *.vcxproj.user
 
+# Local coding instructions
+/AGENTS.md
+
 # Temporary files
 *.tmp
 *.swp
