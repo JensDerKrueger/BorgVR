@@ -39,6 +39,59 @@ final class TF2DArcTests: XCTestCase {
     }
   }
 
+  private func truncatedRidge(where contains: (Int) -> Bool) -> [UInt64] {
+    var counts = [UInt64](repeating: 0, count: 65536)
+    for x in 0..<256 where contains(x) {
+      for y in 0..<60 where abs(distance(SIMD2(Float(x), Float(y)), center) - radius) <= 2 {
+        counts[y * 256 + x] = 100
+      }
+    }
+    return counts
+  }
+
+  func testEndsFollowIndependentChangesToAnAsymmetricRidge() throws {
+    let point = anchor(112)
+    for range in [68...128, 68...171, 96...171] {
+      let counts = truncatedRidge(where: range.contains)
+      let finder = try XCTUnwrap(TF2DArcFinder(counts: counts, channel: 0))
+      let shape = try XCTUnwrap(finder.fit(through: point, thickness: 5 / scale))
+      XCTAssertEqual(shape.inset(shape.local(point)), 1, accuracy: 0.001)
+      XCTAssertEqual(shape.world([0, 0]).x * scale, Float(range.lowerBound), accuracy: 3)
+      XCTAssertEqual(shape.world([1, 0]).x * scale, Float(range.upperBound), accuracy: 3)
+    }
+  }
+
+  func testGapStopsOneEndWhileOtherEndApproachesBaseline() throws {
+    let counts = truncatedRidge { !(75...99).contains($0) }
+    let finder = try XCTUnwrap(TF2DArcFinder(counts: counts, channel: 0))
+    let shape = try XCTUnwrap(finder.fit(through: anchor(120), thickness: 5 / scale))
+    XCTAssertEqual(shape.world([0, 0]).x * scale, 100, accuracy: 3)
+    XCTAssertGreaterThan(shape.inset(shape.local(anchor(188))), 0)
+    XCTAssertLessThan(shape.inset(shape.local(anchor(60))), 0)
+  }
+
+  func testDenseRidgeBeatsSharperSparseRidgeAtCrossing() throws {
+    // Both circles pass through (128, 77). The denser one has a diffuse
+    // background, so a contrast-only fit prefers the other one.
+    for sign: Float in [-1, 1] {
+      let dense = SIMD2<Float>(128 + 36 * sign, 0)
+      let sparse = SIMD2<Float>(128 - 36 * sign, 0)
+      var counts = [UInt64](repeating: 0, count: 65536)
+      for y in 0..<96 {
+        for x in 0..<256 {
+          let p = SIMD2(Float(x), Float(y))
+          let d = abs(distance(p, dense) - radius)
+          if abs(distance(p, sparse) - radius) <= 2 { counts[y * 256 + x] = 100 }
+          if d <= 9 { counts[y * 256 + x] = d <= 2 ? 10_000 : 1_300 }
+        }
+      }
+      let finder = try XCTUnwrap(TF2DArcFinder(counts: counts, channel: 0))
+      let shape = try XCTUnwrap(finder.fit(through: SIMD2(128, 77) / scale, thickness: 5 / scale))
+      XCTAssertGreaterThan(shape.inset(shape.local(SIMD2(dense.x, radius) / scale)), 0)
+      XCTAssertLessThan(shape.inset(shape.local(SIMD2(sparse.x, radius) / scale)), 0)
+    }
+  }
+
   func testMissingFlatAndOutOfBounds() throws {
     XCTAssertNil(TF2DArcFinder(counts: [], channel: 0))
     XCTAssertNil(TF2DArcFinder(counts: histogram(), channel: 1))

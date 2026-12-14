@@ -71,8 +71,10 @@ private extension CGRect {
 }
 
 struct TransferFunction2DCanvas: View {
-  let shapes: [TF2DPrimitive]
-  let colors: CGImage?
+  // The outline and fill must come from the same revision, never a draft
+  // paired with the previous lookup table.
+  let function: TransferFunction2D
+  private var shapes: [TF2DPrimitive] { function.primitives }
   let histogram: CGImage?
   let intensity: Double
   @Binding var viewport: TF2DViewport
@@ -85,6 +87,7 @@ struct TransferFunction2DCanvas: View {
   let preview: (SIMD2<Float>?, Bool) -> Void
   let acceptArc: () -> Void
   let adjustThickness: (Float) -> Void
+  let editingChanged: (Bool) -> Void
   let change: (TF2DPrimitive) -> Void
 
   private enum Drag {
@@ -97,6 +100,7 @@ struct TransferFunction2DCanvas: View {
   }
 
   @State private var drag: Drag?
+  @GestureState private var dragging = false
   private let corners: [SIMD2<Float>] = [[0,0], [1,0], [1,1], [0,1]]
 
   var body: some View {
@@ -109,7 +113,7 @@ struct TransferFunction2DCanvas: View {
           context.draw(Image(decorative: histogram, scale: 1), in: plot)
           context.opacity = 1
         }
-        if let colors {
+        if let colors = TF2DPreview.colors(function) {
           context.opacity = 0.84
           context.draw(Image(decorative: colors, scale: 1), in: plot)
           context.opacity = 1
@@ -171,12 +175,19 @@ struct TransferFunction2DCanvas: View {
       }
 #endif
       .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+        .updating($dragging) { _, active, _ in active = true }
         .onChanged { value in
           if (probeMode == .preview || probeMode == .arc) && !panning {
             preview(plot.value(value.location), true)
             return
           }
-          if drag == nil { drag = begin(value.startLocation, plot: plot) }
+          if drag == nil {
+            drag = begin(value.startLocation, plot: plot)
+            switch drag {
+            case .move, .resize, .vertex: editingChanged(true)
+            default: break
+            }
+          }
           update(value, plot: plot)
         }
         .onEnded { value in
@@ -189,9 +200,21 @@ struct TransferFunction2DCanvas: View {
           if case .draw = drag, (polygon?.count ?? 0) < TF2DPrimitive.vertexCount.upperBound {
             polygon?.append(simd_clamp(plot.value(value.location), .zero, SIMD2(repeating: 1)))
           }
-          drag = nil
+          endDrag()
         })
+      .onChange(of: dragging) {
+        // SwiftUI resets the gesture state even when a drag is interrupted.
+        if !dragging { endDrag() }
+      }
     }
+  }
+
+  private func endDrag() {
+    switch drag {
+    case .move, .resize, .vertex: editingChanged(false)
+    default: break
+    }
+    drag = nil
   }
 
   private func handle(_ p: CGPoint, context: inout GraphicsContext) {
@@ -266,7 +289,14 @@ struct TransferFunction2DCanvas: View {
 
   private func update(_ dragValue: DragGesture.Value, plot: CGRect) {
     let delta = plot.value(dragValue.location) - plot.value(dragValue.startLocation)
-    guard delta != .zero else { return }
+    if delta == .zero {
+      switch drag {
+      case .move(let shape), .resize(let shape, _), .vertex(let shape, _): change(shape)
+      case .pan(let initial): viewport = initial
+      default: break
+      }
+      return
+    }
     switch drag {
     case .pan(let initial):
       viewport.pan(to: initial.center - delta)

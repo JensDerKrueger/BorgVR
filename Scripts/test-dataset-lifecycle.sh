@@ -7,6 +7,7 @@ TEMP=$(mktemp -d)
 trap 'rm -rf "$TEMP"' EXIT
 
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/modules" -I "$PRODUCTS" \
+  -I "$ROOT/Packages/BorgVRTF2DEditor/Sources/BorgVRTF2DRaster/include" \
   "$ROOT/Tests/DatasetLifecycleTests.swift" \
   "$PRODUCTS/BorgVR.app/Contents/MacOS/BorgVR.debug.dylib" \
   -Xlinker -rpath -Xlinker "$PRODUCTS/BorgVR.app/Contents/MacOS" \

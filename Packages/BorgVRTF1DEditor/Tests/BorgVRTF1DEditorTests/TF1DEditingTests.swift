@@ -36,6 +36,21 @@ final class TF1DEditingTests: XCTestCase {
     XCTAssertEqual(ramps.map(\.shift), [-0.5, 0.5])
     XCTAssertTrue(TF1DRamp.drag(by: drag, in: size, channels: []).isEmpty)
   }
+
+  func testRampAndSmoothingOnlyAffectSelectedComponents() {
+    let start = CGPoint(x: 2, y: 8), end = CGPoint(x: 6, y: 0)
+    for reverse in [true, false] {
+      var samples = Array(repeating: SIMD4<UInt8>(1, 2, 3, 4), count: 9)
+      TF1DStroke.ramp(&samples, from: reverse ? end : start, to: reverse ? start : end,
+                      in: size, channels: [0, 3])
+      XCTAssertEqual(samples.map(\.x), [0, 0, 0, 64, 128, 191, 255, 255, 255])
+      XCTAssertEqual(samples.map(\.x), samples.map(\.w))
+      TF1DStroke.smooth(&samples, channels: [3])
+      XCTAssertEqual(samples[2], [0, 2, 3, 16])
+      XCTAssertEqual(samples.first, [0, 2, 3, 0])
+      XCTAssertEqual(samples.last, [255, 2, 3, 255])
+    }
+  }
 }
 
 /*

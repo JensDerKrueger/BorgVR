@@ -5,7 +5,7 @@ import Foundation
 extension TransferFunction2D {
   public static var primitiveListDescription: String {
     let vertices = TF2DPrimitive.vertexCount
-    return "Replace a channel's complete 2D TF. Use normalized [value, gradient magnitude] from bottom left, full size, linear RGB and angles in radians. A polygon needs \(vertices.lowerBound)...\(vertices.upperBound) vertices local to its unit box. For arc, size is [chord, rise] of the centerline (rise <= chord/2); specify full band thickness, less than the circle diameter. Omitted fields use editor defaults; omit id for new shapes. An empty list clears the TF."
+    return "Replace a channel's complete 2D TF. Use normalized [value, gradient magnitude] from bottom left, full size, linear RGB and angles in radians. A polygon needs \(vertices.lowerBound)...\(vertices.upperBound) vertices local to its unit box. For arc, size is [chord, rise] of the centerline (rise <= chord/2); specify full band thickness, less than the circle diameter. Optional curve replaces color: set gradient=false, supply \(resolution) RGBA8 samples, mapping global (scalar) or local (gradientAngle). Opacity scales its alpha. Omitted fields use editor defaults; omit id for new shapes. An empty list clears the TF."
   }
 
   public static var primitiveListSchema: [String: Any] {
@@ -25,6 +25,13 @@ extension TransferFunction2D {
       "vertices": ["type": "array", "maxItems": TF2DPrimitive.vertexCount.upperBound, "items": vector(2)],
       "color": vector(3), "endColor": vector(3), "gradient": ["type": "boolean"],
       "gradientAngle": angle, "opacity": number(0...1), "softness": number(0...1),
+      "curve": ["type": "object", "required": ["mapping", "samples"], "additionalProperties": false,
+                "properties": [
+                  "mapping": ["type": "string", "enum": ["local", "global"]],
+                  "samples": ["type": "array", "minItems": resolution, "maxItems": resolution,
+                              "items": ["type": "array", "minItems": 4, "maxItems": 4,
+                                        "items": ["type": "integer", "minimum": 0, "maximum": 255]]]
+                ]],
       "subtract": ["type": "boolean"], "visible": ["type": "boolean"]
     ]
     let item: [String: Any] = ["type": "object", "properties": fields, "required": ["shape"],
@@ -51,8 +58,13 @@ extension TransferFunction2D {
     let reserved = Set(rows.compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) })
     let completed = try rows.enumerated().map { index, input in
       let arc = input["shape"] as? String == "arc"
-      guard input["shape"] != nil, input.keys.allSatisfy({ defaults[$0] != nil || (arc && $0 == "thickness") }) else {
+      guard input["shape"] != nil, input.keys.allSatisfy({ defaults[$0] != nil || $0 == "curve" || (arc && $0 == "thickness") }) else {
         throw CocoaError(.fileReadCorruptFile)
+      }
+      if let curve = input["curve"] {
+        guard let fields = curve as? [String: Any], Set(fields.keys) == ["mapping", "samples"] else {
+          throw CocoaError(.fileReadCorruptFile)
+        }
       }
       var row = defaults.merging(input) { _, value in value }
       if input["id"] == nil {

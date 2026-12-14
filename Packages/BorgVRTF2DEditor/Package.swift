@@ -7,10 +7,12 @@ let package = Package(
   products: [
     .library(name: "BorgVRTF2DEditor", targets: ["BorgVRTF2D", "BorgVRTF2DEditor"])
   ],
+  dependencies: [.package(path: "../BorgVRTF1DEditor")],
   targets: [
-    .target(name: "BorgVRTF2D"),
-    .target(name: "BorgVRTF2DEditor", dependencies: ["BorgVRTF2D"]),
-    .testTarget(name: "BorgVRTF2DTests", dependencies: ["BorgVRTF2D"])
+    .target(name: "BorgVRTF2DRaster"),
+    .target(name: "BorgVRTF2D", dependencies: ["BorgVRTF2DRaster"]),
+    .target(name: "BorgVRTF2DEditor", dependencies: ["BorgVRTF2D", "BorgVRTF1DEditor"]),
+    .testTarget(name: "BorgVRTF2DTests", dependencies: ["BorgVRTF2D", "BorgVRTF2DEditor"])
   ]
 )
 

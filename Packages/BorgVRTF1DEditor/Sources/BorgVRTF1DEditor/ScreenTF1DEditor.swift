@@ -85,102 +85,7 @@ public struct TransferFunction1DEditor<Channels: TF1DChannels, Commands: View>: 
     }
   }
 
-  private var channelControls: some View {
-    HStack(spacing: 10) {
-      channelButton(
-        "R",
-        color: .red,
-        activeForeground: .white,
-        help: "tf_editor_red_channel_help",
-        isSelected: channels.red
-      ) {
-        channels.red.toggle()
-      }
-      channelButton(
-        "G",
-        color: .green,
-        activeForeground: .white,
-        help: "tf_editor_green_channel_help",
-        isSelected: channels.green
-      ) {
-        channels.green.toggle()
-      }
-      channelButton(
-        "B",
-        color: .blue,
-        activeForeground: .white,
-        help: "tf_editor_blue_channel_help",
-        isSelected: channels.blue
-      ) {
-        channels.blue.toggle()
-      }
-      channelButton(
-        "A",
-        color: .white,
-        activeForeground: .black,
-        help: "tf_editor_alpha_channel_help",
-        isSelected: channels.opacity
-      ) {
-        channels.opacity.toggle()
-      }
-    }
-  }
-
-  private func channelButton(
-    _ title: String,
-    color: Color,
-    activeForeground: Color,
-    help: LocalizedStringKey,
-    isSelected: Bool,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      ZStack(alignment: .topTrailing) {
-        RoundedRectangle(cornerRadius: 7)
-          .fill(isSelected ? color : Color.secondary.opacity(0.16))
-          .overlay {
-            RoundedRectangle(cornerRadius: 7)
-              .strokeBorder(
-                isSelected ? Color.primary : Color.secondary.opacity(0.5),
-                lineWidth: isSelected ? 2.5 : 1
-              )
-          }
-          .shadow(
-            color: isSelected ? color.opacity(0.45) : .clear,
-            radius: 4,
-            x: 0,
-            y: 0
-          )
-
-        VStack {
-          Spacer()
-          HStack {
-            Text(title)
-              .font(.headline.weight(isSelected ? .black : .semibold))
-              .monospaced()
-              .foregroundStyle(isSelected ? activeForeground : Color.secondary)
-            Spacer()
-          }
-        }
-        .padding(.leading, 7)
-        .padding(.bottom, 3)
-
-        if isSelected {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 12, weight: .bold))
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(activeForeground, color)
-            .background(Circle().fill(color))
-            .offset(x: 4, y: -4)
-        }
-      }
-      .frame(width: 34, height: 30)
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-    .help(help)
-    .accessibilityLabel(help)
-  }
+  private var channelControls: some View { TF1DChannelControls(channels: $channels) }
 }
 
 private struct CachedTransferFunctionPreview: View {
@@ -236,22 +141,8 @@ private struct CachedTransferFunctionPreview: View {
   @MainActor
   private func renderImage(size: CGSize, scale: CGFloat) -> CGImage? {
     let maxSampleCount = max(2, Int((size.width * scale).rounded(.up)))
-    let content = Canvas(opaque: true, colorMode: .nonLinear) { context, canvasSize in
-      let rect = CGRect(origin: .zero, size: canvasSize)
-      transferFunction.drawCheckerboard(in: context, rect: rect)
-      histogram.draw(in: context, rect: rect, color: .black)
-      transferFunction.drawRibbon(
-        in: context,
-        rect: rect.insetBy(dx: 0, dy: canvasSize.height * 0.38)
-      )
-      transferFunction.drawGrid(in: context, rect: rect)
-      transferFunction.drawCurves(
-        in: context,
-        rect: rect,
-        maxSampleCount: maxSampleCount
-      )
-    }
-    .frame(width: size.width, height: size.height)
+    let content = TF1DGraph(transferFunction: transferFunction, histogram: histogram, maxSampleCount: maxSampleCount)
+      .frame(width: size.width, height: size.height)
     .background(.black)
 
     let renderer = ImageRenderer(content: content)

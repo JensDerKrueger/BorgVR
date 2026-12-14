@@ -166,7 +166,7 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     let bytes2D = try tf.encoded()
     let restored = try TransferFunction2D(data: bytes2D)
     guard restored == tf, restored.pixels == tf.pixels,
-          (try? TransferFunction2D(data: Data(#"{"version":2,"primitives":[]}"#.utf8))) == nil,
+          (try? TransferFunction2D(data: Data(#"{"version":3,"primitives":[]}"#.utf8))) == nil,
           (try? TransferFunction2D(data: TransferFunction2D([red,red]).encoded())) == nil else {
       throw EditorTestFailure(message: "Invalid TF2D round trip or version/ID validation")
     }
@@ -285,6 +285,38 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  private func testMovingFill() throws {
+    var box = TF2DPrimitive(shape: .rectangle, size: [0.25, 0.25], color: [0, 0, 1],
+                            opacity: 1, softness: 0)
+    let positions = [48, 112, 208, 48]
+    for (step, x) in positions.enumerated() {
+      box.center.x = Float(x) / 256
+      let canvas = TransferFunction2DCanvas(function: TransferFunction2D([box]),
+        histogram: nil, intensity: 0, viewport: .constant(TF2DViewport()),
+        selection: .constant(box.id), polygon: .constant(nil), panning: false,
+        probeMode: .off, probeRegion: nil, probeArc: nil, preview: { _, _ in },
+        acceptArc: {}, adjustThickness: { _ in }, editingChanged: { _ in }, change: { _ in })
+        .frame(width: 256, height: 256)
+      let renderer = ImageRenderer(content: canvas)
+      renderer.scale = 1
+      guard let image = renderer.cgImage else { throw EditorTestFailure(message: "Missing TF2D preview") }
+      let pixels = NSBitmapImageRep(cgImage: image)
+      func color(_ column: Int) -> NSColor? {
+        pixels.colorAt(x: column, y: 120)?.usingColorSpace(.sRGB)
+      }
+      for side in [-1, 1] {
+        guard let edge = color(x + side * 32), edge.redComponent > 0.7,
+              let inside = color(x + side * 26), inside.blueComponent > 0.7, inside.redComponent < 0.3,
+              let outside = color(x + side * 38), outside.blueComponent < 0.3 else {
+          throw EditorTestFailure(message: "TF2D outline and fill disagree at step \(step)")
+        }
+      }
+      if step > 0, let old = color(positions[step - 1]), old.blueComponent > 0.3 {
+        throw EditorTestFailure(message: "Stale TF2D fill after moving the rectangle")
+      }
+    }
+  }
+
   private func testHistogramPixels() throws {
     let source = try sampleHistogram()
     for (channel, peak) in [(0, 64), (1, 192), (2, -1)] {
@@ -312,6 +344,7 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
       do {
         try testHistogramPixels()
         try testTransferFunction2D()
+        try testMovingFill()
         try await testProbe()
         try await testProbeSurface()
         try await testRapidChanges()

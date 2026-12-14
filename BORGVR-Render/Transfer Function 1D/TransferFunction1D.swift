@@ -214,6 +214,13 @@ class TransferFunction1D: Equatable {
     updateDataDependencies()
   }
 
+  static func readSamples(from url: URL) throws -> [SIMD4<UInt8>] {
+    if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maximumFileByteCount {
+      throw CocoaError(.fileReadTooLarge)
+    }
+    return try parseTransferFunctionData(Data(contentsOf: url)).samples
+  }
+
   /// extract the transfer function table from a data object
   private static func parseTransferFunctionData(_ data: Data) throws -> (description: String, samples: [SIMD4<UInt8>]) {
     var cursor = 0

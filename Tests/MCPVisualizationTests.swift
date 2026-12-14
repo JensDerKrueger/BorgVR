@@ -289,6 +289,13 @@ struct MCPVisualizationTests {
     }
     try expect(try service.transferFunction2D(channel: 0) == before2D && service.transferFunction2D(channel: 1) == .initial
                && service.transferFunction(channel: 0) == first, "Invalid command or wrong TF channel modified")
+    let rgba = (0...255).map { [$0, 0, 255 - $0, $0] }
+    let filled: [String: Any] = ["shape": "rectangle", "curve": ["mapping": "global", "samples": rgba]]
+    _ = try await tool("set_transfer_function_2d", ["primitives": [filled]])
+    let result = try await tool("get_transfer_function_2d")["structuredContent"] as? [String: Any]
+    let storedCurve = (result?["primitives"] as? [[String: Any]])?.first?["curve"] as? [String: Any]
+    try expect(storedCurve?["samples"] as? [[Int]] == rgba && storedCurve?["mapping"] as? String == "global",
+               "MCP lost the embedded 1D transfer function")
     _ = try await tool("load_transfer_function", ["input_path": file2D.path])
     try expect(try service.transferFunction2D(channel: 0) == ellipse, "2D file did not reload")
     try expect(try await tool("get_window_state")["isError"] as? Bool != true, "MCP window getter failed")

@@ -67,7 +67,10 @@ func testCommandRecordingRoundtrip(fixture: URL, directory: URL) async throws {
   try service.loadSettings(from: settingsInput)
   session.settingsBinding(Binding(get: { settings.showDatasetBoundingBox }, set: { settings.showDatasetBoundingBox = $0 })).wrappedValue = true
   try session.perform(.setBrickVisualization(enabled: true, resident: false, empty: true, missing: false), source: .userInterface)
-  let tf2D = TransferFunction2D([TF2DPrimitive(shape: .ellipse, gradient: true)])
+  let tf2D = TransferFunction2D([
+    TF2DPrimitive(shape: .ellipse, gradient: true),
+    TF2DPrimitive.fullRange(samples: [[255, 0, 0, 0], [0, 0, 255, 200]])
+  ])
   try session.perform(.setRenderMode(.transferFunction2DLighting), source: .userInterface)
   try session.perform(.setTransferFunction2D(channel: 0, function: tf2D), source: .userInterface)
   try require(session.frameSnapshot().visibilityFunctions[0].samples == tf2D.projection,

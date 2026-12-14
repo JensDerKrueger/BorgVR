@@ -1,3 +1,4 @@
+import BorgVRTF2DRaster
 import Foundation
 import simd
 
@@ -20,16 +21,7 @@ package struct TF2DArc: Sendable {
   package var maxThickness: Float { min(Self.thicknessRange.upperBound, (2 * radius).nextDown) }
 
   func inset(_ p: SIMD2<Float>) -> Float {
-    let x = abs(p.x - 0.5) * size.x
-    let y = p.y * rise
-    let below = radius - rise
-    let distance: Float
-    if x * below <= halfChord * (y + below) {
-      distance = abs(length(SIMD2(x, y + below)) - radius)
-    } else {
-      distance = length(SIMD2(x - halfChord, y))
-    }
-    return 1 - 2 * distance / thickness
+    tf2dArcInset(p, size, thickness)
   }
 
   /// Points relative to the centerline's bounding box, including rounded ends.

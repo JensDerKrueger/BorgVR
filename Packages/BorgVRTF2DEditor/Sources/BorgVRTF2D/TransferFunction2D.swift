@@ -1,3 +1,4 @@
+import BorgVRTF2DRaster
 import Foundation
 import simd
 
@@ -22,6 +23,7 @@ public struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
   package var endColor = SIMD3<Float>(1, 0.95, 0.76)
   package var gradient = false
   package var gradientAngle: Float = 0
+  package var curve: TF2DCurve?
   package var opacity: Float = 0.7
   package var softness: Float = 0.15
   package var subtract = false
@@ -59,31 +61,33 @@ public struct TF2DPrimitive: Identifiable, Codable, Equatable, Sendable {
       && [color, endColor].allSatisfy { unit.contains($0.x) && unit.contains($0.y) && unit.contains($0.z) }
       && (shape == .polygon ? Self.vertexCount.contains(vertices.count) : vertices.isEmpty)
       && (shape == .arc ? arc?.valid == true : thickness == nil)
+      && (curve == nil || (!gradient && curve?.samples.count == TransferFunction2D.resolution))
       && vertices.allSatisfy { unit.contains($0.x) && unit.contains($0.y) }
+  }
+
+  private var geometry: TF2DGeometry {
+    let kind: TF2DShapeKind
+    switch shape {
+    case .rectangle: kind = TF2DRectangle
+    case .ellipse: kind = TF2DEllipse
+    case .polygon: kind = TF2DPolygon
+    case .arc: kind = TF2DArcBand
+    }
+    let direction = SIMD2(cos(gradientAngle), sin(gradientAngle))
+    return TF2DGeometry(kind: kind, center: center, size: size, inverseRotation: axes.transpose,
+                        thickness: thickness ?? 0, fillDirection: direction / abs(direction).sum(),
+                        globalFill: curve?.mapping == .global)
   }
 
   /// Positive distance inside the shape, in units of half the local box.
   package func inset(_ p: SIMD2<Float>) -> Float {
-    let d = abs(p * 2 - 1)
-    switch shape {
-    case .rectangle: return 1 - d.max()
-    case .ellipse: return 1 - length(d)
-    case .arc: return arc?.inset(p) ?? -1
-    case .polygon:
-      guard var a = vertices.last else { return -1 }
-      var inside = false
-      var nearest: Float = 1
-      for b in vertices {
-        let edge = b - a
-        if (a.y > p.y) != (b.y > p.y), p.x < a.x + (p.y - a.y) * edge.x / edge.y {
-          inside.toggle()
-        }
-        let t = simd_clamp(dot(p - a, edge) / max(length_squared(edge), 1e-12), 0, 1)
-        nearest = min(nearest, distance_squared(p, a + edge * t))
-        a = b
-      }
-      return inside ? 2 * sqrt(nearest) : -1
-    }
+    tf2dInset(geometry, p, vertices, Int32(vertices.count))
+  }
+
+  fileprivate func rasterize(into samples: UnsafeMutableBufferPointer<TF2DSample>) -> Int {
+    let n = TransferFunction2D.resolution
+    precondition(samples.count >= n * n)
+    return Int(tf2dRasterize(geometry, vertices, Int32(vertices.count), Int32(n), samples.baseAddress))
   }
 }
 
@@ -130,7 +134,9 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
 
   public init(from decoder: Decoder) throws {
     let file = try File(from: decoder)
-    guard file.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+    guard file.version == 2 || (file.version == 1 && !file.primitives.contains { $0.curve != nil }) else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
     try self.init(validating: file.primitives)
   }
 
@@ -142,12 +148,14 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
   }
 
   public func encode(to encoder: Encoder) throws {
-    try File(version: 1, primitives: primitives).encode(to: encoder)
+    let version = primitives.contains { $0.curve != nil } ? 2 : 1
+    try File(version: version, primitives: primitives).encode(to: encoder)
   }
 
   public func encoded() throws -> Data {
     let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.outputFormatting = [.sortedKeys]
+    if !primitives.contains(where: { $0.curve != nil }) { encoder.outputFormatting.insert(.prettyPrinted) }
     return try encoder.encode(self)
   }
 
@@ -155,20 +163,19 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
     self.primitives = primitives
     revision = UInt64.random(in: (1 << 63)...UInt64.max)
     let n = Self.resolution
-    var colors = [SIMD4<Float>](repeating: .zero, count: n * n)
-    var coverage = [SIMD2<Float>](repeating: .zero, count: n * n)
-    for shape in primitives where shape.visible && shape.opacity > 0 {
-      Self.accumulate(shape, colors: &colors, coverage: &coverage)
+    var cells = [TF2DCell](repeating: TF2DCell(), count: n * n)
+    withUnsafeTemporaryAllocation(of: TF2DSample.self, capacity: n * n) { samples in
+      for shape in primitives where shape.visible && shape.opacity > 0 {
+        let count = shape.rasterize(into: samples)
+        let paint = TF2DPaint(color: shape.color, endColor: shape.endColor, softness: shape.softness,
+                              opacity: shape.opacity, gradient: shape.gradient, subtract: shape.subtract)
+        let curve = shape.curve?.samples ?? []
+        tf2dAccumulate(paint, curve, Int32(curve.count), samples.baseAddress, Int32(count), &cells)
+      }
     }
     var lut = [SIMD4<UInt8>](repeating: .zero, count: n * n)
     var maxima = [UInt8](repeating: 0, count: n)
-    for i in lut.indices where colors[i].w > 0 {
-      let a = coverage[i].x * (1 - coverage[i].y)
-      let rgb = colors[i] / colors[i].w
-      let pixel = simd_clamp(SIMD4(rgb.x, rgb.y, rgb.z, a) * 255 + 0.5, .zero, SIMD4(repeating: 255))
-      lut[i] = SIMD4<UInt8>(pixel)
-      maxima[i % n] = max(maxima[i % n], lut[i].w)
-    }
+    tf2dResolve(cells, Int32(n), &lut, &maxima)
     pixels = lut
     // Conservative 1D visibility for brick skipping, including bilinear neighbours.
     projection = (0..<n).map { x in
@@ -183,7 +190,7 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
     revision = UInt64.random(in: (1 << 63)...UInt64.max)
     var lut = base.pixels
     var projected = base.projection
-    Self.rasterize(region) { i, _, _ in
+    Self.rasterize(region) { i, _ in
       lut[i] = SIMD4(0, 230, 255, 255)
       let x = i % Self.resolution
       // Keep bilinear neighbours eligible for scalar and subbrick skipping.
@@ -193,38 +200,10 @@ public struct TransferFunction2D: Equatable, Sendable, Codable {
     projection = projected
   }
 
-  private static func rasterize(_ s: TF2DPrimitive, visit: (Int, SIMD2<Float>, Float) -> Void) {
-    let n = resolution
-    let scale = Float(n - 1)
-    let axes = s.axes
-    let radius = (abs(axes.columns.0 * s.size.x) + abs(axes.columns.1 * s.size.y)) * 0.5
-      + (s.thickness ?? 0) * 0.5
-    let low = simd_clamp((s.center - radius) * scale, .zero, SIMD2(repeating: scale))
-    let high = simd_clamp((s.center + radius) * scale, .zero, SIMD2(repeating: scale))
-    for y in Int(low.y)...Int(high.y.rounded(.up)) {
-      for x in Int(low.x)...Int(high.x.rounded(.up)) {
-        let p = (axes.transpose * (SIMD2(Float(x), Float(y)) / scale - s.center)) / s.size + 0.5
-        let distance = s.inset(p)
-        if distance >= 0 { visit(y * n + x, p, distance) }
-      }
-    }
-  }
-
-  private static func accumulate(_ s: TF2DPrimitive, colors: inout [SIMD4<Float>],
-                                 coverage: inout [SIMD2<Float>]) {
-    var direction = SIMD2(cos(s.gradientAngle), sin(s.gradientAngle))
-    direction /= abs(direction).sum()
-    rasterize(s) { i, p, distance in
-      let t = s.softness > 0 ? min(1, distance / s.softness) : 1
-      let weight = s.opacity * t * t * (3 - 2 * t)
-      if s.subtract {
-        coverage[i].y = max(coverage[i].y, weight)
-      } else {
-        let u = s.gradient ? simd_clamp(0.5 + dot(p - 0.5, direction), 0, 1) : 0
-        let rgb = s.color + (s.endColor - s.color) * u
-        colors[i] += SIMD4(rgb, 1) * weight
-        coverage[i].x = max(coverage[i].x, weight)
-      }
+  static func rasterize(_ shape: TF2DPrimitive, visit: (Int, Float) -> Void) {
+    withUnsafeTemporaryAllocation(of: TF2DSample.self, capacity: resolution * resolution) { samples in
+      let count = shape.rasterize(into: samples)
+      for s in samples.prefix(count) { visit(Int(s.index), s.coordinate) }
     }
   }
 }

@@ -1,4 +1,5 @@
 import BorgVRTF2D
+import BorgVRTF1DEditor
 import SwiftUI
 import UniformTypeIdentifiers
 import simd
@@ -27,7 +28,7 @@ final class TF2DBakeQueue {
   private var baking: Task<Void, Never>?
   private(set) var baseRevision: UInt64?
 
-  /// Draw handles immediately. At most one LUT is in flight and one more is pending.
+  /// Coalesce rapid input without blocking the gesture on a large LUT.
   func submit(_ shapes: [TF2DPrimitive], to function: Binding<TransferFunction2D>) {
     draft = shapes
     guard baking == nil else { return }
@@ -53,23 +54,34 @@ final class TF2DBakeQueue {
   }
 
   func finish(_ function: Binding<TransferFunction2D>) {
-    if let draft, baseRevision == function.wrappedValue.revision {
-      function.wrappedValue = TransferFunction2D(draft)
-    }
+    guard let draft else { return }
+    guard baseRevision == function.wrappedValue.revision else { cancel(); return }
     cancel()
+    let tf = TransferFunction2D(draft)
+    baseRevision = tf.revision
+    function.wrappedValue = tf
   }
 }
 
-#if os(iOS)
+#if os(macOS) || os(iOS)
 private struct TF2DToolbarButtonStyle: ButtonStyle {
   @Environment(\.isEnabled) private var isEnabled
 
   func makeBody(configuration: Configuration) -> some View {
+#if os(macOS)
+    configuration.label
+      .frame(width: 26, height: 26)
+      .contentShape(Rectangle())
+      .background(.primary.opacity(configuration.isPressed ? 0.18 : 0.06),
+                  in: RoundedRectangle(cornerRadius: 6))
+      .opacity(isEnabled ? 1 : 0.4)
+#else
     configuration.label
       .frame(minWidth: 44, minHeight: 44)
       .contentShape(Rectangle())
       .foregroundStyle(isEnabled ? Color.accentColor : Color.secondary.opacity(0.5))
       .opacity(configuration.isPressed ? 0.5 : 1)
+#endif
   }
 }
 #endif
@@ -78,41 +90,67 @@ public struct TransferFunction2DEditor: View {
   @Binding var function: TransferFunction2D
   let histogramCounts: [UInt64]?
   let channel: Int
+  let probe: TF2DProbe
+  let sample: TF2DProbe.Sample
+  let source: TF1DFillSource?
+  var onClose: (() -> Void)?
+  @State private var histories = TF2DChannelHistories()
+
+  /// Counts are optional, with one 256 x 256 plane per channel, scalar varying fastest.
+  /// Share the probe with the display surface; the binding receives committed edits only.
+  public init(function: Binding<TransferFunction2D>, histogramCounts: [UInt64]?, channel: Int,
+              probe: TF2DProbe, sample: @escaping TF2DProbe.Sample, source: TF1DFillSource? = nil,
+              onClose: (() -> Void)? = nil) {
+    _function = function
+    self.histogramCounts = histogramCounts
+    self.channel = channel
+    self.probe = probe
+    self.sample = sample
+    self.source = source
+    self.onClose = onClose
+  }
+
+  public var body: some View {
+    TF2DChannelEditor(function: $function, histogramCounts: histogramCounts, channel: channel,
+                      probe: probe, sample: sample, source: source, onClose: onClose,
+                      history: histories.history(for: channel))
+      .id(channel)
+  }
+}
+
+private struct TF2DChannelEditor: View {
+  @Binding var function: TransferFunction2D
+  let histogramCounts: [UInt64]?
+  let channel: Int
   @ObservedObject var probe: TF2DProbe
   let sample: TF2DProbe.Sample
+  let source: TF1DFillSource?
   var onClose: (() -> Void)?
 
-  @State private var queue = TF2DBakeQueue()
+  @Bindable var history: TF2DEditHistory
 #if os(iOS)
   @Environment(\.verticalSizeClass) private var verticalSizeClass
 #endif
-  @State private var selection: UUID?
   @State private var polygon: [SIMD2<Float>]?
   @State private var viewport = TF2DViewport()
   @State private var panning = false
   @State private var intensity = 0.85
   @State private var showHistogram = false
   @State private var histogramImage: CGImage?
-  @State private var colors: CGImage?
   @State private var importing = false
+  @State private var importingFill: UUID?
+  @State private var expandedFill: UUID?
   @State private var exporting = false
   @State private var fileError: String?
   @Environment(\.self) private var environment
 
-  private var primitives: [TF2DPrimitive] { queue.draft ?? function.primitives }
+  private var primitives: [TF2DPrimitive] { history.primitives(in: function) }
   private var full: Bool { primitives.count >= TransferFunction2D.maximumPrimitives }
-  private var selected: TF2DPrimitive? { primitives.first { $0.id == selection } }
+  private var selected: TF2DPrimitive? { primitives.first { $0.id == history.selection } }
 
-  /// Counts are optional, with one 256 x 256 plane per channel, scalar varying fastest.
-  /// Share the probe with the display surface; the binding receives committed edits only.
-  public init(function: Binding<TransferFunction2D>, histogramCounts: [UInt64]?, channel: Int,
-              probe: TF2DProbe, sample: @escaping TF2DProbe.Sample, onClose: (() -> Void)? = nil) {
-    _function = function
-    self.histogramCounts = histogramCounts
-    self.channel = channel
-    self.probe = probe
-    self.sample = sample
-    self.onClose = onClose
+  private var showsCurves: Bool {
+    guard let selected, selected.curve != nil else { return false }
+    return selected.id == expandedFill && polygon == nil
   }
 
   public var body: some View {
@@ -138,24 +176,30 @@ public struct TransferFunction2DEditor: View {
       histogramImage = TF2DPreview.histogram(histogramCounts, channel: channel)
     }
     .onChange(of: function.revision, initial: true) {
-      if queue.draft != nil && queue.baseRevision != function.revision { queue.cancel() }
-      colors = TF2DPreview.colors(function)
-      if selected == nil { selection = function.primitives.last?.id }
+      history.synchronize(function)
       probe.refresh(in: function)
     }
     .onDisappear {
       probe.stop()
-      queue.finish($function)
+      history.finish($function)
     }
 #if os(macOS)
     .onExitCommand { probe.stop() }
 #endif
-    .fileImporter(isPresented: $importing, allowedContentTypes: [TF2DDocument.type, .json]) { result in
+    .fileImporter(isPresented: $importing, allowedContentTypes: importingFill == nil
+                  ? [TF2DDocument.type, .json] : [UTType(filenameExtension: "tf1d") ?? .data]) { result in
       do {
         let url = try result.get()
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        replace(try TransferFunction2D(contentsOf: url))
+        if let importingFill {
+          guard let source, let shape = selected, shape.id == importingFill else { return }
+          let samples = try source.load(url)
+          modify(shape) { $0.curve = TF2DCurve(samples: samples, mapping: $0.curve?.mapping ?? .local) }
+          expandedFill = shape.id
+        } else {
+          replace(try TransferFunction2D(contentsOf: url).primitives)
+        }
       } catch {
         fileError = error.localizedDescription
       }
@@ -171,37 +215,64 @@ public struct TransferFunction2DEditor: View {
 
   @ViewBuilder private var editingArea: some View {
 #if os(macOS)
-      HStack(alignment: .top, spacing: 12) {
-        plot
-        inspector().frame(width: 225)
-      }
-#elseif os(iOS)
-      if UIDevice.current.userInterfaceIdiom == .pad {
-        GeometryReader { area in
-          if area.size.width >= 760 && area.size.width > area.size.height {
-            sideBySide(inspectorWidth: 284, stackedControls: true)
-          } else {
-            VStack(spacing: 8) {
-              plot
-              inspector()
-            }
-          }
+    GeometryReader { area in
+      if area.size.width < 490 {
+        ScrollView {
+          plotAndCurves.frame(height: showsCurves ? 345 : 220)
+          inspector()
         }
+      } else {
+        HStack(alignment: .top, spacing: 12) {
+          plotAndCurves
+          Group {
+            if selected?.curve != nil { ScrollView { inspector() } }
+            else { inspector() }
+          }.frame(width: 225)
+        }
+      }
+    }
+#elseif os(iOS)
+    GeometryReader { area in
+      if UIDevice.current.userInterfaceIdiom == .pad && area.size.width >= 760 && area.size.width > area.size.height {
+        sideBySide(inspectorWidth: 284, stackedControls: true)
       } else if verticalSizeClass == .compact {
         sideBySide(inspectorWidth: 232, stackedControls: false)
       } else {
-        plot
-        inspector()
+        VStack(spacing: 8) {
+          plotAndCurves
+          if selected?.curve != nil {
+            ScrollView { inspector() }.frame(maxHeight: 295)
+          } else {
+            inspector()
+          }
+        }
       }
+    }
 #elseif os(visionOS)
-      sideBySide(inspectorWidth: 340, stackedControls: true, spacing: 20)
+    sideBySide(inspectorWidth: 340, stackedControls: true, spacing: 20)
 #endif
   }
 
   private func sideBySide(inspectorWidth: CGFloat, stackedControls: Bool, spacing: CGFloat = 12) -> some View {
     HStack(alignment: .top, spacing: spacing) {
-      plot
+      plotAndCurves
       ScrollView { inspector(stacked: stackedControls) }.frame(width: inspectorWidth)
+    }
+  }
+
+  private var plotAndCurves: some View {
+    VStack(spacing: 6) {
+      plot
+      if showsCurves, let shape = selected, let curve = shape.curve {
+        TF2DFillEditor(shape: shape, counts: histogramCounts, channel: channel,
+          samples: Binding(
+            get: { selected?.id == shape.id ? selected?.curve?.samples ?? curve.samples : curve.samples },
+            set: { values in modify(shape) { $0.curve?.samples = values } }
+          ), editingChanged: editingChanged)
+          .id(shape.id)
+          .padding(.leading, 20)
+          .frame(minHeight: 98, maxHeight: 240)
+      }
     }
   }
 
@@ -210,15 +281,15 @@ public struct TransferFunction2DEditor: View {
       HStack(spacing: 4) {
         Text("Gradient magnitude").font(.caption).fixedSize()
           .rotationEffect(.degrees(-90)).frame(width: 16)
-        TransferFunction2DCanvas(shapes: primitives, colors: colors,
+        TransferFunction2DCanvas(function: function,
           histogram: histogramImage, intensity: intensity, viewport: $viewport,
-          selection: $selection, polygon: $polygon, panning: panning,
+          selection: $history.selection, polygon: $polygon, panning: panning,
           probeMode: probe.mode, probeRegion: probe.ellipse, probeArc: probe.arc,
           preview: { probe.preview(at: $0, in: function, pin: $1) }, acceptArc: acceptArc,
           adjustThickness: { delta in
             let range = TF2DArc.thicknessRange
             probe.thickness = simd_clamp(probe.thickness + delta, range.lowerBound, range.upperBound)
-          }, change: update)
+          }, editingChanged: editingChanged, change: { update($0) })
       }
       HStack {
         Text((viewport.center.x - 0.5 / viewport.zoom).formatted(.percent.precision(.fractionLength(1))))
@@ -229,7 +300,7 @@ public struct TransferFunction2DEditor: View {
       }
       .font(.caption).foregroundStyle(.secondary).monospacedDigit().padding(.leading, 20)
     }
-    .frame(minHeight: probe.mode == .off ? 208 : 96, maxHeight: .infinity)
+    .frame(minHeight: probe.mode == .off && !showsCurves ? 208 : 96, maxHeight: .infinity)
   }
 
   private var probeControls: some View {
@@ -299,17 +370,36 @@ public struct TransferFunction2DEditor: View {
   }
 
   private var toolbar: some View {
-    HStack(spacing: 6) {
+#if os(macOS)
+    let spacing: CGFloat = 3
+#else
+    let spacing: CGFloat = 6
+#endif
+    return HStack(spacing: spacing) {
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
+        HStack(spacing: spacing) {
           if let points = polygon {
             tool("Finish polygon", "checkmark") {
               if let shape = TF2DPrimitive.polygon(points) { append(shape) }
             }.disabled(TF2DPrimitive.polygon(points) == nil)
             tool("Undo point", "arrow.uturn.backward") { _ = polygon?.popLast() }.disabled(points.isEmpty)
+              .keyboardShortcut("z", modifiers: .command)
             tool("Cancel", "xmark") { polygon = nil }
             Text("Polygon: \(points.count)").font(.caption)
           } else {
+            tool("Undo", "arrow.uturn.backward") {
+              probe.stop()
+              history.undo($function)
+            }
+            .disabled(!history.canUndo)
+            .keyboardShortcut("z", modifiers: .command)
+            tool("Redo", "arrow.uturn.forward") {
+              probe.stop()
+              history.redo($function)
+            }
+            .disabled(!history.canRedo)
+            .keyboardShortcut("z", modifiers: [.command, .shift])
+            Divider()
             tool("Volume preview", probe.mode == .preview ? "viewfinder.circle.fill" : "viewfinder.circle") {
               toggleProbe(.preview)
             }
@@ -325,7 +415,7 @@ public struct TransferFunction2DEditor: View {
               Group {
                 tool("Add ellipse", "oval") { add(.ellipse) }
                 tool("Add rectangle", "rectangle") { add(.rectangle) }
-                tool("Draw polygon", "pentagon") { polygon = []; selection = nil; panning = false }
+                tool("Draw polygon", "pentagon") { polygon = []; panning = false }
               }.disabled(full)
             } else if probe.mode == .arc {
               tool("Add arc", "checkmark", action: acceptArc)
@@ -368,20 +458,89 @@ public struct TransferFunction2DEditor: View {
 #endif
       }
       Menu {
-        Button("Load .tf2d", systemImage: "folder") { importing = true }
-        Button("Save .tf2d", systemImage: "square.and.arrow.down") { queue.finish($function); exporting = true }
+        if let source {
+          Button("Replace with 1D TF", systemImage: "rectangle.stack") {
+            let shape = TF2DPrimitive.fullRange(samples: source.samples)
+            replace([shape])
+            expandedFill = shape.id
+          }.disabled(source.samples.isEmpty)
+        }
+        Button("Load .tf2d", systemImage: "folder") { importingFill = nil; importing = true }
+        Button("Save .tf2d", systemImage: "square.and.arrow.down") { history.finish($function); exporting = true }
         Divider()
-        Button("Reset", systemImage: "arrow.counterclockwise") { replace(.initial) }
+        Button("Reset", systemImage: "arrow.counterclockwise") { replace(TransferFunction2D.initial.primitives) }
       } label: { Image(systemName: "ellipsis.circle") }
+#if os(macOS)
+      .menuIndicator(.hidden)
+#endif
       .fixedSize().accessibilityLabel("2D transfer function")
       if let onClose { tool("Close", "xmark", action: onClose) }
     }
-#if os(iOS)
+#if os(macOS) || os(iOS)
     .buttonStyle(TF2DToolbarButtonStyle())
+#endif
+#if os(iOS)
     .frame(minHeight: 44)
 #endif
     .fixedSize(horizontal: false, vertical: true)
     .onChange(of: viewport.zoom) { if viewport.zoom == 1 { panning = false } }
+  }
+
+  @ViewBuilder private func fillControls(_ shape: TF2DPrimitive) -> some View {
+    HStack(spacing: 6) {
+      Picker("Fill", selection: Binding(get: { shape.fillMode }, set: { mode in
+        modify(shape) { $0.fillMode = mode }
+        expandedFill = mode == .curve ? shape.id : nil
+      })) {
+        Text("Solid").tag(TF2DPrimitive.FillMode.solid)
+        Text("Linear").tag(TF2DPrimitive.FillMode.linear)
+        Text("1D TF").tag(TF2DPrimitive.FillMode.curve)
+      }
+      .labelsHidden().pickerStyle(.menu).help("Fill")
+      if let curve = shape.curve {
+        Spacer(minLength: 0)
+        if let source {
+          Menu {
+            Button("Use active 1D TF", systemImage: "doc.on.doc") {
+              modify(shape) { $0.curve = TF2DCurve(samples: source.samples, mapping: curve.mapping) }
+              expandedFill = shape.id
+            }.disabled(source.samples.isEmpty)
+            Button("Load .tf1d", systemImage: "folder") {
+              importingFill = shape.id
+              importing = true
+            }
+          } label: { Image(systemName: "folder") }
+          .fixedSize().help("Load fill").accessibilityLabel("Load fill")
+        }
+      } else {
+        colorPicker(shape, \.color, "Color")
+        if shape.gradient {
+          colorPicker(shape, \.endColor, "End color")
+          tool("Swap colors", "arrow.left.arrow.right") {
+            modify(shape) { ($0.color, $0.endColor) = ($0.endColor, $0.color) }
+          }
+        }
+      }
+    }
+    if let curve = shape.curve {
+      Button {
+        expandedFill = showsCurves ? nil : shape.id
+      } label: {
+        HStack {
+          TF1DCurvePreview(samples: curve.samples)
+            .frame(height: 40).clipShape(RoundedRectangle(cornerRadius: 4))
+          Image(systemName: showsCurves ? "chevron.up" : "chevron.down")
+        }.contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).help("Edit curves").accessibilityLabel("Edit curves")
+      Picker("Mapping", selection: Binding(get: { curve.mapping }, set: { mapping in
+        modify(shape) { $0.curve?.mapping = mapping }
+      })) {
+        Text("Local").tag(TF2DCurve.Mapping.local)
+        Text("Global").tag(TF2DCurve.Mapping.global)
+      }
+      .pickerStyle(.segmented).labelsHidden()
+    }
   }
 
   private func inspector(stacked: Bool = false) -> some View {
@@ -391,7 +550,7 @@ public struct TransferFunction2DEditor: View {
           HStack(spacing: 5) {
             ForEach(Array(primitives.enumerated()), id: \.element.id) { index, shape in
               Button {
-                selection = shape.id; polygon = nil; panning = false
+                history.selection = shape.id; polygon = nil; panning = false
               } label: {
                 HStack(spacing: 4) {
                   Image(systemName: shape.visible ? shape.icon : "eye.slash")
@@ -399,15 +558,15 @@ public struct TransferFunction2DEditor: View {
                   Text("\(index+1)").monospacedDigit()
                 }
                 .padding(.horizontal, 7).frame(minHeight: 29)
-                .background(selection == shape.id ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.1),
+                .background(history.selection == shape.id ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.1),
                             in: RoundedRectangle(cornerRadius: 5))
                 .overlay(RoundedRectangle(cornerRadius: 5)
-                  .stroke(selection == shape.id ? Color.accentColor : .clear))
+                  .stroke(history.selection == shape.id ? Color.accentColor : .clear))
               }.buttonStyle(.plain).id(shape.id)
             }
           }.padding(1)
         }
-        .onChange(of: selection) { if let selection { reader.scrollTo(selection) } }
+        .onChange(of: history.selection) { if let selection = history.selection { reader.scrollTo(selection) } }
       }
       .fixedSize(horizontal: false, vertical: true)
       if let shape = selected {
@@ -427,24 +586,10 @@ public struct TransferFunction2DEditor: View {
           }.disabled(full)
           tool("Delete", "trash") {
             let remaining = primitives.filter { $0.id != shape.id }
-            selection = remaining.last?.id
-            queue.submit(remaining, to: $function)
+            history.apply(remaining, selecting: remaining.last?.id, to: $function)
           }
         }
-        if !shape.subtract {
-          HStack {
-            colorPicker(shape, \.color, "Color")
-            tool("Color gradient", shape.gradient ? "circle.lefthalf.filled" : "circle") {
-              modify(shape) { $0.gradient.toggle() }
-            }
-            if shape.gradient {
-              colorPicker(shape, \.endColor, "End color")
-              tool("Swap colors", "arrow.left.arrow.right") {
-                modify(shape) { ($0.color, $0.endColor) = ($0.endColor, $0.color) }
-              }
-            }
-          }
-        }
+        if !shape.subtract || shape.curve != nil { fillControls(shape) }
         slider("Opacity", shape, \.opacity, stacked: stacked)
         if let arc = shape.arc {
           let range = TF2DArc.thicknessRange.lowerBound...arc.maxThickness
@@ -453,7 +598,7 @@ public struct TransferFunction2DEditor: View {
         }
         slider("Soft edge", shape, \.softness, stacked: stacked)
         slider("Rotation", shape, \.rotation, stacked: stacked, angle: true)
-        if shape.gradient && !shape.subtract {
+        if (shape.gradient && !shape.subtract) || shape.curve?.mapping == .local {
           slider("Direction", shape, \.gradientAngle, stacked: stacked, angle: true)
         }
       } else {
@@ -475,7 +620,7 @@ public struct TransferFunction2DEditor: View {
   private func slider(_ label: LocalizedStringKey, value: Binding<Float>, range: ClosedRange<Float>,
                       stacked: Bool, angle: Bool = false) -> some View {
     let v = value.wrappedValue
-    let control = Slider(value: value, in: range) { Text(label) }.labelsHidden()
+    let control = Slider(value: value, in: range, onEditingChanged: editingChanged) { Text(label) }.labelsHidden()
     let digits = range.upperBound < 1 ? 1 : 0
     let readout = Text(angle ? "\(Int((v * 180 / .pi).rounded()))°" : v.formatted(.percent.precision(.fractionLength(digits))))
       .monospacedDigit()
@@ -508,7 +653,7 @@ public struct TransferFunction2DEditor: View {
       get: { Color(linear: shape[keyPath: key]) },
       set: { value in
         let rgb = value.resolve(in: environment)
-        modify(shape) {
+        modify(shape, colorKey: key) {
           $0[keyPath: key] = simd_clamp(SIMD3(rgb.linearRed, rgb.linearGreen, rgb.linearBlue),
                                        .zero, SIMD3(repeating: 1))
         }
@@ -516,17 +661,22 @@ public struct TransferFunction2DEditor: View {
     ), supportsOpacity: false).labelsHidden().help(Text(label))
   }
 
-  private func modify(_ shape: TF2DPrimitive, _ edit: (inout TF2DPrimitive) -> Void) {
-    guard var active = selected, active.id == shape.id else { return }
-    edit(&active)
-    update(active)
+  private func editingChanged(_ editing: Bool) {
+    history.editingChanged(editing, in: function)
   }
 
-  private func update(_ shape: TF2DPrimitive) {
+  private func modify(_ shape: TF2DPrimitive, colorKey: WritableKeyPath<TF2DPrimitive, SIMD3<Float>>? = nil,
+                      _ edit: (inout TF2DPrimitive) -> Void) {
+    guard var active = selected, active.id == shape.id else { return }
+    edit(&active)
+    update(active, colorKey: colorKey)
+  }
+
+  private func update(_ shape: TF2DPrimitive, colorKey: WritableKeyPath<TF2DPrimitive, SIMD3<Float>>? = nil) {
     var shapes = primitives
     guard shape.valid, let i = shapes.firstIndex(where: { $0.id == shape.id }), shapes[i] != shape else { return }
     shapes[i] = shape
-    queue.submit(shapes, to: $function)
+    history.apply(shapes, selecting: shape.id, to: $function, colorKey: colorKey)
   }
 
   private func add(_ shape: TF2DPrimitive.Shape) {
@@ -536,20 +686,17 @@ public struct TransferFunction2DEditor: View {
 
   private func append(_ shape: TF2DPrimitive) {
     guard !full else { return }
-    queue.submit(primitives + [shape], to: $function)
-    selection = shape.id
+    history.apply(primitives + [shape], selecting: shape.id, to: $function)
     polygon = nil
     panning = false
   }
 
-  private func replace(_ tf: TransferFunction2D) {
+  private func replace(_ shapes: [TF2DPrimitive]) {
     probe.stop()
-    queue.cancel()
     viewport = TF2DViewport()
     polygon = nil
     panning = false
-    selection = tf.primitives.last?.id
-    function = tf
+    history.apply(shapes, selecting: shapes.last?.id, to: $function)
   }
 }
 

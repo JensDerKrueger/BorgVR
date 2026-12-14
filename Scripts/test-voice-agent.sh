@@ -41,6 +41,7 @@ from configure import create_configuration
 create_configuration(Path(sys.argv[1]), "localhost", "127.0.0.1", 8766, "0")
 ' "$TEMP"
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/modules" -I "$PRODUCTS" \
+  -I "$ROOT/Packages/BorgVRTF2DEditor/Sources/BorgVRTF2DRaster/include" \
   "$ROOT/Tests/VoiceAgentTests.swift" "$PRODUCTS/BorgVR.app/Contents/MacOS/BorgVR.debug.dylib" \
   -Xlinker -rpath -Xlinker "$PRODUCTS/BorgVR.app/Contents/MacOS" -o "$TEMP/voice-agent-tests"
 "$TEMP/voice-agent-tests" "$ROOT/c60_32.data" "$TEMP"

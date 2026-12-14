@@ -39,6 +39,34 @@ public struct TF1DRamp {
 struct TF1DStroke {
   private var previous: SIMD2<Float>?
 
+  /// Anchor the ramp at the two pointer positions and extend each end flat.
+  static func ramp(_ samples: inout [SIMD4<UInt8>], from start: CGPoint, to end: CGPoint,
+                   in size: CGSize, channels: [Int]) {
+    guard samples.count > 1, size.width > 0, size.height > 0 else { return }
+    let left = start.x <= end.x ? start : end
+    let right = start.x <= end.x ? end : start
+    let width = max(right.x - left.x, size.width / CGFloat(samples.count - 1))
+    let selected = channels.isEmpty ? [3] : channels
+    for i in samples.indices {
+      let x = CGFloat(i) / CGFloat(samples.count - 1) * size.width
+      let t = min(1, max(0, (x - left.x) / width))
+      let y = left.y + t * (right.y - left.y)
+      let value = UInt8(clamping: Int((255 * (1 - y / size.height)).rounded()))
+      for component in selected { samples[i][component] = value }
+    }
+  }
+
+  static func smooth(_ samples: inout [SIMD4<UInt8>], channels: [Int]) {
+    guard samples.count > 2 else { return }
+    let source = samples
+    for component in channels.isEmpty ? [3] : channels {
+      for i in 1..<(source.count - 1) {
+        let neighbors = Int(source[i - 1][component]) + Int(source[i + 1][component])
+        samples[i][component] = UInt8((neighbors + 2 * Int(source[i][component]) + 2) / 4)
+      }
+    }
+  }
+
   // Commit one segment per input event, not one renderer update per sample.
   mutating func paint(_ samples: inout [SIMD4<UInt8>], at point: CGPoint, in size: CGSize,
                       channels: [Int]) {

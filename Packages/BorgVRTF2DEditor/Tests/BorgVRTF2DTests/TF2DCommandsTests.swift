@@ -11,7 +11,9 @@ final class TF2DCommandsTests: XCTestCase {
     XCTAssertEqual(item["required"] as? [String], ["shape"])
     XCTAssertEqual(item["additionalProperties"] as? Bool, false)
     let fields = try XCTUnwrap(item["properties"] as? [String: [String: Any]])
-    let data = try JSONEncoder().encode(TF2DPrimitive(shape: .arc, size: [0.5, 0.1], thickness: 0.02))
+    var shape = TF2DPrimitive(shape: .arc, size: [0.5, 0.1], thickness: 0.02)
+    shape.fillMode = .curve
+    let data = try JSONEncoder().encode(shape)
     let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     XCTAssertEqual(Set(fields.keys), Set(encoded.keys))
     XCTAssertEqual(fields["shape"]?["enum"] as? [String], TF2DPrimitive.Shape.allCases.map(\.rawValue))

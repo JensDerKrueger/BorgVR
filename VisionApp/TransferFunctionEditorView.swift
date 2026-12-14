@@ -89,8 +89,8 @@ struct TransferFunctionEditorView: View {
             try? session.perform(.setTransferFunction2D(channel: channel, function: tf), source: .userInterface)
           }
         ), histogramCounts: histogram2D?.counts, channel: channel, probe: session.tf2DProbe,
-          sample: runtimeAppModel.volumeBrush.sampleHistogram)
-        .id(channel)
+          sample: runtimeAppModel.volumeBrush.sampleHistogram,
+          source: .init(samples: transferFunction.data, load: TransferFunction1D.readSamples))
       }
       .padding()
       .onReceive(runtimeAppModel.volumeBrush.$currentHistogram) { histogram2D = $0 }
