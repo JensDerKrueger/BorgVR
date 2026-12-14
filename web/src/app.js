@@ -1,6 +1,6 @@
-import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261214-tf2d";
-import { installTF2DEditor } from "./tf2d-editor.js?v=20261214";
-import { MAX_TF2D_BYTES, decodeHistogram } from "./transfer-function-2d.js?v=20261214";
+import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261214-probe";
+import { installTF2DEditor } from "./tf2d-editor.js?v=20261214-probe";
+import { MAX_TF2D_BYTES, decodeHistogram } from "./transfer-function-2d.js?v=20261214-probe";
 import { renderDatasetProvenance } from "./dataset-provenance.js?v=20261101";
 import { decodeAppleLZ4, encodeLZ4Block } from "./lz4.js?v=20260911-urltf";
 import {
@@ -1229,6 +1229,7 @@ function setControlsCollapsed(collapsed, options = {}) {
     localStorage.setItem(RENDER_CONTROLS_COLLAPSED_SETTING, controlsCollapsed ? "1" : "0");
   }
   renderControls.classList.toggle("collapsed", controlsCollapsed);
+  if (controlsCollapsed) editor2D?.cancelProbe();
   controlsCollapseButton.textContent = controlsCollapsed ? "UI" : "x";
   controlsCollapseButton.setAttribute("aria-label", controlsCollapsed ? "Show render controls" : "Hide render controls");
   controlsCollapseButton.title = controlsCollapsed ? "Show render controls" : "Hide render controls";

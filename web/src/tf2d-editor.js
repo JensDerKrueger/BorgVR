@@ -1,4 +1,5 @@
-import { MAX_ANGLE, MAX_PRIMITIVES, makePrimitive, sampleCurve, localPoint, inset } from "./transfer-function-2d.js?v=20261214";
+import { MAX_ANGLE, MAX_PRIMITIVES, makePrimitive, sampleCurve, localPoint, inset } from "./transfer-function-2d.js?v=20261214-probe";
+import { installProbe } from "./tf2d-probe.js?v=20261214-probe";
 
 const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 const srgb = x => Math.round(255 * clamp(x <= 0.0031308 ? 12.92*x : 1.055*x**(1/2.4) - 0.055));
@@ -75,6 +76,9 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
   const image = pixels.createImageData(256,256);
   const histories = new WeakMap();
   let tf, state, dataset, histogram, drag, polygon, before;
+  const probe = installProbe({ ui, renderer, draw, refresh,
+    apply: shape => change([...tf.primitives,shape],tf.primitives.length)
+  });
   const selected = () => tf.primitives[state.index];
   const snapshot = () => ({ shapes: tf.primitives, index: state.index });
   function remember(old) {
@@ -125,6 +129,7 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
   function sync(manifest) {
     const current = renderer.is2D && !renderer.colorMode ? renderer.transferFunction : null;
     if (dataset !== manifest) {
+      probe.stop();
       dataset = current ? manifest : null;
       histogram = null;
       if (dataset?.hasHistogram) {
@@ -138,6 +143,7 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
       }
     }
     if (tf !== current || current?.primitives !== state?.shapes) {
+      probe.stop();
       tf = current;
       drag = polygon = before = null;
       if (!tf) { state = null; return; }
@@ -151,22 +157,23 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
   }
 
   function refresh() {
+    if (!tf) return;
     const p = selected();
     ui("selection").replaceChildren(...tf.primitives.map((shape,i) =>
       new Option(`${i+1} · ${shape.shape}${shape.visible ? "" : " (hidden)"}`, String(i))));
     ui("selection").selectedIndex = state.index;
     ui("inspector").hidden = !p;
     const full = tf.primitives.length >= MAX_PRIMITIVES;
-    for (const id of ["rectangle","ellipse","arc","polygon"]) ui(id).disabled = full || !!polygon;
+    for (const id of ["rectangle","ellipse","arc","polygon"]) ui(id).disabled = full || !!polygon || probe.active;
     ui("undo").disabled = !!polygon || !state.undo.length;
     ui("redo").disabled = !!polygon || !state.redo.length;
-    ui("delete").disabled = !p;
-    ui("duplicate").disabled = !p || full;
+    ui("delete").disabled = !p || probe.active;
+    ui("duplicate").disabled = !p || full || probe.active;
     ui("duplicate").hidden = ui("delete").hidden = !!polygon;
     ui("cancel").hidden = ui("accept").hidden = !polygon;
     ui("accept").disabled = !(polygon?.length >= 3);
     ui("polygon").setAttribute("aria-pressed", String(!!polygon));
-    ui("histogram-row").hidden = !histogram;
+    probe.sync(histogram, full, !!polygon);
     for (const key of ["visible", "subtract"]) {
       ui(key).disabled = !p;
       ui(key).checked = !!p?.[key];
@@ -240,7 +247,19 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
       line(contour(p).map(v => world(p,v)),p.subtract ? "#ff974d" : p === selected() ? "#fff" : "#ffffff88",true);
     }
     ctx.setLineDash([]);
-    if (polygon) {
+    if (probe.active) {
+      const shape = probe.region;
+      if (shape) line(contour(shape).map(v => world(shape,v)), "#37d3f0", true);
+      if (probe.point) {
+        const [x,y] = probe.point;
+        if (shape?.shape === "arc") {
+          const circle = {center:[x,y],size:[shape.thickness,shape.thickness],rotation:0,shape:"ellipse"};
+          line(contour(circle).map(v => world(circle,v)), "#fff", true);
+        }
+        line([[x-8/width,y],[x+8/width,y]], "#fff", false);
+        line([[x,y-8/height],[x,y+8/height]], "#fff", false);
+      }
+    } else if (polygon) {
       line(polygon,"#37d3f0",false);
       polygon.forEach(handle);
     } else if (selected()?.visible) {
@@ -253,7 +272,7 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
     return [(e.clientX-rect.left)/rect.width,1-(e.clientY-rect.top)/rect.height];
   };
   canvas.addEventListener("pointerdown", e => {
-    if (!tf || drag || e.button !== 0) return;
+    if (!tf || drag || probe.active || e.button !== 0) return;
     e.preventDefault();
     canvas.focus({preventScroll:true});
     const start = point(e);
@@ -301,10 +320,10 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
   ui("polygon").onclick = () => { polygon = []; refresh(); };
   ui("accept").onclick = finishPolygon;
   ui("cancel").onclick = () => { polygon = null; refresh(); };
-  ui("undo").onclick = () => restore(state.undo,state.redo);
-  ui("redo").onclick = () => restore(state.redo,state.undo);
+  ui("undo").onclick = () => { probe.stop(); restore(state.undo,state.redo); };
+  ui("redo").onclick = () => { probe.stop(); restore(state.redo,state.undo); };
   canvas.addEventListener("keydown", e => {
-    if (e.key === "Escape") ui("cancel").click();
+    if (e.key === "Escape" && polygon) ui("cancel").click();
     if (e.key === "Enter") finishPolygon();
     if (e.key === "Delete" || e.key === "Backspace") ui("delete").click();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
@@ -352,7 +371,7 @@ export function installTF2DEditor({ renderer, commit, loadHistogram, report }) {
     input.addEventListener("change",finish);
   }
   new ResizeObserver(draw).observe(canvas);
-  return {sync};
+  return {sync, cancelProbe: probe.cancel};
 }
 
 /*

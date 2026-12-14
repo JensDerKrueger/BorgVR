@@ -454,8 +454,9 @@ Older v5-only clients and servers need updating before they can open v6 files.
 - Responsive desktop and mobile UI with touch interaction and shareable renderer URLs.
 - Optional persistent brick cache backed by IndexedDB, including cache statistics and clearing.
 - Independent 1D and 2D transfer functions per scalar channel, with optional lighting.
-  The 2D editor uses the stored scalar/gradient histogram when available, supports
-  editable `.tf2d` files, and includes the active functions in shareable links.
+  The 2D editor supports a volume eyedropper, isolated previews and automatic arc
+  fitting on stored scalar/gradient histograms. Only confirmed edits are included
+  in exported `.tf2d` files and shareable links.
 - Dataset provenance with timestamps is available in the dataset information panel.
 - GPU-generated subbrick skipping and opacity-adaptive sampling are enabled by default.
   Both can be toggled in the Rendering panel; adaptive sampling applies to TF modes only.

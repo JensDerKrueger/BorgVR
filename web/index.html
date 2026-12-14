@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>BorgVR WebGPU</title>
     <link rel="icon" href="./assets/borgvr.jpg">
-    <link rel="stylesheet" href="./styles/main.css?v=20261214-tf2d">
+    <link rel="stylesheet" href="./styles/main.css?v=20261214-probe">
   </head>
   <body>
     <main class="app-shell">
@@ -129,30 +129,46 @@
                 <canvas width="512" height="288" id="tf2d-canvas" tabindex="0" aria-label="Scalar value and gradient magnitude"></canvas>
               </div>
               <div class="tf2d-scale"><span>0%</span><span>Scalar value</span><span>100%</span></div>
-              <div class="tf2d-line">
-                <select id="tf2d-selection" class="tf-catalog-select" aria-label="Primitive"></select>
-                <label><input id="tf2d-visible" type="checkbox">Visible</label>
-                <label><input id="tf2d-subtract" type="checkbox">Cutout</label>
+              <div class="tf2d-tools tf2d-probes">
+                <button type="button" class="tf-command-button" id="tf2d-eyedropper" title="Volume eyedropper" aria-label="Volume eyedropper"><svg class="lucide lucide-pipette" xmlns="http://www.w3.org/2000/svg" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="m12 9-8.414 8.414A2 2 0 0 0 3 18.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 3.828 21h1.344a2 2 0 0 0 1.414-.586L15 12" /> <path d="m18 9 .4.4a1 1 0 1 1-3 3l-3.8-3.8a1 1 0 1 1 3-3l.4.4 3.4-3.4a1 1 0 1 1 3 3z" /> <path d="m2 22 .414-.414" /> </svg></button>
+                <button type="button" class="tf-command-button" id="tf2d-preview" title="Volume preview" aria-label="Volume preview"><svg class="lucide lucide-scan-eye" xmlns="http://www.w3.org/2000/svg" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M3 7V5a2 2 0 0 1 2-2h2" /> <path d="M17 3h2a2 2 0 0 1 2 2v2" /> <path d="M21 17v2a2 2 0 0 1-2 2h-2" /> <path d="M7 21H5a2 2 0 0 1-2-2v-2" /> <circle cx="12" cy="12" r="1" /> <path d="M18.944 12.33a1 1 0 0 0 0-.66 7.5 7.5 0 0 0-13.888 0 1 1 0 0 0 0 .66 7.5 7.5 0 0 0 13.888 0" /> </svg></button>
+                <button type="button" class="tf-command-button" id="tf2d-auto-arc" title="Automatic arc" aria-label="Automatic arc"><svg class="lucide lucide-rainbow" xmlns="http://www.w3.org/2000/svg" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M22 17a10 10 0 0 0-20 0" /> <path d="M6 17a6 6 0 0 1 12 0" /> <path d="M10 17a2 2 0 0 1 4 0" /> </svg></button>
+                <label id="tf2d-histogram-row" hidden>Histogram<input id="tf2d-intensity" type="range" min="0" max="1" step="0.01" value="0.85"></label>
+                <output id="tf2d-readout" hidden></output>
+                <button type="button" class="tf-command-button" id="tf2d-apply" title="Apply selection" aria-label="Apply selection" hidden><svg class="lucide lucide-check" xmlns="http://www.w3.org/2000/svg" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M20 6 9 17l-5-5" /> </svg></button>
+                <button type="button" class="tf-command-button" id="tf2d-stop" title="Cancel preview" aria-label="Cancel preview" hidden><svg class="lucide lucide-x" xmlns="http://www.w3.org/2000/svg" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M18 6 6 18" /> <path d="m6 6 12 12" /> </svg></button>
               </div>
-              <div id="tf2d-inspector">
+              <div class="tf2d-tools tf2d-probes" id="tf2d-options" hidden>
+                <label for="tf2d-size" id="tf2d-size-label">Radius</label>
+                <input type="range" id="tf2d-size" step="any">
+                <output id="tf2d-size-value" for="tf2d-size"></output>
+                <button type="button" class="tf-command-button" id="tf2d-isolate" title="Isolate selection" aria-label="Isolate selection"><svg class="lucide lucide-contrast" xmlns="http://www.w3.org/2000/svg" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <circle cx="12" cy="12" r="10" /> <path d="M12 18a6 6 0 0 0 0-12z" /> </svg></button>
+              </div>
+              <div id="tf2d-properties">
                 <div class="tf2d-line">
-                  <select id="tf2d-fill" class="tf-catalog-select" aria-label="Fill">
-                    <option value="solid">Solid</option><option value="linear">Linear</option><option value="curve">1D curve</option>
-                  </select>
-                  <input id="tf2d-color" type="color" aria-label="Start color" title="Start color">
-                  <input id="tf2d-endColor" type="color" aria-label="End color" title="End color">
-                  <label id="tf2d-global-row"><input id="tf2d-global" type="checkbox">Global</label>
-                  <button type="button" class="small-command-button" id="tf2d-copy" title="Copy active 1D transfer function into the selected shape">Use 1D</button>
+                  <select id="tf2d-selection" class="tf-catalog-select" aria-label="Primitive"></select>
+                  <label><input id="tf2d-visible" type="checkbox">Visible</label>
+                  <label><input id="tf2d-subtract" type="checkbox">Cutout</label>
                 </div>
-                <div class="tf2d-sliders">
-                  <label>Opacity<input id="tf2d-opacity" type="range" min="0" max="1" step="0.01"></label>
-                  <label>Soft edge<input id="tf2d-softness" type="range" min="0" max="1" step="0.01"></label>
-                  <label>Rotation<input id="tf2d-rotation" type="range" min="-180" max="180" step="1"></label>
-                  <label>Direction<input id="tf2d-gradientAngle" type="range" min="-180" max="180" step="1"></label>
-                  <label>Thickness<input id="tf2d-thickness" type="range" min="0.008" max="0.4" step="0.001"></label>
+                <div id="tf2d-inspector">
+                  <div class="tf2d-line">
+                    <select id="tf2d-fill" class="tf-catalog-select" aria-label="Fill">
+                      <option value="solid">Solid</option><option value="linear">Linear</option><option value="curve">1D curve</option>
+                    </select>
+                    <input id="tf2d-color" type="color" aria-label="Start color" title="Start color">
+                    <input id="tf2d-endColor" type="color" aria-label="End color" title="End color">
+                    <label id="tf2d-global-row"><input id="tf2d-global" type="checkbox">Global</label>
+                    <button type="button" class="small-command-button" id="tf2d-copy" title="Copy active 1D transfer function into the selected shape">Use 1D</button>
+                  </div>
+                  <div class="tf2d-sliders">
+                    <label>Opacity<input id="tf2d-opacity" type="range" min="0" max="1" step="0.01"></label>
+                    <label>Soft edge<input id="tf2d-softness" type="range" min="0" max="1" step="0.01"></label>
+                    <label>Rotation<input id="tf2d-rotation" type="range" min="-180" max="180" step="1"></label>
+                    <label>Direction<input id="tf2d-gradientAngle" type="range" min="-180" max="180" step="1"></label>
+                    <label>Thickness<input id="tf2d-thickness" type="range" min="0.008" max="0.4" step="0.001"></label>
+                  </div>
                 </div>
               </div>
-              <label id="tf2d-histogram-row" hidden>Histogram<input id="tf2d-intensity" type="range" min="0" max="1" step="0.01" value="0.85"></label>
             </div>
             <div class="editor-toolbar">
               <div class="tf-channel-row" aria-label="Transfer function channels">
@@ -274,7 +290,7 @@
       </section>
     </main>
 
-    <script type="module" src="./src/app.js?v=20261214-tf2d"></script>
+    <script type="module" src="./src/app.js?v=20261214-probe"></script>
   </body>
 </html>
 

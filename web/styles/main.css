@@ -962,6 +962,13 @@ p {
 }
 .tf2d-tools button:disabled { opacity: 0.4; cursor: default; }
 .tf2d-tools button[aria-pressed="true"] { color: var(--cyan); border-color: currentColor; }
+.tf2d-probes { font-size: 12px; font-variant-numeric: tabular-nums; }
+.tf2d-probes button { flex: 0 1 36px; }
+.tf2d-probes output { color: var(--soft); text-align: center; }
+#tf2d-readout, #tf2d-size, #tf2d-histogram-row { flex: 1; min-width: 0; }
+#tf2d-size-label { padding: 0; display: block; }
+#tf2d-size-value { min-width: 44px; }
+#render-canvas.picking-volume { cursor: crosshair; }
 .tf2d-plot {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);

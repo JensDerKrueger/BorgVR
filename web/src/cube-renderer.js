@@ -1,5 +1,5 @@
 import { BrickAtlas } from "./brick-atlas.js?v=20261214-tf2d";
-import { TransferFunction2D } from "./transfer-function-2d.js?v=20261214";
+import { TransferFunction2D } from "./transfer-function-2d.js?v=20261214-probe";
 import { ASTC_SLICED_3D_FEATURE, colorInterpretation } from "./astc.js?v=20261213-native-astc";
 import { buildMarkerRenderGeometry } from "./marker-tube-mesh.js?v=20260922-marker-direction";
 import { createDefaultTransferFunction } from "./transfer-function.js?v=20261101-filter-footprint";
@@ -25,6 +25,7 @@ struct Uniforms {
   diffuseLightColor: vec4<f32>,
   specularLightColor: vec4<f32>,
   optimizations: vec4<f32>,
+  probe: vec4<f32>, // Pixel x/y, selected channel, enabled
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -70,6 +71,7 @@ struct LevelTable {
 @group(0) @binding(12) var transferFunction4: texture_2d<f32>;
 @group(0) @binding(13) var secondaryVolumeAtlas: texture_3d<f32>;
 @group(0) @binding(14) var<storage, read> subbrickMasks: BrickMeta;
+@group(0) @binding(15) var<storage, read_write> probeResult: vec2<f32>;
 
 const BI_MISSING: u32 = 0u;
 const BI_CHILD_EMPTY: u32 = 1u;
@@ -612,6 +614,9 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
 
   var accumulatedColor = vec3<f32>(0.0);
   var accumulatedAlpha = 0.0;
+  let picking = uniforms.probe.w != 0.0 && all(floor(input.position.xy) == uniforms.probe.xy);
+  var strongest = 0.0;
+  var picked = vec2<f32>(0.0);
   let renderMode = u32(uniforms.dataInfo.y + 0.5);
   let isoValue = uniforms.dataInfo.z;
   let markerDepth = textureLoad(markerDepthTexture, vec2<i32>(input.position.xy), 0);
@@ -741,8 +746,16 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
               sampleColor
             );
           }
+          let contribution = (1.0 - accumulatedAlpha) * alpha;
+          if (picking && contribution > strongest) {
+            // Same interaction depth as Metal: strongest visible contribution
+            // across all channels. Read the selected channel at that location.
+            strongest = contribution;
+            let i = u32(uniforms.probe.z);
+            picked = (vec2<f32>(u[i], v[i]) * 256.0 - 0.5) / 255.0;
+          }
           accumulatedColor = accumulatedColor + (1.0 - accumulatedAlpha) * sampleColor * alpha;
-          accumulatedAlpha = accumulatedAlpha + (1.0 - accumulatedAlpha) * alpha;
+          accumulatedAlpha = accumulatedAlpha + contribution;
         }
         if (accumulatedAlpha > 0.99) {
           break;
@@ -756,6 +769,7 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
     currentRayT = nextRayT;
   }
 
+  if (picking && strongest > 0.0) { probeResult = picked; }
   return vec4<f32>(accumulatedColor, accumulatedAlpha);
 }
 `;
@@ -863,7 +877,7 @@ fn meshFragmentMain(input: MeshVertexOut) -> @location(0) vec4<f32> {
 
 const MAX_BRICK_REQUEST_LIST_IDS = 65536;
 const BRICK_REQUEST_READBACK_INTERVAL = 1;
-const UNIFORM_BUFFER_BYTE_LENGTH = 368;
+const UNIFORM_BUFFER_BYTE_LENGTH = 384;
 const MARKER_UNIFORM_BUFFER_BYTE_LENGTH = 128;
 const MARKER_INSTANCE_STRIDE = 32;
 const MESH_VERTEX_STRIDE = 44;
@@ -1171,6 +1185,7 @@ export class CoordinateCubeRenderer {
     }
 
     manifest = normalizeManifestForRenderer(manifest);
+    this.setTransferPreview(null);
     const physicalSize = manifest.volume.size.map(
       (value, index) => value * manifest.volume.voxelSpacing[index]
     );
@@ -1248,6 +1263,7 @@ export class CoordinateCubeRenderer {
     const previous = this.is2D;
     this.renderMode = mode;
     if (previous !== this.is2D && this.device) {
+      this.previewTables = null;
       if (this.is2D) this.transferFunctions2D ??= Array.from({length: 4}, () => new TransferFunction2D());
       this.transferFunctions = this.is2D ? this.transferFunctions2D : this.transferFunctions1D;
       for (let channel = 0; channel < this.transferFunctions.length; channel++) {
@@ -1289,7 +1305,27 @@ export class CoordinateCubeRenderer {
   }
 
   activeTransferFunctions() {
-    return this.transferFunctions.slice(0, Math.max(1, this.componentCount));
+    return this.previewTables ?? this.transferFunctions.slice(0, Math.max(1, this.componentCount));
+  }
+
+  // Keep the editable tables (including their undo stacks and exports) untouched.
+  setTransferPreview(region, isolated = false) {
+    if (!this.is2D || (!region && !this.previewTables)) return;
+    const previous = this.activeTransferFunctions();
+    this.previewTables = null;
+    if (region) {
+      this.blankTable ??= new TransferFunction2D([]);
+      this.previewTable ??= new TransferFunction2D([]);
+      this.previewTables = this.activeTransferFunctions();
+      if (isolated) this.previewTables.fill(this.blankTable);
+      this.previewTable.preview(this.previewTables[this.selectedTransferFunctionChannel], region);
+      this.previewTables[this.selectedTransferFunctionChannel] = this.previewTable;
+    }
+    this.activeTransferFunctions().forEach((table, i) => {
+      if (table !== previous[i] || table === this.previewTable) this.updateTransferFunctionTexture(i);
+    });
+    this.reclassifyCurrentDataset();
+    this.drawNow();
   }
 
   selectTransferFunctionChannel(channel, redraw = true) {
@@ -1297,6 +1333,7 @@ export class CoordinateCubeRenderer {
       Math.max(0, Math.trunc(channel)),
       Math.max(0, this.componentCount - 1)
     );
+    if (this.selectedTransferFunctionChannel !== nextChannel) this.setTransferPreview(null);
     this.selectedTransferFunctionChannel = nextChannel;
     this.transferFunction = this.transferFunctions[nextChannel] ?? null;
     this.transferFunctionTexture = this.transferFunctionTextures[nextChannel] ?? null;
@@ -1383,6 +1420,7 @@ export class CoordinateCubeRenderer {
       return;
     }
     transferFunction.loadNative(buffer);
+    this.setTransferPreview(null);
     this.recreateTransferFunctionTexture(channel);
     this.updateTransferFunctionTexture(channel);
     if (this.renderMode !== RENDER_MODES.get("iso")) {
@@ -1392,6 +1430,7 @@ export class CoordinateCubeRenderer {
   }
 
   finishTransferFunctionEdit() {
+    this.setTransferPreview(null);
     this.updateTransferFunctionTexture();
     if (this.renderMode !== RENDER_MODES.get("iso")) {
       this.reclassifyCurrentDataset();
@@ -1526,6 +1565,10 @@ export class CoordinateCubeRenderer {
     this.uniformBuffer = this.device.createBuffer({
       size: UNIFORM_BUFFER_BYTE_LENGTH,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    });
+    this.probeResult = this.device.createBuffer({
+      size: 8,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
 
     this.pipeline = await this.device.createRenderPipelineAsync({
@@ -1770,7 +1813,7 @@ export class CoordinateCubeRenderer {
   }
 
   updateTransferFunctionTexture(channel = this.selectedTransferFunctionChannel) {
-    const transferFunction = this.transferFunctions[channel];
+    const transferFunction = this.previewTables?.[channel] ?? this.transferFunctions[channel];
     const transferFunctionTexture = this.transferFunctionTextures[channel];
     if (!transferFunction || !transferFunctionTexture) {
       return;
@@ -1884,7 +1927,8 @@ export class CoordinateCubeRenderer {
         { binding: 11, resource: this.transferFunctionTextures[2].createView() },
         { binding: 12, resource: this.transferFunctionTextures[3].createView() },
         { binding: 13, resource: secondaryVolumeTexture.createView() },
-        { binding: 14, resource: { buffer: this.brickAtlas?.subbrickCache?.masks ?? this.fallbackBrickMetaBuffer } }
+        { binding: 14, resource: { buffer: this.brickAtlas?.subbrickCache?.masks ?? this.fallbackBrickMetaBuffer } },
+        { binding: 15, resource: { buffer: this.probeResult } }
       ]
     });
   }
@@ -2338,7 +2382,24 @@ export class CoordinateCubeRenderer {
     this.requestRender();
   }
 
-  draw() {
+  async pickTransferPoint(x, y) {
+    if (!this.is2D || this.colorMode || !this.hasScene || !(x >= 0 && x < 1 && y >= 0 && y < 1)) return null;
+    this.resize();
+    const readback = this.device.createBuffer({ size: 8, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    try {
+      this.device.queue.writeBuffer(this.probeResult, 0, new Float32Array([-1, -1]));
+      if (!this.draw({ x: Math.floor(x * this.canvas.width), y: Math.floor(y * this.canvas.height), readback })) {
+        return null;
+      }
+      await readback.mapAsync(GPUMapMode.READ);
+      const [value, gradient] = new Float32Array(readback.getMappedRange());
+      return value < 0 ? null : [value, gradient];
+    } finally {
+      readback.destroy();
+    }
+  }
+
+  draw(probe = null) {
     const drawStart = performance.now();
     if (!this.device ||
         !this.depthTexture ||
@@ -2362,7 +2423,7 @@ export class CoordinateCubeRenderer {
     }
     const colorView = this.context.getCurrentTexture().createView();
     if (this.hasScene) {
-      this.updateUniforms();
+      this.updateUniforms(probe);
       this.updateMeasurementLabelLayout();
     } else {
       this.measurementLabelLayoutCallback?.([]);
@@ -2448,6 +2509,7 @@ export class CoordinateCubeRenderer {
     }
 
     volumePass.end();
+    if (probe) encoder.copyBufferToBuffer(this.probeResult, 0, probe.readback, 0, 8);
     const shouldReadBack = this.hasScene &&
       !this.brickRequestReadbackInFlight &&
       this.frameIndex % BRICK_REQUEST_READBACK_INTERVAL === 0;
@@ -2473,9 +2535,10 @@ export class CoordinateCubeRenderer {
     if (shouldReadBack) {
       this.readBackBrickRequests();
     }
+    return true;
   }
 
-  updateUniforms() {
+  updateUniforms(probe) {
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
     const projection = perspectiveWebGPU(45 * Math.PI / 180, aspect, 0.05, 1000);
     const view = translation(this.panX, this.panY, -this.distance);
@@ -2526,7 +2589,8 @@ export class CoordinateCubeRenderer {
       this.subbrickSkipping && this.brickAtlas?.subbrickCache ? 1 : 0,
       this.opacityAdaptiveSampling ? 1 : 0,
       this.brickAtlas?.subbrickCache?.divisions ?? 1,
-      this.brickAtlas?.subbrickCache?.maskStride ?? 1
+      this.brickAtlas?.subbrickCache?.maskStride ?? 1,
+      probe?.x ?? 0, probe?.y ?? 0, this.selectedTransferFunctionChannel, probe ? 1 : 0
     ]));
     if (this.markerUniformBuffer) {
       this.device.queue.writeBuffer(

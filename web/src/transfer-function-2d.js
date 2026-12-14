@@ -94,7 +94,7 @@ export function inset(p, u, v) {
   return inside ? 2 * Math.sqrt(nearest) : -1;
 }
 
-function accumulate(p, cells) {
+function rasterize(p, cells, overlay = null) {
   const c = Math.cos(p.rotation), s = Math.sin(p.rotation);
   const [cx, cy] = p.center, [w, h] = p.size;
   const rx = (Math.abs(c*w) + Math.abs(s*h) + (p.thickness ?? 0)) / 2;
@@ -109,6 +109,13 @@ function accumulate(p, cells) {
       const u = (dx*c + dy*s) / w + 0.5, v = (dy*c - dx*s) / h + 0.5;
       const d = inset(p, u, v);
       if (d < 0) continue;
+      if (overlay) {
+        const i = (y*n + x)*4;
+        overlay[i] = 0;
+        overlay[i+1] = 230;
+        overlay[i+2] = overlay[i+3] = 255;
+        continue;
+      }
       const t = p.softness ? Math.min(1, d / p.softness) : 1;
       const pos = p.curve?.mapping === "global" ? x / 255 :
         clamp(0.5 + ((u - 0.5)*ax + (v - 0.5)*ay) * scale);
@@ -137,7 +144,10 @@ export class TransferFunction2D {
   data = new Uint8Array(n * n * 4);
   sums = new Uint32Array((n + 1) ** 2);
 
-  constructor() { this.reset(); }
+  constructor(primitives) {
+    if (primitives) this.setPrimitives(primitives);
+    else this.reset();
+  }
 
   reset() {
     this.setPrimitives([{ ...makePrimitive(), center: [0.56, 0.5], size: [0.84, 1],
@@ -162,26 +172,37 @@ export class TransferFunction2D {
 
   setPrimitives(primitives) {
     this.primitives = primitives;
-    const cells = new Float32Array(n * n * 6);
-    for (const p of primitives) if (p.visible && p.opacity > 0) accumulate(p, cells);
     this.data.fill(0);
+    if (!primitives.length) return this.updateVisibility();
+    const cells = new Float32Array(n * n * 6);
+    for (const p of primitives) if (p.visible && p.opacity > 0) rasterize(p, cells);
+    for (let i = 0; i < n * n; i++) {
+      const j = i * 6;
+      if (cells[j+3] <= 0) continue;
+      for (let k = 0; k < 3; k++)
+        this.data[i*4+k] = Math.round(255 * clamp(cells[j+k] / cells[j+3]));
+      this.data[i*4+3] = Math.round(255 * cells[j+4] * (1 - cells[j+5]));
+    }
+    this.updateVisibility();
+  }
+
+  preview(base, region) {
+    this.data.set(base.data);
+    rasterize(region, null, this.data);
+    this.updateVisibility();
+  }
+
+  updateVisibility() {
     this.minVisibleIndex = -1;
     this.maxVisibleIndex = -1;
     // Summed-area table: exact range queries in O(1), including holes and cutouts.
     for (let y = 0; y < n; y++) {
       let row = 0;
       for (let x = 0; x < n; x++) {
-        const i = y * n + x, j = i * 6;
-        if (cells[j+3] > 0) {
-          for (let k = 0; k < 3; k++)
-            this.data[i*4+k] = Math.round(255 * clamp(cells[j+k] / cells[j+3]));
-          const alpha = Math.round(255 * cells[j+4] * (1 - cells[j+5]));
-          this.data[i*4+3] = alpha;
-          if (alpha > 0) {
-            row++;
-            this.minVisibleIndex = this.minVisibleIndex < 0 ? x : Math.min(this.minVisibleIndex, x);
-            this.maxVisibleIndex = Math.max(this.maxVisibleIndex, x);
-          }
+        if (this.data[(y*n+x)*4 + 3] > 0) {
+          row++;
+          this.minVisibleIndex = this.minVisibleIndex < 0 ? x : Math.min(this.minVisibleIndex, x);
+          this.maxVisibleIndex = Math.max(this.maxVisibleIndex, x);
         }
         const offset = (y + 1) * (n + 1) + x + 1;
         this.sums[offset] = this.sums[offset - n - 1] + row;

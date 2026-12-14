@@ -133,7 +133,7 @@ async function main() {
   let browser;
   try {
     browser = await chromium.launch({ channel: process.env.WEBGPU_TEST_BROWSER || "msedge", headless: true, args: ["--enable-unsafe-webgpu", "--use-angle=metal"] });
-    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 }, hasTouch: true });
     page.on("console", message => { if (message.type() === "error") console.error(message.text()); });
     await page.goto(`http://127.0.0.1:${server.address().port}/gpu-tests`);
     const result = await page.evaluate(async () => {
@@ -280,6 +280,25 @@ async function main() {
       }, y);
       const png = await page.locator("canvas").screenshot({path:path.join(screenshots,`gradient-${y}.png`)});
       coverage.push(bluePixelCount(png));
+      if (y === 0.05) {
+        const {data, width, height} = PNG.sync.read(png);
+        const hits = [];
+        for (let i=0; i<data.length; i+=4) if (data[i+2] > 200 && data[i] < 20) hits.push(i/4);
+        const index = hits[Math.floor(hits.length/2)];
+        const pixel = [(index%width+0.5)/width, (Math.floor(index/width)+0.5)/height];
+        const [hit, miss, clipped] = await page.evaluate(async pixel => {
+          const r = window.testRenderer;
+          const hit = await r.pickTransferPoint(...pixel);
+          const miss = await r.pickTransferPoint(0.01, 0.01);
+          r.setClipBound(0, "min", 0.95);
+          const clipped = await r.pickTransferPoint(...pixel);
+          r.resetClipping();
+          return [hit, miss, clipped];
+        }, pixel);
+        assert.ok(hit && hit[0] >= 0.69 && hit[1] <= 0.12, "Eyedropper sampled outside the visible band: " + hit);
+        assert.equal(miss, null, "A background pick reused stale GPU data");
+        assert.equal(clipped, null, "A pick ignored the clipping box");
+      }
     }
     assert.ok(coverage[0] > 1000 && coverage[0] > 5 * coverage[1], "Gradient selection in 2D shader: " + coverage);
     assert.equal(coverage[2], 0, "Empty 2D transfer function must be transparent");
@@ -453,6 +472,51 @@ async function main() {
     await page.locator('[data-render-mode="tf2d"]').click();
     await page.locator("#tf2d-intensity").waitFor();
     assert.equal(histogramRequests, 1);
+    const originalURL = page.url();
+    const inspector = page.locator("#tf2d-readout");
+    const volumeCanvas = page.locator("#render-canvas");
+    await page.locator("#tf2d-eyedropper").click();
+    await volumeCanvas.click({position:{x:3, y:3}});
+    await page.waitForFunction(() => document.getElementById("tf2d-readout").value === "No volume hit");
+    const frame = PNG.sync.read(await volumeCanvas.screenshot());
+    const bright = [];
+    for (let i=0; i<frame.data.length; i+=4) if (frame.data[i]>65) bright.push(i/4);
+    assert.ok(bright.length, "No visible volume to pick");
+    const target = bright[Math.floor(bright.length/2)];
+    await volumeCanvas.click({position:{x:target%frame.width, y:Math.floor(target/frame.width)}});
+    const ready = () => page.waitForFunction(() => !document.getElementById("tf2d-apply").disabled);
+    await ready();
+    assert.match(await inspector.textContent(), /% · .*%/);
+    await page.screenshot({path:path.join(screenshots,"eyedropper.png")});
+    assert.equal(page.url(), originalURL);
+    await page.locator("#tf2d-apply").click();
+    assert.equal(await page.locator("#tf2d-selection option:checked").textContent(),"2 · ellipse");
+    await page.locator("#tf2d-undo").click();
+    assert.equal(page.url(),originalURL);
+    await page.locator("#tf2d-auto-arc").click();
+    const plot = await page.locator("#tf2d-canvas").boundingBox();
+    const ridge = x => [plot.x+plot.width*x/255, plot.y+plot.height*(1-Math.sqrt(118**2-(x-128)**2)/255)];
+    await page.mouse.move(...ridge(128));
+    await ready();
+    assert.equal(page.url(),originalURL,"Preview leaked into share link");
+    await page.screenshot({path:path.join(screenshots,"automatic-arc.png")});
+    await page.mouse.click(...ridge(76));
+    await page.waitForFunction(() => document.getElementById("tf2d-selection").length === 2);
+    assert.equal(await page.locator("#tf2d-selection option:checked").textContent(),"2 · arc");
+    await page.locator("#tf2d-undo").click();
+    assert.equal(page.url(),originalURL);
+    await page.locator("#tf2d-preview").click();
+    await page.locator("#tf2d-canvas").click();
+    await page.locator("#tf2d-isolate").click();
+    await page.keyboard.press("Escape");
+    assert.equal(page.url(),originalURL,"Cancelling a preview must preserve the transfer function");
+    await page.locator("#tf2d-preview").click();
+    await page.locator("#tf2d-canvas").click();
+    await page.locator('[data-render-mode="tf"]').click();
+    await page.locator('[data-render-mode="tf2d"]').click();
+    assert.ok(await page.locator("#tf2d-options").isHidden());
+    assert.equal(page.url(),originalURL,"Switching modes during preview must restore the real TF");
+    assert.equal(histogramRequests, 1, "The same dataset should reuse its histogram");
     await page.locator("#tf-load-input").setInputFiles(path.resolve(__dirname,"../TransferFunctions/Edges.tf2d"));
     await page.waitForFunction(() => document.querySelector("#tf2d-selection").length === 2);
     await page.locator("#tf2d-rectangle").click();
@@ -608,6 +672,16 @@ async function main() {
     assert.ok(mobileView.y + mobileView.height <= controls.y, "2D editor obscures the volume on mobile");
     assert.ok(await page.locator("#tf2d").evaluate(el => el.scrollWidth <= el.clientWidth+1));
     await page.screenshot({path:path.join(screenshots,"mobile-tf2d.png")});
+    await page.locator("#tf2d-auto-arc").click();
+    const touchPlot = await page.locator("#tf2d-canvas").boundingBox();
+    await page.touchscreen.tap(touchPlot.x+touchPlot.width/2, touchPlot.y+touchPlot.height*(1-118/255));
+    await ready();
+    await page.locator("#tf2d-size").fill("0.03");
+    await ready();
+    assert.equal(await page.locator("#tf2d-selection option").count(),4,"Touch should pin, not commit");
+    await page.screenshot({path:path.join(screenshots,"mobile-arc.png")});
+    await page.locator("#tf2d-apply").click();
+    assert.equal(await page.locator("#tf2d-selection option").count(),5);
     console.log("WebGPU RGB/RGBA pixel tests (desktop/mobile, no TF/ISO, alpha epsilon), scalar pipelines, subbrick occupancy and provenance passed:", result.reports.join(", "));
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
 }
