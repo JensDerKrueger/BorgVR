@@ -176,16 +176,16 @@ public struct VoiceAgentView: View {
         Divider()
         HStack(alignment: .bottom, spacing: 12) {
           Button { Task { await agent.toggleMicrophone() } } label: {
-            Image(systemName: speech.isRecording ? "stop.circle.fill" : "mic.fill").frame(width: 28, height: 28)
+            Image(systemName: speech.isMicrophoneActive ? "stop.circle.fill" : "mic.fill").frame(width: 28, height: 28)
           }
           .buttonStyle(.bordered)
-          .tint(speech.isRecording ? .red : .accentColor)
-          .help(voiceAgentText(speech.isRecording ? "Finish speaking" : "Speak"))
-          .accessibilityLabel(voiceAgentText(speech.isRecording ? "Finish speaking" : "Speak"))
+          .tint(speech.isMicrophoneActive ? .red : .accentColor)
+          .help(voiceAgentText(speech.isMicrophoneActive ? "Finish speaking" : "Speak"))
+          .accessibilityLabel(voiceAgentText(speech.isMicrophoneActive ? "Finish speaking" : "Speak"))
           .disabled(agent.connectionState == .connecting || !agent.isAvailable)
           TextField(voiceAgentText("Message"), text: $text, axis: .vertical)
             .lineLimit(1...4).textFieldStyle(.roundedBorder)
-            .disabled(speech.isRecording)
+            .disabled(speech.isMicrophoneActive)
             .submitLabel(.send)
             .onSubmit { sendMessage() }
             .onKeyPress(.return, phases: .down) { key in
@@ -298,7 +298,7 @@ public struct VoiceAgentView: View {
   }
 
   private var canSwitchModel: Bool {
-    !agent.busy && !speech.isRecording && agent.connectionState != .connecting
+    !agent.busy && !speech.isMicrophoneActive && agent.connectionState != .connecting
   }
 
   private var modelMenu: some View {
@@ -350,7 +350,7 @@ public struct VoiceAgentView: View {
 
   private var canSendMessage: Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 8192 &&
-      !speech.isRecording && agent.connectionState != .connecting && agent.isAvailable
+      !speech.isMicrophoneActive && agent.connectionState != .connecting && agent.isAvailable
   }
 
   private var deletionTitle: String {

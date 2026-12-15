@@ -5,12 +5,18 @@ import AVFoundation
 
 @MainActor
 final class VoiceAgentSpeech: ObservableObject {
-  @Published private(set) var isRecording = false
+  private enum InputState { case idle, starting, recording }
+  @Published private var inputState = InputState.idle
+  var isMicrophoneActive: Bool { inputState != .idle }
+  var isRecording: Bool { inputState == .recording }
   @Published private(set) var transcript = ""
   var onFinal: ((String) -> Void)?
   var onFailure: ((Error) -> Void)?
   private let engine = AVAudioEngine()
   private let synthesizer = AVSpeechSynthesizer()
+  #if !os(macOS)
+  private let audioSession = VoiceAgentAudioSession()
+  #endif
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var recognition: SFSpeechRecognitionTask?
   private var recognizer: SFSpeechRecognizer?
@@ -42,34 +48,39 @@ final class VoiceAgentSpeech: ObservableObject {
 
   func start(onDeviceOnly: Bool) async throws {
     cancel()
-    synthesizer.stopSpeaking(at: .immediate)
     let id = generation
+    inputState = .starting
+    defer {
+      if id == generation && inputState == .starting { inputState = .idle }
+    }
     let authorization = await withCheckedContinuation { continuation in
       SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
     }
+    guard id == generation, !Task.isCancelled else { throw CancellationError() }
+    guard authorization == .authorized else { throw VoiceAgentError.permissions }
     #if os(macOS)
     let microphone = await AVCaptureDevice.requestAccess(for: .audio)
     #else
     let microphone = await AVAudioApplication.requestRecordPermission()
     #endif
-    guard id == generation else { throw CancellationError() }
-    guard authorization == .authorized, microphone else { throw VoiceAgentError.permissions }
+    guard id == generation, !Task.isCancelled else { throw CancellationError() }
+    guard microphone else { throw VoiceAgentError.permissions }
     let language = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en").language.languageCode
     let locales = SFSpeechRecognizer.supportedLocales().filter { $0.language.languageCode == language }
     let locale = locales.first { $0.region == Locale.current.region } ?? locales.sorted { $0.identifier < $1.identifier }.first
     guard let locale, let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable,
           !onDeviceOnly || recognizer.supportsOnDeviceRecognition else { throw VoiceAgentError.speechUnavailable }
-    self.recognizer = recognizer
     #if !os(macOS)
-    try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement, options: [.duckOthers])
-    try AVAudioSession.sharedInstance().setActive(true)
+    try await audioSession.prepare(.recording)
+    guard id == generation else { throw CancellationError() }
     #endif
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else {
-      deactivateAudio()
+      cancel()
       throw VoiceAgentError.speechUnavailable
     }
+    self.recognizer = recognizer
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.shouldReportPartialResults = true
     request.requiresOnDeviceRecognition = onDeviceOnly
@@ -85,7 +96,7 @@ final class VoiceAgentSpeech: ObservableObject {
       cancel()
       throw VoiceAgentError.speechUnavailable
     }
-    isRecording = true
+    inputState = .recording
     recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
       let text = result?.bestTranscription.formattedString
       let final = result?.isFinal == true
@@ -115,6 +126,7 @@ final class VoiceAgentSpeech: ObservableObject {
   }
 
   func finish() {
+    if inputState == .starting { cancel(); return }
     guard isRecording else { return }
     stopInput()
     request?.endAudio()
@@ -134,7 +146,7 @@ final class VoiceAgentSpeech: ObservableObject {
     recognition = nil
     recognizer = nil
     request = nil
-    synthesizer.stopSpeaking(at: .immediate)
+    stopSpeaking()
   }
 
   static func utterance(_ text: String, rateMultiplier: Double) -> AVSpeechUtterance {
@@ -145,15 +157,21 @@ final class VoiceAgentSpeech: ObservableObject {
     return utterance
   }
 
-  func speak(_ text: String, rateMultiplier: Double = VoiceAgentSpeechRate.defaultMultiplier) {
-    guard !isRecording, !text.isEmpty else { return }
+  func speak(_ text: String, rateMultiplier: Double = VoiceAgentSpeechRate.defaultMultiplier) async {
+    guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled else { return }
     #if !os(macOS)
-    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+    do { try await audioSession.prepare(.playback) }
+    catch { return }
     #endif
     synthesizer.speak(Self.utterance(text, rateMultiplier: rateMultiplier))
   }
 
-  func stopSpeaking() { synthesizer.stopSpeaking(at: .immediate) }
+  func stopSpeaking() {
+    synthesizer.stopSpeaking(at: .immediate)
+    #if !os(macOS)
+    audioSession.end(.playback)
+    #endif
+  }
 
   private func deliver() {
     guard !delivered else { return }
@@ -167,13 +185,9 @@ final class VoiceAgentSpeech: ObservableObject {
     recordingDeadline?.cancel()
     engine.stop()
     if hasTap { engine.inputNode.removeTap(onBus: 0); hasTap = false }
-    isRecording = false
-    deactivateAudio()
-  }
-
-  private func deactivateAudio() {
+    inputState = .idle
     #if !os(macOS)
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    audioSession.end(.recording)
     #endif
   }
 }

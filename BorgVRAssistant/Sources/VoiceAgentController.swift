@@ -276,7 +276,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         }
         self.knowledgeRunState = result.awaitingAnswer ? .awaitingReply : .completed
         self.append(result.text, user: false, confirmedChanges: result.applied)
-        if self.settings.speaks { self.speech.speak(result.text, rateMultiplier: self.settings.speechRateMultiplier) }
+        if self.settings.speaks {
+          await self.speech.speak(result.text, rateMultiplier: self.settings.speechRateMultiplier)
+        }
       } catch is CancellationError { }
       catch {
         guard self.generation == id else { return }
@@ -543,8 +545,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   func toggleMicrophone() async {
-    if speech.isRecording { speech.finish(); return }
+    if speech.isMicrophoneActive { speech.finish(); return }
     do { try await speech.start(onDeviceOnly: settings.onDeviceOnly) }
+    catch is CancellationError { return }
     catch { errorText = error.localizedDescription }
   }
 

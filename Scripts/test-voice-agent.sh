@@ -8,6 +8,10 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
+  "$SOURCES/VoiceAgentAudioSession.swift" \
+  "$ROOT/Tests/VoiceAgentAudioSessionTests.swift" -o "$TEMP/audio-session-tests"
+"$TEMP/audio-session-tests"
+xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
   "$SOURCES/VoiceAgentProtocol.swift" "$SOURCES/VoiceAgentMarkdown.swift" \
   "$SOURCES/VoiceAgentAnnotationPolicy.swift" \
   "$ROOT/Tests/VoiceAgentPolicyTests.swift" -o "$TEMP/policy-tests"
