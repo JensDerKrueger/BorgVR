@@ -24,8 +24,9 @@ class ImmersiveInteraction {
   private let volumeInteractionDepthLock = NSLock()
   private var volumeInteractionDepthSnapshot: VolumeInteractionDepthSnapshot?
   private enum ProbeStroke {
-    case projected(target: SIMD3<Float>, hand: SIMD3<Float>, depth: VolumeInteractionDepthSnapshot)
-    case direct
+    case projected(target: SIMD3<Float>, hand: SIMD3<Float>, depth: VolumeInteractionDepthSnapshot, side: TF2DProbe.Hand?)
+    case fingertip(TF2DProbe.Hand)
+    case eventPose(TF2DProbe.Hand?)
   }
   private var probeStroke: ProbeStroke?
   private var controllerProbeDepth: VolumeInteractionDepthSnapshot?
@@ -3206,44 +3207,63 @@ class ImmersiveInteraction {
 
   private func handleProbe(_ events: SpatialEventCollection, mode: TF2DProbe.SpatialMode,
                            datasetInfo: RuntimeAppModel.DatasetInfo?) {
-    guard events.count == 1, let event = events.first, event.phase == .active else {
+    guard events.count == 1, let event = events.first, event.phase == .active,
+          event.kind == .directPinch || event.kind == .indirectPinch else {
       probeStroke = nil
       Task { @MainActor [session] in session.tf2DProbe.endSpatialPick() }
       return
     }
     let hand = inputWorldPosition(from: event)
-    let target: SIMD3<Float>?
+    let eventSide: TF2DProbe.Hand? = event.chirality.map { $0 == .left ? .left : .right }
+    let side: TF2DProbe.Hand?
+    let tip: TF2DProbe.SpatialTip?
     let continuing: Bool
-    var depth: VolumeInteractionDepthSnapshot?
     switch (mode, probeStroke) {
-    case (.direct, .direct):
-      target = hand
+    case (.direct, .fingertip(let initialSide)):
+      // Never switch fingers or jump to the pinch center during a tracking dropout.
+      side = initialSide
+      tip = session.tf2DProbe.fingertip(hand: initialSide, near: nil)?.tip
+      continuing = true
+    case (.direct, .eventPose(let initialSide)):
+      side = initialSide
+      tip = probeTip(mode: mode, target: hand, datasetInfo: datasetInfo, depth: nil)
       continuing = true
     case (.direct, _):
-      target = hand
+      if let finger = session.tf2DProbe.fingertip(hand: eventSide, near: hand) {
+        side = finger.hand
+        tip = finger.tip
+        probeStroke = .fingertip(finger.hand)
+      } else {
+        // Without hand-tracking authorization the event pose remains available.
+        side = eventSide
+        tip = probeTip(mode: mode, target: hand, datasetInfo: datasetInfo, depth: nil)
+        probeStroke = .eventPose(side)
+      }
       continuing = false
-      probeStroke = .direct
-    case (.projected, .projected(let anchor, let start, let initialDepth)):
-      target = hand.map { anchor + ($0 - start) }
-      depth = initialDepth
+    case (.projected, .projected(let anchor, let start, let initialDepth, let initialSide)):
+      side = initialSide
+      let target = hand.map { anchor + ($0 - start) }
+      tip = probeTip(mode: mode, target: target, datasetInfo: datasetInfo, depth: initialDepth)
       continuing = true
     case (.projected, _):
+      side = eventSide ?? session.tf2DProbe.fingertip(hand: nil, near: hand)?.hand
       // The initial gaze ray anchors a pinch. Subsequent samples follow hand motion.
-      target = ray(from: event).flatMap {
+      let target = ray(from: event).flatMap {
         probeTarget(origin: $0.origin, direction: $0.direction, datasetInfo: datasetInfo)
       }
       continuing = false
       probeStroke = nil
+      var depth: VolumeInteractionDepthSnapshot?
       // The preview changes opacity. Never let it move the next sample
       // onto a different structure while the same pinch is still held.
       if let target, let hand, let frozen = probeDepthSnapshot?.frozenCopy() {
         depth = frozen
-        probeStroke = .projected(target: target, hand: hand, depth: frozen)
+        probeStroke = .projected(target: target, hand: hand, depth: frozen, side: side)
       }
+      tip = probeTip(mode: mode, target: target, datasetInfo: datasetInfo, depth: depth)
     }
-    let tip = probeTip(mode: mode, target: target, datasetInfo: datasetInfo, depth: depth)
     Task { @MainActor [session] in
-      session.tf2DProbe.pickSpatial(tip, mode: mode, continuing: continuing)
+      session.tf2DProbe.pickSpatial(tip, mode: mode, hand: side, continuing: continuing)
     }
   }
 

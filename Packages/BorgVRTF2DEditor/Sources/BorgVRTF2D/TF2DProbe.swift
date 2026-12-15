@@ -10,6 +10,15 @@ public final class TF2DProbe: ObservableObject {
   package enum Mode { case off, preview, eyedropper, wand, arc }
   package enum PickStatus { case idle, loading, background, unavailable }
   public enum SpatialMode: Sendable { case projected, direct }
+  public enum Hand: Sendable {
+    case left, right
+    public var erasing: Bool { self == .left }
+  }
+
+  public enum SpatialIndicator: Sendable {
+    case hover(SpatialMode, left: SpatialTip?, right: SpatialTip?)
+    case sampling(SpatialTip, erasing: Bool)
+  }
 
   /// The tip follows the hand even outside the data. A miss must never
   /// turn into a sample on the nearest face of the volume.
@@ -48,19 +57,50 @@ public final class TF2DProbe: ObservableObject {
     private let lock = NSLock()
     private var overlay: Overlay?
     private var picking: SpatialMode?
-    private var tip: SpatialTip?
+    private var pinch: (tip: SpatialTip?, erasing: Bool)?
+    private var left: SpatialTip?
+    private var right: SpatialTip?
 
     var activeSpatialMode: SpatialMode? { lock.withLock { picking } }
-    var spatialTip: SpatialTip? { lock.withLock { tip } }
+    var spatialTip: SpatialTip? { lock.withLock { pinch?.tip } }
 
-    func setTip(_ tip: SpatialTip?) {
-      lock.withLock { self.tip = tip }
+    func setPinch(_ pinch: (tip: SpatialTip?, erasing: Bool)?) {
+      lock.withLock { self.pinch = pinch }
     }
 
     func setPicking(_ mode: SpatialMode?) {
       lock.withLock {
         picking = mode
-        tip = nil
+        pinch = nil
+        left = nil
+        right = nil
+      }
+    }
+
+    func updateFingertips(left: SIMD3<Float>?, right: SIMD3<Float>?,
+                          worldFromVolume: simd_float4x4) -> SpatialIndicator? {
+      lock.withLock {
+        guard let picking else { return nil }
+        self.left = left.flatMap { SpatialTip(pinch: $0, worldFromVolume: worldFromVolume) }
+        self.right = right.flatMap { SpatialTip(pinch: $0, worldFromVolume: worldFromVolume) }
+        if let pinch { return pinch.tip.map { .sampling($0, erasing: pinch.erasing) } }
+        guard self.left != nil || self.right != nil else { return nil }
+        return .hover(picking, left: self.left, right: self.right)
+      }
+    }
+
+    func fingertip(hand: Hand?, near position: SIMD3<Float>?) -> (hand: Hand, tip: SpatialTip)? {
+      lock.withLock {
+        guard picking != nil else { return nil }
+        if let hand {
+          return (hand == .left ? left : right).map { (hand, $0) }
+        }
+        // Some pinch events have no chirality. Don't snap to an unrelated resting hand.
+        guard let position else { return nil }
+        let l = left.map { distance_squared($0.worldPosition, position) } ?? .infinity
+        let r = right.map { distance_squared($0.worldPosition, position) } ?? .infinity
+        guard min(l, r) <= 0.06 * 0.06 else { return nil }
+        return l < r ? left.map { (.left, $0) } : right.map { (.right, $0) }
       }
     }
 
@@ -88,6 +128,16 @@ public final class TF2DProbe: ObservableObject {
   public nonisolated var activeSpatialMode: SpatialMode? { renderState.activeSpatialMode }
   public nonisolated var spatialTip: SpatialTip? { renderState.spatialTip }
 
+  /// Publish the rendered fingertip positions for pinch events. Hover never reads a voxel.
+  public nonisolated func updateFingertips(left: SIMD3<Float>?, right: SIMD3<Float>?,
+                                           worldFromVolume: simd_float4x4) -> SpatialIndicator? {
+    renderState.updateFingertips(left: left, right: right, worldFromVolume: worldFromVolume)
+  }
+
+  public nonisolated func fingertip(hand: Hand?, near position: SIMD3<Float>?) -> (hand: Hand, tip: SpatialTip)? {
+    renderState.fingertip(hand: hand, near: position)
+  }
+
   public nonisolated func apply(to tables: inout [TransferFunction2D]) {
     renderState.apply(to: &tables)
   }
@@ -110,8 +160,12 @@ public final class TF2DProbe: ObservableObject {
   @Published package private(set) var fitting = false
   @Published package private(set) var samples: [SIMD2<Float>] = []
   @Published package private(set) var exclusions: [SIMD2<Float>] = []
+  @Published package private(set) var erasingPoint = false
   @Published package var erasingSamples = false {
-    didSet { lastPosition = nil }
+    didSet {
+      lastPosition = nil
+      erasingPoint = erasingSamples
+    }
   }
   @Published package var tolerance: Float = 0.45
   @Published package var isolated = false
@@ -140,6 +194,7 @@ public final class TF2DProbe: ObservableObject {
     if !samples.isEmpty { samples = [] }
     if !exclusions.isEmpty { exclusions = [] }
     if erasingSamples { erasingSamples = false }
+    if erasingPoint { erasingPoint = false }
     renderState.clearOverlay()
     pinned = false
     if point != nil { point = nil }
@@ -302,20 +357,25 @@ public final class TF2DProbe: ObservableObject {
                          color: SIMD3(0, 0.9, 1))
   }
 
-  public func pickSpatial(_ tip: SpatialTip?, mode: SpatialMode, continuing: Bool) {
+  public func pickSpatial(_ tip: SpatialTip?, mode: SpatialMode, hand: Hand? = nil, continuing: Bool) {
     guard self.mode == .eyedropper, spatialMode == mode else { return }
-    renderState.setTip(tip)
-    pick(at: tip?.samplePosition, continuing: continuing)
+    let erasing = hand?.erasing ?? erasingSamples
+    renderState.setPinch((tip, erasing))
+    pick(at: tip?.samplePosition, continuing: continuing, erasing: erasing)
   }
 
   public func endSpatialPick() {
-    renderState.setTip(nil)
+    renderState.setPinch(nil)
     lastPosition = nil
+  }
+
+  public func pick(at position: SIMD3<Float>?, continuing: Bool = false) {
+    pick(at: position, continuing: continuing, erasing: erasingSamples)
   }
 
   /// Keep reads in stroke order. If a streamed brick is slow, thin out only
   /// queued intermediate positions rather than cancelling every previous hit.
-  public func pick(at position: SIMD3<Float>?, continuing: Bool = false) {
+  private func pick(at position: SIMD3<Float>?, continuing: Bool, erasing: Bool) {
     guard mode == .eyedropper else { return }
     guard let position else {
       lastPosition = nil
@@ -328,7 +388,7 @@ public final class TF2DProbe: ObservableObject {
     if positions.count >= 48 {
       positions = stride(from: 0, to: positions.count, by: 2).map { positions[$0] }
     }
-    positions.append((position, erasingSamples))
+    positions.append((position, erasing))
     guard read == nil else { return }
     status = .loading
     read = Task { @MainActor [self, channel] in
@@ -340,6 +400,7 @@ public final class TF2DProbe: ObservableObject {
           if positions.isEmpty { status = .unavailable }
           continue
         }
+        if erasingPoint != input.erase { erasingPoint = input.erase }
         if point != result { point = result }
         if input.erase {
           guard !exclusions.contains(result) else { continue }

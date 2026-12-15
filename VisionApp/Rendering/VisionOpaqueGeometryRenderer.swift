@@ -19,7 +19,7 @@ final class VisionOpaqueGeometryRenderer {
     let pendingProjectionCaptureMarkerIDs: Set<UUID>
     let brushPreviewMarkers: [VolumeMarker]
     let hands: [VisionHandPose]
-    let eyedropperTip: TF2DProbe.SpatialTip?
+    let eyedropper: TF2DProbe.SpatialIndicator?
     let stylusPreviewPoint: VolumeMarkerPoint?
     let stylusMeasurementPreviewMarkers: [VolumeMarker]
     let controllerModePreviewMarkers: [VolumeMarker]
@@ -523,7 +523,7 @@ final class VisionOpaqueGeometryRenderer {
         || !previewMeshInstances.isEmpty
         || !hands.isEmpty
         || !remotePreviews.participants.isEmpty
-        || (!suppressLocalToolWidgets && frame.eyedropperTip != nil)
+        || (!suppressLocalToolWidgets && frame.eyedropper != nil)
         || (!suppressLocalToolWidgets && frame.stylusPreviewPoint != nil)
         || (!suppressLocalToolWidgets && !frame.controllerSamples.isEmpty)
         || (!suppressLocalToolWidgets && !frame.controllerPreviewPoints.isEmpty)
@@ -673,7 +673,7 @@ final class VisionOpaqueGeometryRenderer {
       drawSphere(matrix: bodyMatrix, color: color)
     }
 
-    func drawEyedropper(_ tip: TF2DProbe.SpatialTip) {
+    func drawEyedropper(_ tip: TF2DProbe.SpatialTip, erasing: Bool, hovering: TF2DProbe.SpatialMode? = nil) {
       // Reuse the controller meshes in world space. Only the handle faces
       // the viewer; the tip stays at the exact sample, independent of zoom.
       let axis = simd_normalize(simd_make_float3(frame.originFromDevice * SIMD4<Float>(0.7, 1, 0.85, 0)))
@@ -681,16 +681,18 @@ final class VisionOpaqueGeometryRenderer {
       let pose = Transform(scale: SIMD3(repeating: size),
                            rotation: simd_quatf(from: SIMD3(0, 0, 1), to: axis),
                            translation: tip.worldPosition).matrix
-      let accent: SIMD4<Float> = tip.samplePosition == nil ? [1, 0.35, 0.03, 1] : [0.02, 0.95, 1, 1]
+      // Match the histogram. Only the tip indicates a miss; the grip always identifies the operation.
+      let accent: SIMD4<Float> = erasing ? [1, 0.32, 0.025, 1] : [0.02, 0.95, 1, 1]
+      let miss = hovering != .projected && tip.samplePosition == nil
       func part(_ z: Float, radius: Float, length: Float, color: SIMD4<Float>) {
         let local = Transform(scale: [radius, radius, length / 2], rotation: .init(.identity),
                               translation: [0, 0, z])
         drawSphere(matrix: pose * local.matrix, color: color)
       }
       drawCone(matrix: pose * Transform(scale: [0.42, 0.42, 1]).matrix, color: [0.8, 0.94, 1, 1])
-      part(0.055, radius: 0.010, length: 0.006, color: accent)
-      part(0.069, radius: 0.008, length: 0.032, color: [0.06, 0.23, 0.42, 1])
-      part(0, radius: 0.0025, length: 0.005, color: accent)
+      part(0.055, radius: 0.010, length: 0.006, color: hovering == nil ? [1, 1, 1, 1] : [0.06, 0.12, 0.22, 1])
+      part(0.069, radius: 0.008, length: 0.032, color: accent)
+      part(0, radius: 0.0025, length: 0.005, color: miss ? [0.4, 0.4, 0.4, 1] : accent)
     }
 
     func drawTube(for marker: VolumeMarker, color: SIMD4<Float>) {
@@ -767,7 +769,15 @@ final class VisionOpaqueGeometryRenderer {
         )
         renderEncoder.setRenderPipelineState(pipelineStateVolumeMarker)
         drawMarkerGeometry(toolWidgetMarkers, groupName: "Tool Mode Glyphs")
-        if let tip = frame.eyedropperTip { drawEyedropper(tip) }
+        switch frame.eyedropper {
+          case .hover(let mode, let left, let right):
+            if let left { drawEyedropper(left, erasing: TF2DProbe.Hand.left.erasing, hovering: mode) }
+            if let right { drawEyedropper(right, erasing: TF2DProbe.Hand.right.erasing, hovering: mode) }
+          case .sampling(let tip, let erasing):
+            drawEyedropper(tip, erasing: erasing)
+          case nil:
+            break
+        }
         if frame.stylusMeasurementPreviewMarkers.isEmpty,
           let spatialStylusPreviewPoint = frame.stylusPreviewPoint
         {

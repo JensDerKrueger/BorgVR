@@ -2011,6 +2011,12 @@ extension VisionVolumeRenderer {
     }
 
     let rasterizationRateMap = drawable.rasterizationRateMaps.first
+    let hands = borgARProvider.handPoses(at: trackingTime)
+    let eyedropper = frameState.renderMode.is2D ? session.tf2DProbe.updateFingertips(
+      left: hands.first { $0.side == .left && $0.index.isValid }?.index.tip,
+      right: hands.first { $0.side == .right && $0.index.isValid }?.index.tip,
+      worldFromVolume: lastModelMatrix
+    ) : nil
     let opaqueGeometryTargets = opaqueGeometryRenderer.render(
       frame: .init(
         snapshot: frameSnapshot, volumeScale: volumeScale,
@@ -2019,8 +2025,8 @@ extension VisionVolumeRenderer {
         headPosition: lastHeadPosition, physicalExtentMeters: borgData.getMetadata().physicalExtentMeters,
         pendingProjectionCaptureMarkerIDs: immersiveInteraction.pendingStrokeProjectionCaptureMarkerIDs(),
         brushPreviewMarkers: immersiveInteraction.volumeBrushContext.previewMarkers(),
-        hands: borgARProvider.handPoses(at: trackingTime),
-        eyedropperTip: frameState.renderMode.is2D ? session.tf2DProbe.spatialTip : nil,
+        hands: hands,
+        eyedropper: eyedropper,
         stylusPreviewPoint: spatialStylusPreviewPoint,
         stylusMeasurementPreviewMarkers: spatialStylusMeasurementPreviewMarkers,
         controllerModePreviewMarkers: spatialControllerModePreviewMarkers,

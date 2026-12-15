@@ -106,6 +106,121 @@ final class TF2DRegionTests: XCTestCase {
   }
 
   @MainActor
+  func testProjectedHoverOnlySamplesTheSurfaceDuringPinch() async throws {
+    let probe = TF2DProbe()
+    let matrix = matrix_identity_float4x4
+    let left: SIMD3<Float> = [-0.25, 0, 0]
+    let right: SIMD3<Float> = [0.25, 0, 0]
+    var reads: [SIMD3<Float>] = []
+    XCTAssertNil(probe.updateFingertips(left: left, right: right, worldFromVolume: matrix))
+    probe.activate(.eyedropper, channel: 0, function: TransferFunction2D([])) { position, _ in
+      reads.append(position)
+      return SIMD2(position.x, position.z)
+    }
+    guard case .hover(.projected, let l, let r)? = probe.updateFingertips(
+      left: left, right: right, worldFromVolume: matrix
+    ) else { return XCTFail("Both tracked hands should have a preview") }
+    XCTAssertEqual(l?.worldPosition, left)
+    XCTAssertEqual(r?.worldPosition, right)
+    XCTAssertEqual(probe.fingertip(hand: nil, near: left)?.hand, .left)
+    XCTAssertNil(probe.spatialTip)
+    let surface = try XCTUnwrap(TF2DProbe.SpatialTip(projected: [0.5, 0.25, 0.75], worldFromVolume: matrix))
+    probe.pickSpatial(surface, mode: .projected, hand: .left, continuing: false)
+    guard case .sampling(let active, true)? = probe.updateFingertips(
+      left: left, right: right, worldFromVolume: matrix
+    ) else { return XCTFail("The projected tip should replace both previews") }
+    XCTAssertEqual(active.worldPosition, surface.worldPosition)
+    probe.endSpatialPick()
+    guard case .hover(.projected, nil, let remaining)? = probe.updateFingertips(
+      left: nil, right: right, worldFromVolume: matrix
+    ) else { return XCTFail("Releasing should restore the tracked fingertip") }
+    XCTAssertEqual(remaining?.worldPosition, right)
+    try await settle(probe)
+    XCTAssertEqual(reads, [[0.5, 0.25, 0.75]])
+    XCTAssertEqual(probe.exclusions, [[0.5, 0.75]])
+    XCTAssertTrue(probe.erasingPoint)
+    XCTAssertFalse(probe.erasingSamples)
+  }
+
+  @MainActor
+  func testDirectHoverDoesNotPaintAndKeepsThePinchingHand() async throws {
+    let probe = TF2DProbe()
+    let matrix = matrix_identity_float4x4
+    let left: SIMD3<Float> = [-0.25, 0, 0.125]
+    let right: SIMD3<Float> = [0.25, 0, -0.125]
+    var reads: [SIMD3<Float>] = []
+    probe.spatialMode = .direct
+    probe.activate(.eyedropper, channel: 0, function: TransferFunction2D([])) { position, _ in
+      reads.append(position)
+      return SIMD2(position.x, position.z)
+    }
+    for i in 0...10 {
+      let hand = left + SIMD3<Float>(0, 0, Float(10 - i) / 10)
+      guard case .hover(.direct, let l, _)? = probe.updateFingertips(
+        left: hand, right: right, worldFromVolume: matrix
+      ) else { return XCTFail("The fingertip should be visible even outside the volume") }
+      XCTAssertEqual(l?.worldPosition, hand)
+    }
+    try await settle(probe)
+    XCTAssertTrue(reads.isEmpty)
+    XCTAssertTrue(probe.samples.isEmpty)
+    XCTAssertTrue(probe.exclusions.isEmpty)
+    XCTAssertEqual(probe.status, .idle)
+    XCTAssertNil(probe.fingertip(hand: nil, near: .zero))
+    XCTAssertEqual(probe.fingertip(hand: nil, near: right)?.hand, .right)
+    let pinch = try XCTUnwrap(probe.fingertip(hand: .left, near: right))
+    XCTAssertEqual(pinch.tip.worldPosition, left)
+    probe.pickSpatial(pinch.tip, mode: .direct, hand: pinch.hand, continuing: false)
+    _ = probe.updateFingertips(left: nil, right: left, worldFromVolume: matrix)
+    XCTAssertNil(probe.fingertip(hand: pinch.hand, near: left))
+    probe.endSpatialPick()
+    XCTAssertNil(probe.updateFingertips(left: nil, right: nil, worldFromVolume: matrix))
+    try await settle(probe)
+    XCTAssertEqual(reads, [[0.25, 0.5, 0.625]])
+    XCTAssertEqual(probe.exclusions, [[0.25, 0.625]])
+    probe.stop()
+    XCTAssertNil(probe.updateFingertips(left: left, right: right, worldFromVolume: matrix))
+  }
+
+  @MainActor
+  func testPinchHandDeterminesEachQueuedOperationAndPreservesManualChoice() async throws {
+    let matrix = matrix_identity_float4x4
+    let a = try XCTUnwrap(TF2DProbe.SpatialTip(pinch: [-0.25, 0, 0], worldFromVolume: matrix))
+    let b = try XCTUnwrap(TF2DProbe.SpatialTip(pinch: [0.25, 0, 0], worldFromVolume: matrix))
+    for mode in [TF2DProbe.SpatialMode.direct, .projected] {
+      let probe = TF2DProbe()
+      probe.spatialMode = mode
+      probe.activate(.eyedropper, channel: 0, function: TransferFunction2D([])) { position, _ in
+        await Task.yield()
+        return SIMD2(position.x, position.y)
+      }
+      probe.erasingSamples = true
+      probe.pickSpatial(a, mode: mode, hand: .right, continuing: false)
+      probe.pickSpatial(b, mode: mode, hand: .right, continuing: true)
+      guard case .sampling(_, false)? = probe.updateFingertips(left: nil, right: nil, worldFromVolume: matrix)
+        else { return XCTFail("The right hand should show the add pipette") }
+      probe.endSpatialPick()
+      probe.pickSpatial(a, mode: mode, hand: .left, continuing: false)
+      probe.endSpatialPick()
+      try await settle(probe)
+      XCTAssertEqual(probe.samples, [[0.75, 0.5]])
+      XCTAssertEqual(probe.exclusions, [[0.25, 0.5]])
+      XCTAssertTrue(probe.erasingPoint)
+      probe.pickSpatial(a, mode: mode, hand: .right, continuing: false)
+      probe.endSpatialPick()
+      try await settle(probe)
+      XCTAssertTrue(probe.exclusions.isEmpty)
+      XCTAssertFalse(probe.erasingPoint)
+      XCTAssertTrue(probe.erasingSamples)
+      probe.pickSpatial(b, mode: mode, continuing: false)
+      probe.endSpatialPick()
+      try await settle(probe)
+      XCTAssertEqual(probe.samples, [[0.25, 0.5]])
+      XCTAssertEqual(probe.exclusions, [[0.75, 0.5]])
+    }
+  }
+
+  @MainActor
   func testSpatialPickingPreservesSelectionAcrossModesAndRejectsLateEvents() async throws {
     let probe = TF2DProbe()
     let matrix = matrix_identity_float4x4

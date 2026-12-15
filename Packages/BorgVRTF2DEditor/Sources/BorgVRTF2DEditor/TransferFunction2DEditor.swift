@@ -287,7 +287,7 @@ private struct TF2DChannelEditor: View {
           histogram: histogramImage, intensity: intensity, viewport: $viewport,
           selection: $history.selection, polygon: $polygon, panning: panning,
           probeMode: probe.mode, probeRegion: probe.ellipse, proposals: probe.proposals,
-          samples: probe.samples, erasingSamples: probe.erasingSamples,
+          samples: probe.samples, erasingSamples: probe.erasingPoint,
           preview: { probe.preview(at: $0, in: function, pin: $1) }, acceptArc: acceptArc,
           adjustSelection: { delta in
             if probe.mode == .wand {
