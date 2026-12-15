@@ -2,9 +2,23 @@ name: BorgVR model endpoint
 
 on:
   pull_request:
-    paths: ['BorgVRAgentServer/**', 'BorgVRAssistant/**', 'AppSupport/Voice/**', '.github/workflows/borgvr-model.yml']
+    paths:
+      - 'BorgVRAgentServer/**'
+      - 'BorgVRAssistant/**'
+      - 'AppSupport/Voice/**'
+      - 'AppSupport/Application/AppSettings.swift'
+      - 'VisionApp/AppModels/StoredAppModel.swift'
+      - 'BORGVR-IO/BorgVRSettingsArchive.swift'
+      - '.github/workflows/borgvr-model.yml'
   push:
-    paths: ['BorgVRAgentServer/**', 'BorgVRAssistant/**', 'AppSupport/Voice/**', '.github/workflows/borgvr-model.yml']
+    paths:
+      - 'BorgVRAgentServer/**'
+      - 'BorgVRAssistant/**'
+      - 'AppSupport/Voice/**'
+      - 'AppSupport/Application/AppSettings.swift'
+      - 'VisionApp/AppModels/StoredAppModel.swift'
+      - 'BORGVR-IO/BorgVRSettingsArchive.swift'
+      - '.github/workflows/borgvr-model.yml'
 
 permissions:
   contents: read

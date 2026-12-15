@@ -1297,6 +1297,7 @@ Weitere lokale Einstellungen (etwa Serverlisten, Panel-Layout, Assistent und Erk
 | `shareSpatialStylusPosition` | vision | bewusst lokal/ausgeschlossen |
 | `showBrickVisualization` | screen | aufgezeichnet, ohne Geheimnisse |
 | `showDatasetBoundingBox` | screen, vision | aufgezeichnet, ohne Geheimnisse |
+| `showHandMeshes` | vision | bewusst lokal/ausgeschlossen |
 | `showHandsAndAccessories` | vision | aufgezeichnet, ohne Geheimnisse |
 | `showLogButton` | screen | aufgezeichnet, ohne Geheimnisse |
 | `showModeResetButtons` | screen, vision | aufgezeichnet, ohne Geheimnisse |
