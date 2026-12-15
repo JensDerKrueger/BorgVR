@@ -24,25 +24,25 @@ enum VisionHandMeshTests {
     let renderer = VisionHandMeshRenderer()
     // Rotated 90 degrees about Z: world half-extents are 2, 6 and 3 cm.
     let extent = SIMD3<Float>(0.6, 0.1, 0.2)
-    func visible(_ hands: [VisionHandPose], above tip: SIMD3<Float>, gap: Float) -> [VisionHandPose.Side] {
+    func nearby(_ hands: [VisionHandPose], above tip: SIMD3<Float>, gap: Float) -> [VisionHandPose.Side] {
       let center = tip + SIMD3<Float>(0, 0.06 + gap, 0)
       let model = simd_float4x4([0, 0.2, 0, 0], [-0.4, 0, 0, 0], [0, 0, 0.3, 0], SIMD4(center, 1))
       let batch = renderer.prepare(hands, modelMatrix: model, extent: extent, mixedImmersion: true)
-      precondition(batch.meshes.count + batch.masks.count == hands.count)
-      return batch.meshes.map(\.side)
+      precondition(batch.maskOnly && batch.poses.count == hands.count)
+      return batch.nearby.map(\.side)
     }
     let both = [left, right]
     let tip = left.middle.tip
-    precondition(visible(both, above: tip, gap: 0.11).isEmpty)
-    precondition(visible(both, above: tip, gap: 0.095) == [.left])
-    precondition(visible(both, above: tip, gap: 0.12) == [.left])
-    precondition(visible(both, above: tip, gap: 0.135).isEmpty)
-    precondition(visible(both, above: right.middle.tip, gap: 0.09) == [.right])
-    precondition(visible([], above: right.middle.tip, gap: 0).isEmpty)
-    precondition(visible(both, above: right.middle.tip, gap: 0.11).isEmpty)
-    precondition(visible(both, above: tip, gap: -0.02) == [.left])
+    precondition(nearby(both, above: tip, gap: 0.11).isEmpty)
+    precondition(nearby(both, above: tip, gap: 0.095) == [.left])
+    precondition(nearby(both, above: tip, gap: 0.12) == [.left])
+    precondition(nearby(both, above: tip, gap: 0.135).isEmpty)
+    precondition(nearby(both, above: right.middle.tip, gap: 0.09) == [.right])
+    precondition(nearby([], above: right.middle.tip, gap: 0).isEmpty)
+    precondition(nearby(both, above: right.middle.tip, gap: 0.11).isEmpty)
+    precondition(nearby(both, above: tip, gap: -0.02) == [.left])
     precondition(renderer.prepare(both, modelMatrix: matrix_identity_float4x4,
-                                 extent: SIMD3(repeating: 1), mixedImmersion: true).meshes.count == 2)
+                                 extent: SIMD3(repeating: 1), mixedImmersion: true).nearby.count == 2)
     precondition(renderer.prepare(both, modelMatrix: matrix_identity_float4x4,
                                  extent: .zero, mixedImmersion: true).isEmpty)
   }
@@ -188,12 +188,13 @@ enum VisionHandMeshTests {
     enum Appearance { case mesh, mask, hidden }
     let inFrontOfLeft = pose(.right, offset: [-0.16, 0, 0.22])
     let cases: [([VisionHandPose], SIMD3<Float>, Bool, Appearance, Appearance)] = [
-      ([left, right], .zero, true, .mesh, .mesh),
-      ([left, right], [-0.16, 0, 0], true, .mesh, .mask),
-      ([left, right], [0.16, 0, 0], true, .mask, .mesh),
+      ([left, right], .zero, true, .mask, .mask),
+      ([left, right], [-0.16, 0, 0], true, .mask, .mask),
+      ([left, right], [0.16, 0, 0], true, .mask, .mask),
       ([left, inFrontOfLeft], [-0.08, 0, 0], true, .mask, .hidden),
       ([left, right], [0, 0, -0.5], true, .mask, .mask),
       ([left, right], [0, 0, -0.5], false, .hidden, .hidden),
+      ([left, right], .zero, false, .mesh, .mesh),
       ([right], .zero, false, .hidden, .mesh),
       ([invalid], .zero, true, .hidden, .hidden),
       ([], .zero, true, .hidden, .hidden)
@@ -201,8 +202,9 @@ enum VisionHandMeshTests {
     for (hands, center, mixed, expectedLeft, expectedRight) in cases {
       var model = matrix_identity_float4x4
       model.columns.3 = SIMD4(center, 1)
-      let batch = renderer.prepare(hands, modelMatrix: model, extent: [0.03, 0.08, 0.04],
-                                   mixedImmersion: mixed)
+      // Centered cases enclose both palms; the other cases put one or both hands outside.
+      let extent = center == .zero ? SIMD3<Float>(repeating: 0.4) : [0.03, 0.08, 0.04]
+      let batch = renderer.prepare(hands, modelMatrix: model, extent: extent, mixedImmersion: mixed)
       let command = queue.makeCommandBuffer()!
       let encoder = command.makeRenderCommandEncoder(descriptor: pass)!
       encoder.setRenderPipelineState(pipeline)
@@ -270,7 +272,7 @@ enum VisionHandMeshTests {
         precondition((pixel.w > 0) != expired)
       }
     }
-    print("Hand meshes passed: proximity, passthrough, receiving both hands and expiring stale poses")
+    print("Hand meshes passed: passthrough inside and outside the volume, full immersion and remote previews")
   }
 }
 

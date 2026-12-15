@@ -3,9 +3,10 @@ import simd
 
 final class VisionHandMeshRenderer {
   struct Batch {
-    var meshes: [VisionHandPose] = []
-    var masks: [VisionHandPose] = []
-    var isEmpty: Bool { meshes.isEmpty && masks.isEmpty }
+    let poses: [VisionHandPose]
+    let maskOnly: Bool
+    let nearby: [VisionHandPose]
+    var isEmpty: Bool { poses.isEmpty }
   }
 
   private var handMesh = VisionHandMesh()
@@ -15,7 +16,7 @@ final class VisionHandMeshRenderer {
 
   func prepare(_ poses: [VisionHandPose], modelMatrix: simd_float4x4,
                extent: SIMD3<Float>, mixedImmersion: Bool) -> Batch {
-    var batch = Batch()
+    var nearby: [VisionHandPose] = []
     let x = simd_make_float3(modelMatrix.columns.0)
     let y = simd_make_float3(modelMatrix.columns.1)
     let z = simd_make_float3(modelMatrix.columns.2)
@@ -23,7 +24,7 @@ final class VisionHandMeshRenderer {
     let halfSize = extent * scale * 0.5
     guard !poses.isEmpty, halfSize.min() > 0, length_squared(halfSize).isFinite else {
       nearSides.removeAll()
-      return batch
+      return Batch(poses: [], maskOnly: mixedImmersion, nearby: [])
     }
 
     // Rotate into the box axes without undoing scale: distances stay in tracking-space meters.
@@ -41,13 +42,12 @@ final class VisionHandMeshRenderer {
       if fingerNear(hand.index) || fingerNear(hand.thumb) || fingerNear(hand.middle)
         || fingerNear(hand.ring) || fingerNear(hand.little) || near(hand.wrist)
         || near((hand.wrist + hand.middle.knuckle) * 0.5) {
-        batch.meshes.append(hand)
-      } else if mixedImmersion {
-        batch.masks.append(hand)
+        nearby.append(hand)
       }
     }
-    nearSides = Set(batch.meshes.map(\.side))
-    return batch
+    nearSides = Set(nearby.map(\.side))
+    // Passthrough uses every tracked hand. Only nearby hands are shared or drawn in full immersion.
+    return Batch(poses: mixedImmersion ? poses : nearby, maskOnly: mixedImmersion, nearby: nearby)
   }
 
   /// Draw in tracking space, using the same view matrices and depth target as markers.
@@ -58,17 +58,10 @@ final class VisionHandMeshRenderer {
     defer { encoder.popDebugGroup() }
     var identity = matrix_identity_float4x4
     encoder.setVertexBytes(&identity, length: MemoryLayout<simd_float4x4>.stride, index: 21)
-    // Masks must precede all colored geometry: alpha zero preserves the clear color
-    // while depth stops the volume ray and occludes any geometry behind the hand.
-    draw(batch.masks, color: .zero, encoder: encoder)
-    draw(batch.meshes, color: [0.90, 0.64, 0.51, 1], encoder: encoder)
-  }
-
-  private func draw(_ poses: [VisionHandPose], color: SIMD4<Float>, encoder: MTLRenderCommandEncoder) {
-    guard !poses.isEmpty else { return }
+    // Draw before colored geometry so zero alpha leaves the camera visible up to the hand depth.
     let device = encoder.device
-    encoder.setVolumeMarkerStyle(color: color)
-    for pose in poses {
+    encoder.setVolumeMarkerStyle(color: batch.maskOnly ? .zero : [0.90, 0.64, 0.51, 1])
+    for pose in batch.poses {
       guard handMesh.update(pose) else { continue }
       let bytes = handMesh.positions.count * MemoryLayout<SIMD3<Float>>.stride
       let stride = (bytes + 255) & ~255

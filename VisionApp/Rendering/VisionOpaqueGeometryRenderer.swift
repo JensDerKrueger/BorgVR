@@ -1378,7 +1378,7 @@ final class VisionOpaqueGeometryRenderer {
     renderEncoder.endEncoding()
 
     return Output(
-      color: targets.color, depth: targets.depth, localHandMeshes: hands.meshes,
+      color: targets.color, depth: targets.depth, localHandMeshes: hands.nearby,
       measurementLabels: measurementLabels, frame: frame
     )
   }
