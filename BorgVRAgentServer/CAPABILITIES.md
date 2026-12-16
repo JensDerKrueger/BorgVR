@@ -5,7 +5,7 @@ Dies ist ein statischer Abdeckungsnachweis, keine Laufzeitfreigabe und kein Nach
 Plattformangaben beschreiben die Benutzerfunktion; konkrete MCP- und Agentenaufrufe haben zusätzliche Grenzen.
 Der Swift-Assistent ist auch im Startmenü nutzbar. Lokale Freigaben, Datensatz- und Rendererzustand begrenzen die tatsächlich verfügbaren Werkzeuge.
 
-Erfasst: **79 Funktionsgruppen**, **68 MCP-Werkzeuge**, **51 maximal erlaubte native Agentenwerkzeuge**, **103 Command-/UI-Registereinträge**, **109 unterschiedliche GSC-Namen**.
+Erfasst: **79 Funktionsgruppen**, **68 MCP-Werkzeuge**, **51 maximal erlaubte native Agentenwerkzeuge**, **103 Command-/UI-Registereinträge**, **115 unterschiedliche GSC-Namen**.
 
 Der Agent filtert weiter nach Plattform, RGB/RGBA und Bildfreigabe. Beispiel: Hintergrund/Projektion entfallen auf visionOS.
 GSC meint benannte macOS-DSL-Befehle. `sessioncommand` kann weitere native Commands verlustfrei auf allen nativen Plattformen wiedergeben;
@@ -584,11 +584,11 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Register: `BorgVRRecordedAction.captureScreenshot`, `MacRenderShortcut.screenshot`, `BorgVRRecordedAction.captureExtendedScreenshot`
 - MCP: `wait_until_rendered`, `capture_screenshot`, `capture_extended_screenshot`, `pick_screenshot_positions`
 - Native Agentenwerkzeuge: `capture_screenshot`, `pick_screenshot_positions`, `wait_until_rendered`
-- Benannte GSC-Befehle (macOS): `waitframes`, `waitloaded`, `waitidle`, `screenshot`, `extendedscreenshot`
-- Zustandsabfrage: PNG, optional letzte Positionskarte und erweiterte Aufnahmedatei; Agent bekommt nach Bildfreigabe Screenshot und einzelne Positionsabfragen.
+- Benannte GSC-Befehle (macOS): `waitframes`, `waitloaded`, `waitidle`, `screenshot`, `extendedscreenshot`, `capture`, `difference`, `savecapture`
+- Zustandsabfrage: PNG, optional letzte Positionskarte und erweiterte Aufnahmedatei; Agent bekommt nach Bildfreigabe Screenshot und einzelne Positionsabfragen. GSC kann Aufnahmen im Speicher vergleichen und auf macOS als PNG speichern.
 - Lücke: GSC gibt die erweiterte Aufnahme als Datei aus. Der Agent erhält weder die vollständige Positionskarte noch einen Screenshot-Ausgabepfad.
 - Nächster Schritt: Job-/Frame-/Vollständigkeitszustände sauber trennen; Bildfreigabe und stale-frame-Schutz beibehalten.
-- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [macOSApp/BorgVRScriptRunner.swift](../macOSApp/BorgVRScriptRunner.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BorgVRAssistant/Sources/VoiceAgentController.swift](../BorgVRAssistant/Sources/VoiceAgentController.swift), [macOSApp/BorgVRScriptRunner.swift](../macOSApp/BorgVRScriptRunner.swift), [AppSupport/GSC/GSCImaging.swift](../AppSupport/GSC/GSCImaging.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 
 <a id="render-interaction"></a>
@@ -626,11 +626,11 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Register: `BorgVRCommand.setTransferFunction`
 - MCP: `get_transfer_function`, `set_transfer_function`, `set_transfer_function_component`
 - Native Agentenwerkzeuge: `get_transfer_function`, `set_transfer_function`, `set_transfer_function_component`
-- Benannte GSC-Befehle (macOS): `settransferfunction`, `gettransferfunction`, `settransferfunctionjson`, `settransferfunctioncomponent`
+- Benannte GSC-Befehle (macOS): `settransferfunction`, `gettransferfunction`, `settransferfunctionjson`, `settransferfunctioncomponent`, `smoothstep`
 - Zustandsabfrage: get_transfer_function; Agent erhält ggf. eine markierte Vorschau statt der vollständigen Tabelle.
 - Lücke: Kein exakter zustandsbewahrender Snapshot-Handle für TF-Restaurierung über den Agenten.
 - Nächster Schritt: Exakte lokale Snapshots mit begrenzten Handles ergänzen; RGB/RGBA weiterhin ohne TF-Werkzeuge.
-- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift)
+- Quellen: [BorgVRAssistant/Sources/VoiceAgentProtocol.swift](../BorgVRAssistant/Sources/VoiceAgentProtocol.swift), [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [AppSupport/GSC/GSCRamp.swift](../AppSupport/GSC/GSCRamp.swift)
 - Vorhandene Testquellen: [Tests/VoiceAgentTests.swift](../Tests/VoiceAgentTests.swift), [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)
 
 <a id="tf-histogram"></a>
@@ -920,11 +920,11 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 - Register: kein spezifischer Command/UI-Registereintrag
 - MCP: `replay_command_recording`
 - Native Agentenwerkzeuge: fehlen
-- Benannte GSC-Befehle (macOS): keine; Command-Payloads ggf. separat verfügbar
-- Zustandsabfrage: MCP/alle nativen Plattformen können nur das validierte Recorder-Subset abspielen; allgemeine DSL nur macOS.
+- Benannte GSC-Befehle (macOS): `break`, `progress`
+- Zustandsabfrage: Allgemeine GSC-Skripte nur auf macOS; eingeschränkte GSC-Workflows mit Fortschrittsmeldungen und Schleifenabbruch auf allen Plattformen. MCP und native Apps spielen das validierte Recorder-Subset ab.
 - Lücke: Agent gesperrt. Ein Replay kann andere Tools/Freigaben indirekt umgehen, wenn es pauschal freigegeben würde.
 - Nächster Schritt: Jeden enthaltenen Command gegen Auftragsrechte prüfen; kein Umweg um fehlende Agentenwerkzeuge.
-- Quellen: [BORGVR-Services/BorgVRMCP.swift](../BORGVR-Services/BorgVRMCP.swift), [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift), [macOSApp/BorgVRScriptRunner.swift](../macOSApp/BorgVRScriptRunner.swift)
+- Quellen: [BORGVR-Services/BorgVRMCP.swift](../BORGVR-Services/BorgVRMCP.swift), [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift), [macOSApp/BorgVRScriptRunner.swift](../macOSApp/BorgVRScriptRunner.swift), [AppSupport/GSC/CommandInterpreter.swift](../AppSupport/GSC/CommandInterpreter.swift), [AppSupport/GSC/GSCImaging.swift](../AppSupport/GSC/GSCImaging.swift)
 - Vorhandene Testquellen: [Tests/CommandRecordingTests.swift](../Tests/CommandRecordingTests.swift)
 
 <a id="state-internal"></a>
