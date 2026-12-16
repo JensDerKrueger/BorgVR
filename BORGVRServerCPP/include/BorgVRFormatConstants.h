@@ -43,6 +43,6 @@ inline constexpr uintmax_t kMaximumMeshFileBytes = 512u * 1024u * 1024u;
 inline constexpr size_t kMaximumMeshNameBytes = 1024;
 inline constexpr size_t kMaximumMeshDescriptionBytes = 16u * 1024u;
 
-inline constexpr const char* kServerProtocolVersionName = "5";
+inline constexpr const char* kServerProtocolVersionName = "6";
 
 } // namespace BorgVRFormat

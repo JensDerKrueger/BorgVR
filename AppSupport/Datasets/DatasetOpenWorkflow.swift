@@ -72,12 +72,10 @@ final class DatasetCatalogService {
     guard !Task.isCancelled else { return [] }
     if includeRemote {
       remoteLoadStarted?()
-      let knownMetadata = Dictionary(loaded.compactMap { dataset in
-        dataset.listMetadata.map { (dataset.uniqueId, $0) }
-      }, uniquingKeysWith: { first, _ in first })
+      let localSources = DatasetListPresentation.localSources(loaded)
       loaded.append(contentsOf: await loadRemoteDatasets().map { dataset in
         var dataset = dataset
-        dataset.listMetadata = knownMetadata[dataset.uniqueId]
+        dataset.listMetadata = localSources[dataset.uniqueId]?.listMetadata
         return dataset
       })
     }
@@ -138,7 +136,8 @@ final class DatasetCatalogService {
         source: entry.isBuiltIn ? .builtIn : .local,
         uniqueId: header.uniqueID,
         metadataSummary: Self.metadataSummary(for: header),
-        listMetadata: DatasetListMetadata(dimensions: header.dimensions, voxelSpacing: header.voxelSpacing)
+        listMetadata: DatasetListMetadata(dimensions: header.dimensions, voxelSpacing: header.voxelSpacing,
+          channels: header.componentCount, bytesPerComponent: header.bytesPerComponent, brickSize: header.brickSize)
       )
     }
   }
@@ -412,7 +411,6 @@ final class DatasetOpenWorkflow: ObservableObject {
           cancellation: cancellation
         )
       } else {
-        try await validateDatasetCanOpen(resolved, timeout: appSettings.timeout)
         datasetToOpen = resolved
       }
 
@@ -456,6 +454,7 @@ final class DatasetOpenWorkflow: ObservableObject {
       [selectedOrigin] + DatasetOriginCatalog.shared.origins(for: dataset.uniqueId)
     )
     let timeout = settings.timeout
+    let progressive = settings.progressiveLoading
     for origin in origins {
       let available = try? await Task.detached(priority: .userInitiated) {
         let manager = BORGVRRemoteDataManager(
@@ -465,7 +464,11 @@ final class DatasetOpenWorkflow: ObservableObject {
           logger: nil
         )
         try manager.connect(timeout: timeout)
-        return try manager.requestDatasetList()
+        let available = try manager.requestDatasetList()
+        if progressive, available.contains(where: { $0.id == dataset.uniqueId }) {
+          _ = try DatasetMetadataService.shared.read(dataset.uniqueId, from: .connected(manager), timeout: timeout)
+        }
+        return available
       }.value
       guard let available else { continue }
       DatasetOriginCatalog.shared.recordServerSnapshot(
@@ -492,23 +495,6 @@ final class DatasetOpenWorkflow: ObservableObject {
     }
     return matches.first(where: { $0.source == .local })
       ?? matches.first(where: { $0.source == .builtIn })
-  }
-
-  private func validateDatasetCanOpen(
-    _ dataset: AppModel.DatasetEntry,
-    timeout: TimeInterval
-  ) async throws {
-    guard case let .remote(address, port, password) = dataset.source else { return }
-    try await Task.detached(priority: .userInitiated) {
-      let manager = BORGVRRemoteDataManager(
-        host: address,
-        port: UInt16(clamping: port),
-        authSecret: password,
-        logger: nil
-      )
-      try manager.connect(timeout: timeout)
-      _ = try manager.openDataset(datasetID: dataset.identifier, timeout: timeout)
-    }.value
   }
 
   private func downloadRemoteDatasetBeforeOpening(

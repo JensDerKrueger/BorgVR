@@ -14,13 +14,24 @@ struct OpenDatasetView: View {
   @AppStorage("datasetListSort") private var listSort: DatasetListSort = .description
   @AppStorage("datasetListAscending") private var listAscending = true
   @AppStorage("datasetListGrouping") private var listGrouping: DatasetListGrouping = .none
+  @State private var remoteMetadata: [String: DatasetListMetadata] = [:]
+
+  private var metadataRequest: DatasetListMetadataRequest {
+    DatasetListMetadataRequest(workflow.datasets,
+      enabled: !workflow.isLoading && (listSort != .description || listGrouping.needsMetadata),
+      timeout: appSettings.timeout) { entry in
+        guard case let .remote(address, port, password) = entry.source else { return nil }
+        return DatasetOrigin(address: address, port: port, password: password)
+      }
+  }
 
   private var datasetSections: [DatasetListSection<AppModel.DatasetEntry>] {
     DatasetListPresentation.sections(workflow.datasets, sort: listSort,
-      ascending: listAscending, grouping: listGrouping)
+      ascending: listAscending, grouping: listGrouping, metadata: remoteMetadata)
   }
 
   var body: some View {
+    let localSources = DatasetListPresentation.localSources(workflow.datasets)
     NavigationStack {
       Group {
         if workflow.isLoading && workflow.datasets.isEmpty {
@@ -39,7 +50,7 @@ struct OpenDatasetView: View {
               ForEach(datasetSections) { section in
                 Section {
                   ForEach(section.entries, id: \.selectionKey) { dataset in
-                    datasetRow(dataset)
+                    datasetRow(dataset, info: localSources[dataset.uniqueId] ?? dataset)
                     if dataset.selectionKey != section.entries.last?.selectionKey {
                       Divider().padding(.leading, 52)
                     }
@@ -61,6 +72,9 @@ struct OpenDatasetView: View {
         DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(.bar)
+          .overlay(alignment: .bottom) {
+            DatasetListMetadataProgress(request: metadataRequest, metadata: $remoteMetadata)
+          }
       }
       .overlay {
         if workflow.isDeleting || workflow.isOpening || (workflow.isLoading && !workflow.datasets.isEmpty) {
@@ -174,7 +188,7 @@ struct OpenDatasetView: View {
     }
   }
 
-  private func datasetRow(_ dataset: AppModel.DatasetEntry) -> some View {
+  private func datasetRow(_ dataset: AppModel.DatasetEntry, info: AppModel.DatasetEntry) -> some View {
     HStack(spacing: 12) {
       Button {
         workflow.selectedDatasetKey = dataset.selectionKey
@@ -194,6 +208,9 @@ struct OpenDatasetView: View {
               .lineLimit(2)
           }
           Spacer()
+          if let value = listSort.label(dataset.listMetadata ?? remoteMetadata[dataset.uniqueId]) {
+            Text(verbatim: value).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          }
           if isSelected(dataset) {
             Image(systemName: "checkmark.circle.fill")
               .foregroundStyle(.blue)
@@ -204,6 +221,17 @@ struct OpenDatasetView: View {
       .buttonStyle(.plain)
       .simultaneousGesture(TapGesture(count: 2).onEnded { startOpening(dataset) })
       .help("dataset_open_select_help")
+
+      switch info.source {
+        case let .remote(address, port, password):
+          DatasetMetadataButton(id: dataset.uniqueId, name: dataset.description,
+            source: .remote(address, port, password, appSettings.timeout))
+        case .local, .builtIn:
+          DatasetMetadataButton(id: dataset.uniqueId, name: dataset.description,
+            source: .file(URL(fileURLWithPath: info.identifier)),
+            beginAccess: { info.source == .local ? storage.beginAccess() : nil },
+            endAccess: { storage.endAccess($0) })
+      }
 
       if dataset.source == .local {
         Button(role: .destructive) {

@@ -551,6 +551,7 @@ struct SettingsView: View {
         .font(.footnote)
         .foregroundStyle(.secondary)
       Toggle("Keep local copy", isOn: session.settingsBinding($appSettings.makeLocalCopy))
+      DatasetMetadataCacheSetting(megabytes: session.settingsBinding($appSettings.metadataCacheMB))
     }
 
     Section {

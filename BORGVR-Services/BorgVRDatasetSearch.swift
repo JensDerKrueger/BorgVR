@@ -92,7 +92,7 @@ final class BorgVRDatasetSearch {
     return result
   }
 
-  private static func safeText(_ text: String, limit: Int) -> String {
+  static func safeText(_ text: String, limit: Int) -> String {
     var value = String(String.UnicodeScalarView(text.unicodeScalars.prefix(limit)))
     for pattern in [#"(?i)\b(?:https?|file|s3)://\S+"#,
                     #"(?:^|\s)(?:/|~/|[A-Za-z]:\\)\S+"#,

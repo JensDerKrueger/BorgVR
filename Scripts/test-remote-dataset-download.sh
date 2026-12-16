@@ -25,6 +25,8 @@ swiftc -module-cache-path "$BUILD_DIR/swift-module-cache" \
   "$ROOT/BORGVR-IO/Remote/BORGVRRemoteData.swift" \
   "$ROOT/BORGVR-IO/Remote/BORGVRRemoteDataManager.swift" \
   "$ROOT/BORGVR-Services/TCPServer.swift" \
+  "$ROOT/BORGVR-Services/DatasetMetadataCache.swift" \
+  "$ROOT/BORGVR-Services/DatasetMetadataService.swift" \
   "$ROOT/Tests/TCPServerTestSupport.swift" \
   "$ROOT/Tests/RemoteDatasetDownloadTests.swift" \
   -o "$BUILD_DIR/remote-download-tests"

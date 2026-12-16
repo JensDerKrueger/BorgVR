@@ -1,3 +1,4 @@
+#include "BinaryIO.h"
 #include "BorgVRAuthCrypto.h"
 #include "HTTPWebServer.h"
 #include "Logger.h"
@@ -99,6 +100,54 @@ void testProtocolIdentifiers() {
           "Path traversal text was accepted as a hash");
   require(identifiersEqual("ABCDEF00", "abcdef00"),
           "Identifier comparison should be case-insensitive");
+}
+
+std::vector<uint8_t> receiveFrame(TcpSocket& client) {
+  const auto read = [&](uint8_t* buffer, size_t remaining) {
+    while (remaining > 0) {
+      const int count = client.recvSome(buffer, remaining);
+      require(count > 0, "Incomplete binary response");
+      buffer += count;
+      remaining -= count;
+    }
+  };
+  uint8_t header[4];
+  read(header, sizeof(header));
+  const auto length = read_u32_le(header);
+  require(length < 32 * 1024 * 1024, "Unexpected frame size");
+  std::vector<uint8_t> bytes(length);
+  read(bytes.data(), bytes.size());
+  return bytes;
+}
+
+void testCatalog(const std::shared_ptr<Logger>& logger, const std::string& path) {
+  BORGVRFileData file(path);
+  const auto& md = file.metadata();
+  const auto& id = md.uniqueID();
+  uint16_t port = 0;
+  auto server = startNativeServer(port, logger, "");
+  server->setDatasets({{id, path, "Test"}});
+  TcpSocket client;
+  require(client.connectTo("127.0.0.1", port), "Cannot connect to catalog");
+  client.setReceiveTimeoutMilliseconds(2000);
+  require(client.sendAll("GETMETAS BASIC " + id + " 00000000-0000-0000-0000-000000000000 " + id + "\n"),
+          "Cannot request BASIC");
+  const auto basic = receiveFrame(client);
+  require(basic == md.toBytes(BORGVRMetaData::Mode::Basic) && receiveFrame(client).empty() &&
+          receiveFrame(client) == basic, "Unordered metadata batch");
+  require(client.sendAll("GETMETAS HIST " + id + "\n"), "Cannot request HIST");
+  const auto hist = receiveFrame(client);
+  require(client.sendAll("GETMETAS FULL " + id + "\n"), "Cannot request FULL");
+  const auto full = receiveFrame(client);
+  require(basic.size() <= hist.size() && hist.size() < full.size() &&
+          hist == md.toBytes(BORGVRMetaData::Mode::Hist) && full == md.toBytes(), "Wrong metadata fields");
+  require(client.sendAll("OPEN " + id + "\n") && receiveFrame(client) == full, "OPEN differs from FULL");
+  require(client.sendAll("GETBRICKS 0\n") && !receiveFrame(client).empty(), "Brick request failed");
+  require(client.sendAll("GETMETAS BASIC " + id + "\n"), "Cannot send post-OPEN command");
+  uint8_t byte;
+  require(client.recvSome(&byte, 1) == 0, "GETMETAS allowed after OPEN");
+  client.close();
+  server->stop();
 }
 
 void testAuthenticationAttemptLimit(const std::shared_ptr<Logger>& logger) {
@@ -219,11 +268,13 @@ void testHTTPFraming(TCPServer& datasetServer,
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
   SocketSystem socketSystem;
   auto logger = std::make_shared<Logger>(LogLevel::Error, false);
 
   testProtocolIdentifiers();
+  require(argc == 2, "Expected dataset fixture path");
+  testCatalog(logger, argv[1]);
   testAuthenticationAttemptLimit(logger);
   testPartialCommandDeadline(logger);
 

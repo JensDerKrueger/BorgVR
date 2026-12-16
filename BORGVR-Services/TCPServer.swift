@@ -468,6 +468,7 @@ class TCPServer {
     }
 
     let parameters = components.dropFirst()
+    if connectionDataset(for: connection) != nil && cmd.uppercased() != "GETBRICKS" { return false }
 
     switch cmd.uppercased() {
       case "HELLO":
@@ -491,6 +492,10 @@ class TCPServer {
       case "LISTMESHES":
         guard isCommandAllowed(for: connection) else { return false }
         return sendMeshFileList(parameters: parameters, connection: connection)
+
+      case "GETMETAS":
+        guard isCommandAllowed(for: connection) else { return false }
+        return getMetas(parameters: parameters, connection: connection)
 
       case "OPEN":
         guard isCommandAllowed(for: connection) else { return false }
@@ -633,6 +638,24 @@ class TCPServer {
     return difference == 0
   }
 
+  private func getMetas(parameters: ArraySlice<Substring>, connection: NWConnection) -> Bool {
+    let ids = parameters.dropFirst()
+    guard let name = parameters.first, let mode = DatasetMetadataMode(rawValue: name.uppercased()),
+          (1...BorgVRServerProtocol.maximumMetadataIDs).contains(ids.count),
+          ids.allSatisfy({ UUID(uuidString: String($0)) != nil }) else { return false }
+
+    for id in ids {
+      var payload = Data()
+      if let dataset = datasets.first(where: { $0.id == id }),
+         let metadata = try? BORGVRMetaData.readMetadata(at: URL(fileURLWithPath: dataset.filename), mode: mode),
+         metadata.uniqueID == id {
+        payload = metadata.metadataBytes(mode)
+      }
+      sendBinaryResponse(data: payload, connection: connection)
+    }
+    return true
+  }
+
   private func openDataset(
     parameters: ArraySlice<Substring>,
     connection: NWConnection
@@ -654,17 +677,6 @@ class TCPServer {
     }
 
     let connectionID = ObjectIdentifier(connection)
-    if connectionDataset(for: connection) != nil {
-      logger?.info(
-        clientLogMessage(L(
-          "tcpserver_info_closing_previous_dataset",
-          value: "Closing previous dataset for connection.",
-          comment: "closing previous dataset for connection"
-        ), connection: connection)
-      )
-      closeDataset(for: connection)
-    }
-
     do {
       let data = try BORGVRFileData(filename: dataset.filename)
       setConnectionDataset(ConnectionDataset(dataset: data), for: connection)
@@ -776,7 +788,7 @@ class TCPServer {
 
   private func sendBinaryResponse(data: Data, connection: NWConnection) {
     var message = Data()
-    let dataSize = Int32(data.count)
+    guard let dataSize = Int32(exactly: data.count) else { closeConnection(for: connection); return }
     message.append(Data(from: dataSize))
     message.append(data)
 
@@ -958,12 +970,6 @@ class TCPServer {
     activeConnections.removeAll(where: { $0 === connection })
     stateLock.unlock()
     connection.cancel()
-  }
-
-  private func closeDataset(for connection: NWConnection) {
-    stateLock.lock()
-    connectionDatasets.removeValue(forKey: ObjectIdentifier(connection))
-    stateLock.unlock()
   }
 
   private func appendActiveConnection(_ connection: NWConnection) {

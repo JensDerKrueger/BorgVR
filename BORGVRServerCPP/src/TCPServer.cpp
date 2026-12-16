@@ -2,6 +2,7 @@
 #include "BinaryIO.h"
 #include "BorgVRAuthCrypto.h"
 #include "KeyValue.h"
+#include "ProtocolValidation.h"
 
 #include <algorithm>
 #include <cctype>
@@ -376,7 +377,7 @@ void TCPServer::ClientSession::sendBinaryResponse(const std::vector<uint8_t>& pa
   header.reserve(4);
   append_i32_le(header, static_cast<int32_t>(payload.size()));
 
-  if (!socket_.sendAll(header) || !socket_.sendAll(payload)) {
+  if (!socket_.sendAll(header) || (!payload.empty() && !socket_.sendAll(payload))) {
     if (server_.logger_) server_.logger_->error(clientLogMessage("Failed to send binary response."));
     stop();
   }
@@ -534,6 +535,34 @@ bool TCPServer::ClientSession::commandAllowed() const {
   return server_.authSecret_.empty() || authenticated_;
 }
 
+bool TCPServer::ClientSession::getMetas(const std::vector<std::string>& params) {
+  if (params.size() < 2 || params.size() > 9 ||
+      !std::all_of(params.begin() + 1, params.end(), BorgVRProtocolValidation::isCanonicalUUID)) return false;
+  using Mode = BORGVRMetaData::Mode;
+  const auto name = toUpper(params.front());
+  Mode mode;
+  if (name == "BASIC") mode = Mode::Basic;
+  else if (name == "HIST") mode = Mode::Hist;
+  else if (name == "FULL") mode = Mode::Full;
+  else return false;
+
+  for (size_t i = 1; i < params.size(); ++i) {
+    DatasetInfo chosen;
+    std::vector<uint8_t> bytes;
+    if (server_.findDatasetById(params[i], chosen)) {
+      try {
+        const BORGVRMetaData metadata(chosen.filename);
+        if (metadata.uniqueID() == params[i]) bytes = metadata.toBytes(mode);
+      } catch (const std::exception& e) {
+        if (server_.logger_) server_.logger_->warning(clientLogMessage(e.what()));
+      }
+    }
+    sendBinaryResponse(bytes);
+    if (!running_) return false;
+  }
+  return true;
+}
+
 bool TCPServer::ClientSession::openDataset(const std::vector<std::string>& params) {
   if (params.size() != 1) return false;
   const std::string id = params[0];
@@ -545,10 +574,6 @@ bool TCPServer::ClientSession::openDataset(const std::vector<std::string>& param
     }
     return false;
   }
-
-  // Close previous dataset (if any)
-  dataset_.reset();
-  brickBuffer_.clear();
 
   try {
     dataset_ = std::make_unique<BORGVRFileData>(chosen.filename);
@@ -748,6 +773,7 @@ bool TCPServer::ClientSession::processCommand(const std::string& line) {
     params.assign(tokens.begin() + 1, tokens.end());
   }
 
+  if (dataset_ && cmd != "GETBRICKS") return false;
   if (cmd == "HELLO") return sendHello(params);
   if (cmd == "AUTH") return authenticate(params);
 
@@ -759,6 +785,7 @@ bool TCPServer::ClientSession::processCommand(const std::string& line) {
   }
 
   if (cmd == "LIST") return sendList(params);
+  if (cmd == "GETMETAS") return getMetas(params);
   if (cmd == "LISTTF") return sendTransferFunctionList(params);
   if (cmd == "LISTMARKERS") return sendMarkerFileList(params);
   if (cmd == "LISTMESHES") return sendMeshFileList(params);

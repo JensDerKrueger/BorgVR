@@ -67,7 +67,8 @@ public:
   void loadFromFile(const std::string& filename);
 
   // Serialize in the same layout as Swift `BORGVRMetaData.toData()`.
-  std::vector<uint8_t> toBytes() const;
+  enum class Mode { Basic, Hist, Full };
+  std::vector<uint8_t> toBytes(Mode mode = Mode::Full) const;
 
   // Accessors
   int width() const { return width_; }

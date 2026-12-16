@@ -557,6 +557,7 @@ struct SettingsView: View {
               "settings_toggle_store_local_copy",
               isOn: session.settingsBinding($storedAppModel.makeLocalCopy)
             )
+            DatasetMetadataCacheSetting(megabytes: session.settingsBinding($storedAppModel.metadataCacheMB))
           }
 
           Section(header: Text("Dataset origin cache").bold()) {

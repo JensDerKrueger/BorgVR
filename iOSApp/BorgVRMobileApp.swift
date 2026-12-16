@@ -213,8 +213,8 @@ struct BorgVRMobileApp: App {
   private func configureMCP() {
     let service = BorgVRScreenCommandService(
       session: session,
-      datasetListProvider: {
-        try await loadMCPDatasetRecords().map(\.catalogEntry)
+      datasetListProvider: { request in
+        try await loadMCPDatasetRecords(request).map(\.catalogEntry)
       },
       datasetOpener: { id, validate, didBegin in
         try await openMCPDataset(id: id, validateContext: validate, didBegin: didBegin)
@@ -248,7 +248,7 @@ struct BorgVRMobileApp: App {
   }
 
   @MainActor
-  private func loadMCPDatasetRecords() async throws -> [BorgVRMCPDatasetRecord] {
+  private func loadMCPDatasetRecords(_ request: DatasetCatalogRequest) async throws -> [BorgVRMCPDatasetRecord] {
     let documentsDirectory = FileManager.default.urls(
       for: .documentDirectory,
       in: .userDomainMask
@@ -256,6 +256,7 @@ struct BorgVRMobileApp: App {
     return try await BorgVRMCPDatasetCatalog.load(
       localDirectory: documentsDirectory,
       servers: appSettings.servers,
+      request: request,
       timeout: appSettings.timeout
     )
   }
@@ -264,7 +265,7 @@ struct BorgVRMobileApp: App {
   private func openMCPDataset(id: String, validateContext: @escaping () throws -> Void,
                               didBegin: @escaping () throws -> Void) async throws {
     guard appModel.backgroundImportID == nil else { throw BorgVRVolumeEditingCommandError.busy }
-    let records = try await loadMCPDatasetRecords()
+    let records = try await loadMCPDatasetRecords(.overview)
     try validateContext()
     guard let record = records.first(where: { $0.catalogEntry.id == id }) else {
       throw BorgVRMCPCommandError.datasetNotFound(id)

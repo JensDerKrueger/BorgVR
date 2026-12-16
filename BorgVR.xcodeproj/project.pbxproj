@@ -185,6 +185,9 @@
 		57AC20261102000000000001 /* DatasetListPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AC20261102000000000000 /* DatasetListPresentation.swift */; };
 		57AC20261102000000000002 /* DatasetListPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AC20261102000000000000 /* DatasetListPresentation.swift */; };
 		57AC20261102000000000003 /* DatasetListPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AC20261102000000000000 /* DatasetListPresentation.swift */; };
+		57AC20261216000000000001 /* DatasetMetadataButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AC20261216000000000000 /* DatasetMetadataButton.swift */; };
+		57AC20261216000000000002 /* DatasetMetadataButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AC20261216000000000000 /* DatasetMetadataButton.swift */; };
+		57AC20261216000000000003 /* DatasetMetadataButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AC20261216000000000000 /* DatasetMetadataButton.swift */; };
 		57AF10000000000000000001 /* SettingsFileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AF10000000000000000000 /* SettingsFileControls.swift */; };
 		57AF10000000000000000002 /* SettingsFileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AF10000000000000000000 /* SettingsFileControls.swift */; };
 		57AF10000000000000000003 /* SettingsFileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AF10000000000000000000 /* SettingsFileControls.swift */; };
@@ -388,6 +391,7 @@
 		57A351710000000000000015 /* ARCHITECTURE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = ARCHITECTURE.md; sourceTree = "<group>"; };
 		57AC20261101000000000000 /* DatasetProvenanceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatasetProvenanceView.swift; sourceTree = "<group>"; };
 		57AC20261102000000000000 /* DatasetListPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatasetListPresentation.swift; sourceTree = "<group>"; };
+		57AC20261216000000000000 /* DatasetMetadataButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatasetMetadataButton.swift; sourceTree = "<group>"; };
 		57AF10000000000000000000 /* SettingsFileControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFileControls.swift; sourceTree = "<group>"; };
 		57BB20261103000000000000 /* VolumeBoundingBoxRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeBoundingBoxRenderer.swift; sourceTree = "<group>"; };
 		57BF20261103000000000000 /* DatasetBufferingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatasetBufferingView.swift; sourceTree = "<group>"; };
@@ -531,6 +535,8 @@
 				BorgVRDatasetSearch.swift,
 				BorgVRMCP.swift,
 				BorgVRMCPServer.swift,
+				DatasetMetadataCache.swift,
+				DatasetMetadataService.swift,
 			);
 			target = 5655824A2D4E5D6F008E7CE6 /* macOSServer */;
 		};
@@ -805,6 +811,7 @@
 			isa = PBXGroup;
 			children = (
 				57AC20261102000000000000 /* DatasetListPresentation.swift */,
+				57AC20261216000000000000 /* DatasetMetadataButton.swift */,
 				57EE20261111000200000000 /* AppSupport/Datasets/MandelbulbEasterEggGenerator.swift */,
 				57EE20261111000300000000 /* TerminalConverterApp/DataGenerator.swift */,
 				57EE20261111000400000000 /* TerminalConverterApp/GPUMandelbulbGenerator.swift */,
@@ -1405,6 +1412,7 @@
 			files = (
 				57AC20261101000000000001 /* DatasetProvenanceView.swift in Sources */,
 				57AC20261102000000000001 /* DatasetListPresentation.swift in Sources */,
+				57AC20261216000000000001 /* DatasetMetadataButton.swift in Sources */,
 				57A002B12ED5000100000001 /* GUILogger.swift in Sources */,
 				57A002112ED0000200000001 /* BorgVRAnnotationCommands.swift in Sources */,
 				57A002512ED2000300000001 /* BorgVRSharePlayAdHocServer.swift in Sources */,
@@ -1486,6 +1494,7 @@
 			files = (
 				57AC20261101000000000002 /* DatasetProvenanceView.swift in Sources */,
 				57AC20261102000000000002 /* DatasetListPresentation.swift in Sources */,
+				57AC20261216000000000002 /* DatasetMetadataButton.swift in Sources */,
 				57A002B22ED5000100000001 /* GUILogger.swift in Sources */,
 				57A002122ED0000200000001 /* BorgVRAnnotationCommands.swift in Sources */,
 				57A002522ED2000300000001 /* BorgVRSharePlayAdHocServer.swift in Sources */,
@@ -1561,6 +1570,7 @@
 			files = (
 				57AC20261101000000000003 /* DatasetProvenanceView.swift in Sources */,
 				57AC20261102000000000003 /* DatasetListPresentation.swift in Sources */,
+				57AC20261216000000000003 /* DatasetMetadataButton.swift in Sources */,
 				57A002B32ED5000100000001 /* GUILogger.swift in Sources */,
 				57A002132ED0000200000001 /* BorgVRAnnotationCommands.swift in Sources */,
 				57A002232ED1000100000001 /* BorgVRSharePlaySessionEngine.swift in Sources */,

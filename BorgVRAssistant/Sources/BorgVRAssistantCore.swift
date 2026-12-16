@@ -1909,7 +1909,7 @@ final class BorgVRAssistantCore {
     // Let the updater see findings, not polling, image handles or historical command receipts.
     guard VoiceAgentPolicy.pagedReads[name] == nil,
           ![VoiceAgentPolicy.commandHistoryTool, "capture_screenshot", "wait_until_rendered",
-            "get_application_state", "get_transfer_function", "inspect.previews"].contains(name) else { return }
+            "get_application_state", "get_transfer_function", "inspect.previews", "search_datasets"].contains(name) else { return }
     var update: [String: Any] = ["source": "assistant", "type": "observation", "operation": name]
     if let transitions = result["transitions"] as? [[String: Any]] {
       // Take measurements from the full sweep, not a possibly truncated preview report.

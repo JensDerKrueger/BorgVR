@@ -102,6 +102,27 @@ private enum RemoteDatasetDownloadTests {
       let manager = BORGVRRemoteDataManager(host: origin.address, port: UInt16(origin.port),
         authSecret: origin.password, logger: nil)
       try manager.connect(timeout: 5)
+      let list = try manager.requestDatasetList()
+      try expect(list.first?.id == metadata.uniqueID, "Missing catalog entry")
+      let cacheDirectory = directory.appendingPathComponent("Metadata")
+      let service = DatasetMetadataService(cache: .init(directory: cacheDirectory) { 1_000_000 })
+      var received: [String] = []
+      try service.read([metadata.uniqueID, metadata.uniqueID] + (0..<9).map { _ in UUID().uuidString },
+                       from: .connected(manager), timeout: { 5 }) { received.append($0.uniqueID) }
+      try expect(received == [metadata.uniqueID], "Catalog batching lost or duplicated metadata")
+      let offline = DatasetOrigin(address: origin.address, port: 0, password: "")
+      let cached = try service.read(metadata.uniqueID, from: .server(offline))
+      try expect(cached.listHeader == metadata.listHeader, "A second catalog consumer did not reuse BASIC")
+      let local = try service.read(metadata.uniqueID, from: .file(source), mode: .hist)
+      try expect(local.listHeader == metadata.listHeader, "Local metadata lookup failed")
+      let uncached = DatasetMetadataService(cache: .init(directory: directory.appendingPathComponent("disabled")) { 0 })
+      let localOnly = try uncached.read(metadata.uniqueID, from: .file(source))
+      try expect(localOnly.listHeader == cached.listHeader, "Local and remote BASIC disagree with cache disabled")
+      let infos = try manager.requestDatasetMetadata(
+        ids: [metadata.uniqueID, UUID().uuidString], mode: .basic, timeout: 5)
+      try expect(infos.count == 2 && infos[0]?.uniqueID == metadata.uniqueID &&
+                 infos[0]?.brickMetadata.isEmpty == true && infos[1] == nil,
+                 "GETMETAS BASIC lost order or included brick metadata")
       return try manager.openDataset(datasetID: metadata.uniqueID, timeout: 5)
     }.value
     try expect(streamed.localRatio < 1, "A non-caching source was reported as fully local")

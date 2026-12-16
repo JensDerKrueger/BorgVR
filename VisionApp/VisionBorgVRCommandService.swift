@@ -80,7 +80,7 @@ final class VisionMCPRenderBridge: @unchecked Sendable {
 
 @MainActor
 final class VisionBorgVRCommandService: BorgVRMCPCommandService {
-  typealias DatasetListProvider = () async throws -> [BorgVRMCPDatasetCatalogEntry]
+  typealias DatasetListProvider = (DatasetCatalogRequest) async throws -> [BorgVRMCPDatasetCatalogEntry]
   typealias DatasetOpener = (String, @escaping () throws -> Void, @escaping () throws -> Void) async throws -> Void
   typealias DatasetCloser = () async throws -> Void
 
@@ -102,8 +102,8 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
     self.datasetCloser = datasetCloser
   }
 
-  func listDatasets() async throws -> [BorgVRMCPDatasetCatalogEntry] {
-    try await datasetListProvider()
+  func listDatasets(_ request: DatasetCatalogRequest) async throws -> [BorgVRMCPDatasetCatalogEntry] {
+    try await datasetListProvider(request)
   }
 
   func openDataset(id: String) async throws {

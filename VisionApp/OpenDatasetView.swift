@@ -51,6 +51,16 @@ struct OpenDatasetView: View {
   @AppStorage("datasetListSort") private var listSort: DatasetListSort = .description
   @AppStorage("datasetListAscending") private var listAscending = true
   @AppStorage("datasetListGrouping") private var listGrouping: DatasetListGrouping = .none
+  @State private var remoteMetadata: [String: DatasetListMetadata] = [:]
+
+  private var metadataRequest: DatasetListMetadataRequest {
+    DatasetListMetadataRequest(datasets,
+      enabled: !isLoading && (listSort != .description || listGrouping.needsMetadata),
+      timeout: storedAppModel.timeout) { entry in
+        guard case let .remote(address, port, password) = entry.source else { return nil }
+        return DatasetOrigin(address: address, port: port, password: password)
+      }
+  }
   @State private var showDeleteConfirmation = false
   @State private var datasetToDelete: RuntimeAppModel.DatasetEntry?
   @State private var isDeleting = false
@@ -80,10 +90,11 @@ struct OpenDatasetView: View {
 
   private var datasetSections: [DatasetListSection<RuntimeAppModel.DatasetEntry>] {
     DatasetListPresentation.sections(datasets, sort: listSort,
-      ascending: listAscending, grouping: listGrouping)
+      ascending: listAscending, grouping: listGrouping, metadata: remoteMetadata)
   }
 
   var body: some View {
+    let localSources = DatasetListPresentation.localSources(datasets)
     ZStack {
       VStack {
         Text("open_title_available_datasets")
@@ -92,6 +103,9 @@ struct OpenDatasetView: View {
           .padding(.top)
 
         DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping)
+          .overlay(alignment: .bottom) {
+            DatasetListMetadataProgress(request: metadataRequest, metadata: $remoteMetadata)
+          }
 
         if datasets.isEmpty && !isLoading {
           Text("open_no_datasets_built_in_hidden_message")
@@ -101,7 +115,7 @@ struct OpenDatasetView: View {
             ForEach(datasetSections) { section in
               Section {
                 ForEach(section.entries, id: \.listID) { dataset in
-                  datasetRow(dataset)
+                  datasetRow(dataset, info: localSources[dataset.uniqueId] ?? dataset)
                     .tag(dataset.listID)
                 }
               } header: {
@@ -367,11 +381,23 @@ struct OpenDatasetView: View {
     }
   }
 
-  private func datasetRow(_ dataset: RuntimeAppModel.DatasetEntry) -> some View {
+  private func datasetRow(_ dataset: RuntimeAppModel.DatasetEntry, info: RuntimeAppModel.DatasetEntry) -> some View {
     HStack(spacing: 12) {
       Image(systemName: iconForDatasetType(type: dataset.source))
       Text(datasetDescription(dataset))
         .frame(maxWidth: .infinity, alignment: .leading)
+      if let value = listSort.label(dataset.listMetadata ?? remoteMetadata[dataset.uniqueId]) {
+        Text(verbatim: value).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+      }
+      switch info.source {
+        case let .remote(address, port, password):
+          DatasetMetadataButton(id: dataset.uniqueId, name: dataset.description,
+            source: .remote(address, port, password, storedAppModel.timeout))
+        case .local, .builtIn:
+          let url = info.identifier.hasPrefix("/") ? URL(fileURLWithPath: info.identifier)
+            : URL.documentsDirectory.appendingPathComponent(info.identifier)
+          DatasetMetadataButton(id: dataset.uniqueId, name: dataset.description, source: .file(url))
+      }
       if dataset.source == .local {
         Button {
           datasetToDelete = dataset
@@ -650,7 +676,8 @@ struct OpenDatasetView: View {
         description: header.datasetDescription,
         source: entry.isBuiltIn ? .builtIn : .local,
         uniqueId: header.uniqueID,
-        listMetadata: DatasetListMetadata(dimensions: header.dimensions, voxelSpacing: header.voxelSpacing)
+        listMetadata: DatasetListMetadata(dimensions: header.dimensions, voxelSpacing: header.voxelSpacing,
+          channels: header.componentCount, bytesPerComponent: header.bytesPerComponent, brickSize: header.brickSize)
       )
     }
   }
@@ -669,12 +696,10 @@ struct OpenDatasetView: View {
 
     var loadedDatasets: [RuntimeAppModel.DatasetEntry] = await listLocalDataset()
     guard !Task.isCancelled else { return }
-    let knownMetadata = Dictionary(loadedDatasets.compactMap { dataset in
-      dataset.listMetadata.map { (dataset.uniqueId, $0) }
-    }, uniquingKeysWith: { first, _ in first })
+    let localSources = DatasetListPresentation.localSources(loadedDatasets)
     loadedDatasets.append(contentsOf: await loadRemoteDatasets().map { dataset in
       var dataset = dataset
-      dataset.listMetadata = knownMetadata[dataset.uniqueId]
+      dataset.listMetadata = localSources[dataset.uniqueId]?.listMetadata
       return dataset
     })
 

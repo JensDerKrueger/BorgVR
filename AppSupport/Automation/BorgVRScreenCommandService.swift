@@ -7,7 +7,7 @@ import SwiftUI
 
 @MainActor
 final class BorgVRScreenCommandService: BorgVRMCPCommandService {
-  typealias DatasetListProvider = () async throws -> [BorgVRMCPDatasetCatalogEntry]
+  typealias DatasetListProvider = (DatasetCatalogRequest) async throws -> [BorgVRMCPDatasetCatalogEntry]
   typealias DatasetOpener = (String, @escaping () throws -> Void, @escaping () throws -> Void) async throws -> Void
   typealias DatasetCloser = () async throws -> Void
 
@@ -22,7 +22,7 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
 
   init(
     session: ScreenBorgVRSession,
-    datasetListProvider: @escaping DatasetListProvider = { [] },
+    datasetListProvider: @escaping DatasetListProvider = { _ in [] },
     datasetOpener: @escaping DatasetOpener = { _, _, _ in
       throw BorgVRMCPCommandError.unsupported("Opening datasets is not available.")
     },
@@ -40,8 +40,8 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
     self.windowAutomation = windowAutomation
   }
 
-  func listDatasets() async throws -> [BorgVRMCPDatasetCatalogEntry] {
-    try await datasetListProvider()
+  func listDatasets(_ request: DatasetCatalogRequest) async throws -> [BorgVRMCPDatasetCatalogEntry] {
+    try await datasetListProvider(request)
   }
 
   func openDataset(id: String) async throws {

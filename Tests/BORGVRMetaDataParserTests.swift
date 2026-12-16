@@ -230,6 +230,27 @@ private func testHeaderScan(_ metadata: Data, headerEnd: Int) async throws {
   }
 
   let complete = try write("complete.DATA", count: metadata.count)
+  let cacheURL = directory.appendingPathComponent("cache")
+  let size = full.metadataBytes(.basic).count
+  let cache = DatasetMetadataCache(directory: cacheURL) { 2 * size }
+  let second = try BORGVRMetaData(fromData: makeValidMetadata())
+  let third = try BORGVRMetaData(fromData: makeValidMetadata())
+  _ = try cache.local(complete, id: full.uniqueID, mode: .basic)
+  cache.store(second, mode: .basic)
+  precondition(cache.lookup(full.uniqueID, mode: .hist) == nil)
+  precondition(cache.lookup(full.uniqueID, mode: .basic)?.brickMetadata.isEmpty == true)
+  cache.store(third, mode: .basic)
+  precondition(cache.lookup(second.uniqueID, mode: .basic) == nil)
+  let reopened = DatasetMetadataCache(directory: cacheURL) { 2 * size }
+  let hit = try reopened.local(directory.appendingPathComponent("not-present"), id: full.uniqueID, mode: .basic)
+  precondition(hit.listHeader == full.listHeader && hit.catalogBrickCount == full.brickMetadata.count)
+  try Data([0]).write(to: cacheURL.appendingPathComponent(third.uniqueID + ".BASIC"))
+  precondition(reopened.lookup(third.uniqueID, mode: .basic) == nil)
+  let disabled = DatasetMetadataCache(directory: cacheURL) { 0 }
+  disabled.trim()
+  disabled.store(full, mode: .basic)
+  let remaining = try FileManager.default.contentsOfDirectory(atPath: cacheURL.path)
+  precondition(remaining.isEmpty)
   let truncatedTable = try write("truncated-table.data", count: metadata.count - 1)
   let headerOnly = try write("header-only.data", count: headerEnd)
   _ = try write("truncated-header.data", count: headerEnd - 1)

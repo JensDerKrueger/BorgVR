@@ -127,6 +127,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
   static let values: [String: Any] = [
     "timeout": 2.0,
     "makeLocalCopy": true,
+    "metadataCacheMB": 100,
     "progressiveLoading": true,
     "brickSize": BorgVRSharedDefaults.brickSize,
     "brickOverlap": BorgVRSharedDefaults.brickOverlap,
@@ -209,6 +210,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
 
   @AppStorage("timeout") var timeout: Double = AppSettings.double("timeout")
   @AppStorage("makeLocalCopy") var makeLocalCopy: Bool = AppSettings.bool("makeLocalCopy")
+  @AppStorage("metadataCacheMB") var metadataCacheMB: Int = AppSettings.int("metadataCacheMB")
   @AppStorage("progressiveLoading") var progressiveLoading: Bool = AppSettings.bool("progressiveLoading")
   @AppStorage("brickSize") var brickSize: Int = AppSettings.int("brickSize")
   @AppStorage("brickOverlap") var brickOverlap: Int = AppSettings.int("brickOverlap")
@@ -473,6 +475,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
   func resetRemoteDefaults() {
     timeout = Self.doubleDefault("timeout")
     makeLocalCopy = Self.boolDefault("makeLocalCopy")
+    metadataCacheMB = Self.intDefault("metadataCacheMB")
     progressiveLoading = Self.boolDefault("progressiveLoading")
     servers = []
   }

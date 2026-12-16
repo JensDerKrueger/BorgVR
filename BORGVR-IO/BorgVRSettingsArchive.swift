@@ -103,6 +103,7 @@ struct BorgVRSettingsStore {
   /// Local service/account, privacy and startup policy, not visualization state.
   /// New settings require an explicit choice here or in recordingKeys.
   static let localOnlyRecordingKeys: Set<String> = [
+    "metadataCacheMB",
     "enableDatasetServer", "autoStartServer", "serverPort", "serverPassword", "sharePlayServerPort",
     "enableWebServer", "webServerPort", "webServerUsesTLS", "webServerCertificateData",
     "webServerCertificatePassword", "sharePlayWebServerPort", "enableMCPServer", "mcpServerPort",
@@ -263,6 +264,7 @@ struct BorgVRSettingsStore {
       case "maxProbingAttempts": return 1...4096
       case "maxBricksPerGetRequest": return 1...1_000_000
       case "atlasSizeMB": return 128...1_000_000
+      case "metadataCacheMB": return 0...10_000
       case "oversampling": return 0.01...100
       case "screenFieldOfView": return 10...120
       case "foveationSamplingStrength": return 0...4

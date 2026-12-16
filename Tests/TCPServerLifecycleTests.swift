@@ -91,7 +91,7 @@ private func testDisconnects() throws {
   try expect(activeCount(server) == 0, "Server shutdown retained active clients")
 }
 
-private func testAuthenticatedDatasetSwitch() throws {
+private func testAuthenticatedCatalogAndOpen() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent("borgvr-server-lifecycle-\(UUID())")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -100,6 +100,10 @@ private func testAuthenticatedDatasetSwitch() throws {
     brickSize: 1, overlap: 0, minValue: 42, maxValue: 42, compression: false,
     datasetDescription: "Lifecycle test", metaDescription: "")
   metadata.append(offset: 8, size: 1, minValue: 42, maxValue: 42)
+  var counts = [UInt64](repeating: 0, count: BorgVRHistogram2D.planeSize)
+  counts[42] = 1
+  metadata.setHistogram(try BorgVRHistogram2D(counts: counts, metadata: metadata))
+  metadata.meta = "Catalog fixture"
   var file = Data(from: UInt64(9)); file.append(42); file.append(metadata.toData())
   let url = directory.appendingPathComponent("source.data")
   try file.write(to: url)
@@ -111,15 +115,30 @@ private func testAuthenticatedDatasetSwitch() throws {
   defer { client.cancel() }
   try eventually("Authenticated client did not connect") { if case .ready = client.state { return true }; return false }
   try BorgVRServerAuthentication.authenticate(connection: client, secret: "review-test-password")
-  for _ in 0..<2 {
-    try BorgVRServerAuthentication.sendCommand("OPEN \(metadata.uniqueID)", connection: client)
-    let response = try BorgVRBinaryFrameReceiver.receive(connection: client, timeout: 5, maximumPayloadSize: 1024 * 1024)
-    let received = try BORGVRMetaData(fromData: response)
-    try expect(received.uniqueID == metadata.uniqueID, "OPEN returned the wrong dataset")
+  func frame() throws -> Data {
+    try BorgVRBinaryFrameReceiver.receive(connection: client, timeout: 5, maximumPayloadSize: 1024 * 1024, allowEmpty: true)
   }
+  var full = Data()
+  for mode in [DatasetMetadataMode.basic, .hist, .full] {
+    try BorgVRServerAuthentication.sendCommand("GETMETAS \(mode.rawValue) \(metadata.uniqueID) \(UUID()) \(metadata.uniqueID)", connection: client)
+    let response = try frame()
+    let missing = try frame()
+    let repeated = try frame()
+    try expect(missing.isEmpty && response == repeated, "GETMETAS lost request order")
+    let received = try BORGVRMetaData.decodeMetadata(response, mode: mode)
+    try expect(received.meta == metadata.meta && received.uniqueID == metadata.uniqueID, "Missing catalog data")
+    try expect(received.histogram == (mode == .basic ? nil : metadata.histogram), "Wrong histogram mode")
+    try expect(received.catalogBrickCount == 1 && received.brickMetadata.count == (mode == .full ? 1 : 0), "Wrong brick mode")
+    if mode == .full { full = response }
+  }
+  try BorgVRServerAuthentication.sendCommand("OPEN \(metadata.uniqueID)", connection: client)
+  let opened = try frame()
+  try expect(opened == full, "FULL differs from OPEN")
   try BorgVRServerAuthentication.sendCommand("GETBRICKS 0", connection: client)
   let brick = try BorgVRBinaryFrameReceiver.receive(connection: client, timeout: 5, maximumPayloadSize: 1)
-  try expect(brick == Data([42]), "Dataset switch invalidated the authenticated connection")
+  try expect(brick == Data([42]), "GETBRICKS failed after OPEN")
+  try BorgVRServerAuthentication.sendCommand("OPEN \(metadata.uniqueID)", connection: client)
+  try eventually("Second OPEN accepted") { activeCount(server) == 0 }
   client.cancel()
   try eventually("Authenticated disconnect retained a connection slot") { activeCount(server) == 0 }
 }
@@ -129,8 +148,8 @@ private enum TCPServerLifecycleTests {
   static func main() throws {
     try testListenerReadiness()
     try testDisconnects()
-    try testAuthenticatedDatasetSwitch()
-    print("TCP server lifecycle and authenticated dataset-switch tests passed.")
+    try testAuthenticatedCatalogAndOpen()
+    print("TCP server lifecycle and authenticated GETMETAS tests passed.")
   }
 }
 

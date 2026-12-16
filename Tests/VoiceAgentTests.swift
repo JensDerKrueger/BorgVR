@@ -430,7 +430,18 @@ struct VoiceAgentTests {
       let session = ScreenBorgVRSession.screen(appModel: app, renderingParameters: RenderingParameters(), appSettings: AppSettings())
       var editStateID: UUID?
       var startedOpening: UUID?
-      let service = BorgVRScreenCommandService(session: session, datasetListProvider: { [catalogEntry] },
+      var catalogRequests: [DatasetCatalogRequest] = []
+      let service = BorgVRScreenCommandService(session: session, datasetListProvider: { request in
+        catalogRequests.append(request)
+        if case .overview = request {
+          let others = (0..<159).map { index in
+            BorgVRMCPDatasetCatalogEntry(id: UUID().uuidString, description: "Volume \(index)",
+                                        metadata: nil, metadataError: nil, sources: [])
+          }
+          return others + [catalogEntry]
+        }
+        return [catalogEntry]
+      },
         datasetOpener: { id, validateContext, didBegin in
           try validateContext()
           try expect(id == entry.uniqueId, "The selected catalog ID was not opened")
@@ -453,7 +464,19 @@ struct VoiceAgentTests {
           default: return nil
         }
       }
-      _ = try await bridge.executeTool(name: "search_datasets", arguments: ["query": "Synthetic agent test"], validateContext: {})
+      let overview = try await bridge.executeTool(name: "search_datasets", arguments: [:], validateContext: {})
+      let page = overview["structuredContent"] as? [String: Any]
+      let matches = page?["matches"] as? [[String: Any]]
+      guard case .overview = catalogRequests.first else { throw Failure.failed("Catalog requested metadata eagerly") }
+      try expect(matches?.count == 160 && matches?.last?["id"] as? String == entry.uniqueId &&
+                 matches?.last?["metadata"] == nil, "Catalog did not return a compact list")
+      let details = try await bridge.executeTool(name: "search_datasets",
+        arguments: ["ids": [entry.uniqueId], "histogram": true], validateContext: {})
+      guard case .selected(let ids, true) = catalogRequests.last else { throw Failure.failed("Missing metadata request") }
+      let detailPage = details["structuredContent"] as? [String: Any]
+      let rows = detailPage?["matches"] as? [[String: Any]]
+      try expect(ids == [entry.uniqueId] && rows?.count == 1 && rows?.first?["metadata"] != nil,
+                 "Selected catalog metadata was not delivered")
       let initialScope = bridge.applicationDatasetContext
       do {
         let result = try await bridge.openDataset(id: entry.uniqueId, validateContext: {

@@ -110,6 +110,7 @@ private:
     bool sendAuthResult(const std::string& result);
     bool commandAllowed() const;
     bool sendList(const std::vector<std::string>& params);
+    bool getMetas(const std::vector<std::string>& params);
     bool sendTransferFunctionList(const std::vector<std::string>& params);
     bool sendMarkerFileList(const std::vector<std::string>& params);
     bool sendMeshFileList(const std::vector<std::string>& params);

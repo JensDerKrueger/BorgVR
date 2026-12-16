@@ -3,13 +3,23 @@ import SwiftUI
 struct DatasetListMetadata: Equatable, Sendable {
   let voxelCount: Double
   let physicalVolume: Double?
+  let dimensions: SIMD3<Int>
+  let channels: Int
+  let bits: Int
+  let brickSize: Int
+  var rawBytes: Double { voxelCount * Double(channels) * Double(bits / 8) }
 
   init(_ metadata: BORGVRMetaData) {
     self.init(dimensions: SIMD3(metadata.width, metadata.height, metadata.depth),
-      voxelSpacing: SIMD3(metadata.voxelSpacingX, metadata.voxelSpacingY, metadata.voxelSpacingZ))
+      voxelSpacing: SIMD3(metadata.voxelSpacingX, metadata.voxelSpacingY, metadata.voxelSpacingZ),
+      channels: metadata.componentCount, bytesPerComponent: metadata.bytesPerComponent, brickSize: metadata.brickSize)
   }
 
-  init(dimensions: SIMD3<Int>, voxelSpacing: SIMD3<Float>) {
+  init(dimensions: SIMD3<Int>, voxelSpacing: SIMD3<Float>, channels: Int, bytesPerComponent: Int, brickSize: Int) {
+    self.dimensions = dimensions
+    self.channels = channels
+    bits = bytesPerComponent * 8
+    self.brickSize = brickSize
     voxelCount = Double(dimensions.x) * Double(dimensions.y) * Double(dimensions.z)
     let spacing = [voxelSpacing.x, voxelSpacing.y, voxelSpacing.z]
     let volume = voxelCount * spacing.reduce(1) { $0 * Double($1) }
@@ -40,6 +50,7 @@ enum DatasetListSource {
 }
 
 protocol DatasetListEntry {
+  var uniqueId: String { get }
   var description: String { get }
   var listID: String { get }
   var listSource: DatasetListSource { get }
@@ -47,24 +58,60 @@ protocol DatasetListEntry {
 }
 
 enum DatasetListSort: String, CaseIterable, Identifiable {
-  case description, physicalVolume, voxelCount
+  case description, physicalVolume, voxelCount, rawBytes, channels, bits, brickSize
   var id: String { rawValue }
   var title: String {
     switch self {
       case .description: return String(localized: "Description")
       case .physicalVolume: return String(localized: "Physical volume")
       case .voxelCount: return String(localized: "Voxel count")
+      case .rawBytes: return String(localized: "Uncompressed size")
+      case .channels: return String(localized: "Channel count")
+      case .bits: return String(localized: "Bits per component")
+      case .brickSize: return String(localized: "Brick size")
+    }
+  }
+
+  func label(_ data: DatasetListMetadata?) -> String? {
+    guard let data, let value = value(data) else { return nil }
+    switch self {
+      case .description: return nil
+      case .physicalVolume: return (value * 1e6).formatted(.number.precision(.significantDigits(1...4))) + " cm³"
+      case .voxelCount: return value.formatted()
+      case .rawBytes:
+        return ByteCountFormatter.string(fromByteCount: Int64(exactly: value) ?? .max, countStyle: .file)
+      case .channels: return data.channelLabel
+      case .bits: return "\(data.bits) bit"
+      case .brickSize: return "\(data.brickSize)³"
+    }
+  }
+
+  func value(_ data: DatasetListMetadata?) -> Double? {
+    guard let data else { return nil }
+    switch self {
+      case .description: return nil
+      case .physicalVolume: return data.physicalVolume
+      case .voxelCount: return data.voxelCount
+      case .rawBytes: return data.rawBytes
+      case .channels: return Double(data.channels)
+      case .bits: return Double(data.bits)
+      case .brickSize: return Double(data.brickSize)
     }
   }
 }
 
 enum DatasetListGrouping: String, CaseIterable, Identifiable {
-  case none, source
+  case none, source, dimensions, channels, bits, brickSize
+  var needsMetadata: Bool { self != .none && self != .source }
   var id: String { rawValue }
   var title: String {
     switch self {
       case .none: return String(localized: "No grouping")
       case .source: return String(localized: "Data source")
+      case .dimensions: return String(localized: "Dimensions")
+      case .channels: return DatasetListSort.channels.title
+      case .bits: return DatasetListSort.bits.title
+      case .brickSize: return DatasetListSort.brickSize.title
     }
   }
 }
@@ -76,13 +123,27 @@ struct DatasetListSection<Entry: DatasetListEntry>: Identifiable {
 }
 
 enum DatasetListPresentation {
+  // Keep the individual source rows, but resolve their metadata by global dataset ID.
+  static func localSources<Entry: DatasetListEntry>(_ entries: [Entry]) -> [String: Entry] {
+    var sources: [String: Entry] = [:]
+    for entry in entries {
+      switch entry.listSource {
+        case .local: sources[entry.uniqueId] = entry
+        case .builtIn: if sources[entry.uniqueId] == nil { sources[entry.uniqueId] = entry }
+        case .remote: continue
+      }
+    }
+    return sources
+  }
+
   static func sections<Entry: DatasetListEntry>(
-    _ entries: [Entry], sort: DatasetListSort, ascending: Bool, grouping: DatasetListGrouping
+    _ entries: [Entry], sort: DatasetListSort, ascending: Bool, grouping: DatasetListGrouping,
+    metadata: [String: DatasetListMetadata] = [:]
   ) -> [DatasetListSection<Entry>] {
     let sorted = entries.sorted { left, right in
       if sort != .description {
-        let a = sort == .voxelCount ? left.listMetadata?.voxelCount : left.listMetadata?.physicalVolume
-        let b = sort == .voxelCount ? right.listMetadata?.voxelCount : right.listMetadata?.physicalVolume
+        let a = sort.value(left.listMetadata ?? metadata[left.uniqueId])
+        let b = sort.value(right.listMetadata ?? metadata[right.uniqueId])
         if a == nil, b != nil { return false }
         if b == nil, a != nil { return true }
         if let a, let b, a != b { return ascending ? a < b : a > b }
@@ -98,26 +159,39 @@ enum DatasetListPresentation {
     }
     var groups: [String: DatasetListSection<Entry>] = [:]
     for entry in sorted {
-      let group = group(for: entry, grouping: grouping)
+      let group = group(for: entry, grouping: grouping, data: entry.listMetadata ?? metadata[entry.uniqueId])
       if groups[group.id] == nil {
         groups[group.id] = DatasetListSection(id: group.id, title: group.title, entries: [])
       }
       groups[group.id]?.entries.append(entry)
     }
     return groups.values.sorted {
+      if $0.id == "unknown" || $1.id == "unknown" { return $0.id != "unknown" }
       return ($0.title ?? "").localizedStandardCompare($1.title ?? "") == .orderedAscending
     }
   }
 
   private static func group<Entry: DatasetListEntry>(
-    for entry: Entry, grouping: DatasetListGrouping
+    for entry: Entry, grouping: DatasetListGrouping, data: DatasetListMetadata?
   ) -> (id: String, title: String) {
+    if grouping == .source { return (entry.listSource.identifier, entry.listSource.title) }
+    guard let data else { return ("unknown", String(localized: "Metadata unavailable")) }
+    let title: String
     switch grouping {
-      case .source:
-        return (entry.listSource.identifier, entry.listSource.title)
-      case .none:
-        return ("all", "")
+      case .dimensions: title = "\(data.dimensions.x) × \(data.dimensions.y) × \(data.dimensions.z)"
+      case .channels: title = data.channelLabel
+      case .bits: title = "\(data.bits) bit"
+      case .brickSize: title = "\(grouping.title): \(data.brickSize)³"
+      case .source, .none: return ("all", "")
     }
+    return ("\(grouping.rawValue):\(title)", title)
+  }
+}
+
+private extension DatasetListMetadata {
+  var channelLabel: String {
+    channels == 1 ? String(localized: "1 channel") :
+      String(format: String(localized: "metadata_channel_count_format"), channels)
   }
 }
 

@@ -467,8 +467,8 @@ struct VisionApp: App {
   private func configureMCP() {
     let service = VisionBorgVRCommandService(
       session: session,
-      datasetListProvider: {
-        try await loadMCPDatasetRecords().map(\.catalogEntry)
+      datasetListProvider: { request in
+        try await loadMCPDatasetRecords(request).map(\.catalogEntry)
       },
       datasetOpener: { id, validate, didBegin in
         try await openMCPDataset(id: id, validateContext: validate, didBegin: didBegin)
@@ -502,7 +502,7 @@ struct VisionApp: App {
   }
 
   @MainActor
-  private func loadMCPDatasetRecords() async throws -> [BorgVRMCPDatasetRecord] {
+  private func loadMCPDatasetRecords(_ request: DatasetCatalogRequest) async throws -> [BorgVRMCPDatasetRecord] {
     let documentsDirectory = FileManager.default.urls(
       for: .documentDirectory,
       in: .userDomainMask
@@ -510,6 +510,7 @@ struct VisionApp: App {
     return try await BorgVRMCPDatasetCatalog.load(
       localDirectory: documentsDirectory,
       servers: storedAppModel.servers,
+      request: request,
       timeout: storedAppModel.timeout
     )
   }
@@ -519,7 +520,7 @@ struct VisionApp: App {
                               didBegin: @escaping () throws -> Void) async throws {
     let preparation = try runtimeAppModel.beginDatasetOpeningPreparation()
     defer { runtimeAppModel.finishDatasetOpeningPreparation(preparation) }
-    let records = try await loadMCPDatasetRecords()
+    let records = try await loadMCPDatasetRecords(.overview)
     try validateContext()
     guard let record = records.first(where: { $0.catalogEntry.id == id }) else {
       throw BorgVRMCPCommandError.datasetNotFound(id)

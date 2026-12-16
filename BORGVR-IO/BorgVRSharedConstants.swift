@@ -576,8 +576,8 @@ private struct BorgVRSharePlayDataReader {
 }
 
 enum BorgVRServerProtocol {
-  static let authenticationMinimumVersionName = "3"
-  static let currentVersionName = "5"
+  static let currentVersionName = "6"
+  static let maximumMetadataIDs = 8
   static let markerFilesMinimumVersion = 4
   static let meshesMinimumVersion = 5
 }

@@ -67,6 +67,7 @@ struct BorgVRMCPDatasetMetadata: Codable, Sendable {
   var levelCount: Int
   var brickCount: Int
   var compressed: Bool
+  var histogram1D: [UInt64]?
 
   init(_ metadata: BORGVRMetaData) {
     longDescription = metadata.metaDescription
@@ -89,7 +90,8 @@ struct BorgVRMCPDatasetMetadata: Codable, Sendable {
     brickSize = metadata.brickSize
     overlap = metadata.overlap
     levelCount = metadata.levelMetadata.count
-    brickCount = metadata.brickMetadata.count
+    brickCount = metadata.catalogBrickCount
+    histogram1D = metadata.histogram?.binnedCounts(channel: 0, valueBins: 32, gradientBins: 1)
     compressed = metadata.compression
   }
 }
@@ -161,7 +163,6 @@ enum BorgVRMCPCatalogError: Error, LocalizedError {
 
 final class BorgVRMCPCatalogBudget: @unchecked Sendable {
   static let maximumEntries = 2000
-  static let maximumMetadataBytes = 32 * 1024 * 1024
   private let maximumResponseBytes = 16 * 1024 * 1024
   private let cancellation = RemoteRequestCancellation()
   private let deadline = DispatchTime.now() + 60
@@ -239,10 +240,30 @@ final class BorgVRMCPCatalogBudget: @unchecked Sendable {
   }
 }
 
+enum DatasetCatalogRequest: Sendable {
+  case overview
+  case selected(Set<String>, histogram: Bool)
+  case all
+
+  func includes(_ id: String) -> Bool {
+    if case .selected(let ids, _) = self { return ids.contains(id) }
+    return true
+  }
+
+  var mode: DatasetMetadataMode? {
+    switch self {
+    case .overview: nil
+    case .selected(_, true): .hist
+    default: .basic
+    }
+  }
+}
+
 enum BorgVRMCPDatasetCatalog {
   static func load(
     localDirectory: URL?,
     servers: [StoredServer],
+    request: DatasetCatalogRequest = .all,
     timeout: TimeInterval
   ) async throws -> [BorgVRMCPDatasetRecord] {
     let budget = BorgVRMCPCatalogBudget()
@@ -254,7 +275,7 @@ enum BorgVRMCPDatasetCatalog {
         Task.detached(priority: .userInitiated) {
           defer { budget.removeCancellation(registration) }
           do {
-            let records = try build(localDirectory: localDirectory, servers: servers, timeout: timeout, budget: budget)
+            let records = try build(localDirectory: localDirectory, servers: servers, request: request, timeout: timeout, budget: budget)
             gate.resume(with: .success(records))
           } catch { gate.resume(with: .failure(error)) }
         }
@@ -262,7 +283,7 @@ enum BorgVRMCPDatasetCatalog {
     } onCancel: { budget.cancel() }
   }
 
-  private static func build(localDirectory: URL?, servers: [StoredServer], timeout: TimeInterval,
+  private static func build(localDirectory: URL?, servers: [StoredServer], request: DatasetCatalogRequest, timeout: TimeInterval,
                             budget: BorgVRMCPCatalogBudget) throws -> [BorgVRMCPDatasetRecord] {
     try budget.check()
     var records: [String: BorgVRMCPDatasetRecord] = [:]
@@ -273,16 +294,20 @@ enum BorgVRMCPDatasetCatalog {
       while let url = urls?.nextObject() as? URL {
         try budget.check()
         if url.pathExtension.lowercased() == "data" {
-          try addLocalDataset(at: url, location: .local(url), to: &records, budget: budget)
+          try addLocalDataset(at: url, location: .local(url), request: request, to: &records, budget: budget)
         }
       }
     }
 
     for url in Bundle.main.urls(forResourcesWithExtension: "data", subdirectory: nil) ?? [] {
-      try addLocalDataset(at: url, location: .builtIn(url), to: &records, budget: budget)
+      try addLocalDataset(at: url, location: .builtIn(url), request: request, to: &records, budget: budget)
     }
 
     for server in servers where server.isEnabled && !server.address.isEmpty {
+      // Selected detail requests need one source per ID, not the full list of mirrors.
+      if case .selected(let ids, _) = request, ids.allSatisfy({ records[$0]?.catalogEntry.metadata != nil }) {
+        break
+      }
       try budget.check()
       let location = BorgVRMCPDatasetLocation.remote(
         address: server.address,
@@ -290,49 +315,30 @@ enum BorgVRMCPDatasetCatalog {
         password: server.password
       )
       do {
-        let datasets = try budget.withConnection(to: server, timeout: timeout) { manager in
-          try manager.requestDatasetList(maximumEntries: BorgVRMCPCatalogBudget.maximumEntries,
+        try budget.withConnection(to: server, timeout: timeout) { manager in
+          let datasets = try manager.requestDatasetList(maximumEntries: BorgVRMCPCatalogBudget.maximumEntries,
             timeout: budget.operationTimeout(timeout))
-        }
-        for dataset in datasets {
-          try budget.check()
-          if var record = records[dataset.id] {
-            appendSource(location.source, to: &record.catalogEntry.sources)
-            if location.priority < record.preferredLocation.priority {
-              record.preferredLocation = location
-            }
-            try budget.store(record, in: &records)
-            continue
-          }
-
-          do {
-            let metadata = try budget.withConnection(to: server, timeout: timeout) { manager in
-              try manager.requestDatasetMetadata(datasetID: dataset.id,
-                timeout: budget.operationTimeout(timeout), maximumBytes: BorgVRMCPCatalogBudget.maximumMetadataBytes)
-            }
-            try budget.store(BorgVRMCPDatasetRecord(
-              catalogEntry: BorgVRMCPDatasetCatalogEntry(
-                id: dataset.id,
-                description: dataset.description,
-                metadata: BorgVRMCPDatasetMetadata(metadata),
-                metadataError: nil,
-                sources: [location.source]
-              ),
-              preferredLocation: location
-            ), in: &records)
-          } catch {
+          var pending: [String] = []
+          for dataset in datasets where request.includes(dataset.id) {
             try budget.check()
-            if error is BorgVRMCPCatalogError { throw error }
-            try budget.store(BorgVRMCPDatasetRecord(
-              catalogEntry: BorgVRMCPDatasetCatalogEntry(
-                id: dataset.id,
-                description: dataset.description,
-                metadata: nil,
-                metadataError: error.localizedDescription,
-                sources: [location.source]
-              ),
-              preferredLocation: location
-            ), in: &records)
+            if var record = records[dataset.id] {
+              appendSource(location.source, to: &record.catalogEntry.sources)
+              try budget.store(record, in: &records)
+              if request.mode != nil && record.catalogEntry.metadata == nil { pending.append(dataset.id) }
+            } else {
+              let entry = BorgVRMCPDatasetCatalogEntry(id: dataset.id, description: dataset.description,
+                metadata: nil, metadataError: request.mode == nil ? nil : "Metadata unavailable", sources: [location.source])
+              try budget.store(.init(catalogEntry: entry, preferredLocation: location), in: &records)
+              if request.mode != nil { pending.append(dataset.id) }
+            }
+          }
+          guard let mode = request.mode else { return }
+          try DatasetMetadataService.shared.read(pending, from: .connected(manager), mode: mode,
+            timeout: { try budget.operationTimeout(timeout) }) { metadata in
+            guard var record = records[metadata.uniqueID] else { return }
+            record.catalogEntry.metadata = BorgVRMCPDatasetMetadata(metadata)
+            record.catalogEntry.metadataError = nil
+            try budget.store(record, in: &records)
           }
         }
       } catch {
@@ -361,30 +367,25 @@ enum BorgVRMCPDatasetCatalog {
   private static func addLocalDataset(
     at url: URL,
     location: BorgVRMCPDatasetLocation,
+    request: DatasetCatalogRequest,
     to records: inout [String: BorgVRMCPDatasetRecord],
     budget: BorgVRMCPCatalogBudget
   ) throws {
     try budget.check()
-    guard let metadata = try? BORGVRMetaData(url: url) else { return }
+    guard let header = try? BORGVRMetaData.readListHeader(at: url), request.includes(header.uniqueID) else { return }
     let source = location.source
-    if var record = records[metadata.uniqueID] {
+    if var record = records[header.uniqueID] {
       appendSource(source, to: &record.catalogEntry.sources)
-      if location.priority < record.preferredLocation.priority {
-        record.preferredLocation = location
-      }
+      if location.priority < record.preferredLocation.priority { record.preferredLocation = location }
       try budget.store(record, in: &records)
       return
     }
-    try budget.store(BorgVRMCPDatasetRecord(
-      catalogEntry: BorgVRMCPDatasetCatalogEntry(
-        id: metadata.uniqueID,
-        description: metadata.datasetDescription,
-        metadata: BorgVRMCPDatasetMetadata(metadata),
-        metadataError: nil,
-        sources: [source]
-      ),
-      preferredLocation: location
-    ), in: &records)
+    let metadata = request.mode.flatMap { try? DatasetMetadataService.shared.read(header.uniqueID, from: .file(url), mode: $0) }
+    guard metadata == nil || metadata?.uniqueID == header.uniqueID else { return }
+    let entry = BorgVRMCPDatasetCatalogEntry(id: header.uniqueID, description: header.datasetDescription,
+      metadata: metadata.map(BorgVRMCPDatasetMetadata.init),
+      metadataError: request.mode != nil && metadata == nil ? "Metadata unavailable" : nil, sources: [source])
+    try budget.store(.init(catalogEntry: entry, preferredLocation: location), in: &records)
   }
 
   private static func appendSource(
@@ -518,7 +519,7 @@ protocol BorgVRMCPCommandService: AnyObject {
   var windowAutomation: (any BorgVRWindowAutomation)? { get }
   var volumeEditing: any BorgVRVolumeEditingCommands { get }
   func activateVolumeEditing()
-  func listDatasets() async throws -> [BorgVRMCPDatasetCatalogEntry]
+  func listDatasets(_ request: DatasetCatalogRequest) async throws -> [BorgVRMCPDatasetCatalogEntry]
   func openDataset(id: String) async throws
   func openDataset(id: String, validateContext: @escaping () throws -> Void) async throws
   func openDataset(id: String, validateContext: @escaping () throws -> Void,
@@ -574,6 +575,7 @@ protocol BorgVRMCPCommandService: AnyObject {
 }
 
 extension BorgVRMCPCommandService {
+  func listDatasets() async throws -> [BorgVRMCPDatasetCatalogEntry] { try await listDatasets(.all) }
   func screenshotPositions(id: UUID) -> BorgVRScreenshotPositions? { nil }
 
   func captureExtendedScreenshot(to outputURL: URL?, includeAlpha: Bool, overwrite: Bool) async throws

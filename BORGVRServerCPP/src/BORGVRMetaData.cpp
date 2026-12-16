@@ -481,10 +481,10 @@ void BORGVRMetaData::parseFromBytes(const uint8_t* data, size_t size) {
   }
 }
 
-std::vector<uint8_t> BORGVRMetaData::toBytes() const {
+std::vector<uint8_t> BORGVRMetaData::toBytes(Mode mode) const {
   validate_channel_interpretation(channelInterpretation_, componentType_, bytesPerComponent_, componentCount_);
   std::vector<uint8_t> out;
-  out.reserve(1024 + brickMetadata_.size() * 32);
+  if (mode == Mode::Full) out.reserve(1024 + brickMetadata_.size() * 32);
 
   append_bytes(out, reinterpret_cast<const uint8_t*>(kMagic), kMagicLen);
 
@@ -528,8 +528,13 @@ std::vector<uint8_t> BORGVRMetaData::toBytes() const {
 
   append_i64_le(out, static_cast<int64_t>(brickMetadata_.size()));
 
+  if (mode == Mode::Basic) {
+    append_i64_le(out, 0);
+    return out;
+  }
   append_i64_le(out, static_cast<int64_t>(histogramBlock_.size()));
   out.insert(out.end(), histogramBlock_.begin(), histogramBlock_.end());
+  if (mode == Mode::Hist) return out;
 
   for (const auto& b : brickMetadata_) {
     append_i64_le(out, b.offset);

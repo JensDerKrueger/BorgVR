@@ -8,9 +8,14 @@ struct BORGVRMetaData {
   var voxelSpacingX: Float = 1
   var voxelSpacingY: Float = 1
   var voxelSpacingZ: Float = 1
+  var componentCount = 1
+  var bytesPerComponent = 1
+  var brickSize = 32
 }
 
 private struct Entry: DatasetListEntry {
+  var uniqueId: String { globalID ?? listID }
+  var globalID: String? = nil
   let listID: String
   let description: String
   let listSource: DatasetListSource
@@ -42,6 +47,19 @@ struct DatasetListPresentationTests {
     precondition(ids(.physicalVolume, false) == ["large", "small", "unknown", "invalid"])
     precondition(ids(.voxelCount, true) == ["large", "invalid", "small", "unknown"])
     precondition(ids(.voxelCount, false) == ["small", "large", "invalid", "unknown"])
+    let remote = DatasetListMetadata(BORGVRMetaData(componentCount: 3, bytesPerComponent: 2, brickSize: 64))
+    for sort in [DatasetListSort.channels, .bits, .brickSize, .rawBytes] {
+      let section = DatasetListPresentation.sections([entries[1], entries[2]], sort: sort, ascending: false,
+        grouping: .none, metadata: ["unknown": remote])
+      precondition(section.first?.entries.first?.listID == "unknown")
+    }
+    for grouping in [DatasetListGrouping.channels, .bits, .brickSize, .dimensions] {
+      let sections = DatasetListPresentation.sections(entries, sort: .description, ascending: true, grouping: grouping)
+      precondition(sections.last?.id == "unknown" && sections.last?.entries.count == 1)
+      let resolved = DatasetListPresentation.sections(entries, sort: .description, ascending: true,
+        grouping: grouping, metadata: ["unknown": remote])
+      precondition(resolved.count == 2 && !resolved.contains { $0.id == "unknown" })
+    }
 
     let grouped = DatasetListPresentation.sections(entries, sort: .voxelCount, ascending: false, grouping: .source)
     precondition(grouped.count == 4, "Different server ports must not be merged")
@@ -52,7 +70,12 @@ struct DatasetListPresentationTests {
     let multiple = [entries[0], Entry(listID: "local2", description: "E", listSource: .local, listMetadata: large)]
     let localGroup = DatasetListPresentation.sections(multiple, sort: .voxelCount, ascending: true, grouping: .source)
     precondition(localGroup.count == 1 && localGroup[0].entries.map(\.listID) == ["local2", "small"])
-    let duplicates = [entries[0], Entry(listID: "remote-copy", description: "B", listSource: .remote(address: "server", port: 1234), listMetadata: small)]
+    let duplicates = [entries[0], Entry(globalID: "small", listID: "remote-copy", description: "B",
+                                        listSource: .remote(address: "server", port: 1234))]
+    for order in [duplicates, Array(duplicates.reversed())] {
+      let local = DatasetListPresentation.localSources(order)
+      precondition(local.count == 1 && local["small"]?.listID == "small" && local["small"]?.listMetadata == small)
+    }
     precondition(DatasetListPresentation.sections(duplicates, sort: .description, ascending: true, grouping: .none)[0].entries.count == 2)
     let natural = [Entry(listID: "10", description: "Scan 10", listSource: .local),
                    Entry(listID: "2", description: "Scan 2", listSource: .local)]

@@ -31,4 +31,4 @@ mkdir -p "$BUILD_DIR"
   "$ROOT/Tests/CppServerSecurityTests.cpp" \
   -o "$BUILD_DIR/cpp-server-security-tests"
 
-"$BUILD_DIR/cpp-server-security-tests"
+"$BUILD_DIR/cpp-server-security-tests" "$ROOT/c60_32.data"

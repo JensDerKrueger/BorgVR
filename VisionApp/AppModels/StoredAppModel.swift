@@ -50,6 +50,7 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   static let values: [String: Any] = [
     "timeout": 2.0,
     "makeLocalCopy": true,
+    "metadataCacheMB": 100,
     "progressiveLoading": true,
     "brickSize": BorgVRSharedDefaults.brickSize,
     "brickOverlap": BorgVRSharedDefaults.brickOverlap,
@@ -182,6 +183,7 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   @AppStorage("timeout") var timeout: Double = StoredAppModel.double("timeout")
   /// Whether to make a local copy of downloaded data.
   @AppStorage("makeLocalCopy") var makeLocalCopy: Bool = StoredAppModel.bool("makeLocalCopy")
+  @AppStorage("metadataCacheMB") var metadataCacheMB: Int = StoredAppModel.int("metadataCacheMB")
   /// Whether to load the bricks progressively or upfront (false)
   @AppStorage("progressiveLoading") var progressiveLoading: Bool = StoredAppModel.bool("progressiveLoading")
 

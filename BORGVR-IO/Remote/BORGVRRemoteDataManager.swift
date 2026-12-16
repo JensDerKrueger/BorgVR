@@ -124,7 +124,7 @@ class BORGVRRemoteDataManager {
   private let port: UInt16
   private let authSecret: String
 
-  private static let protocolVersionName = BorgVRServerProtocol.authenticationMinimumVersionName
+  private static let protocolVersionName = BorgVRServerProtocol.currentVersionName
   private(set) var serverProtocolVersion = 0
   var supportsMarkerFiles: Bool {
     serverProtocolVersion >= BorgVRServerProtocol.markerFilesMinimumVersion
@@ -468,19 +468,28 @@ class BORGVRRemoteDataManager {
     return data
   }
 
-  /// Catalog inspection needs metadata only, not a live data source or its brick buffers.
-  func requestDatasetMetadata(datasetID: String, timeout: TimeInterval,
-                              maximumBytes: Int) throws -> BORGVRMetaData {
-    guard UUID(uuidString: datasetID) != nil else {
-      throw BORGVRRemoteDataManagerError.invalidResponse(reason: "Invalid dataset ID.")
+  func requestDatasetMetadata(ids: [String], mode: DatasetMetadataMode, timeout: TimeInterval,
+                              maximumBytes: Int = 32 * 1024 * 1024) throws -> [BORGVRMetaData?] {
+    guard !connectionOwnershipTransferred, (1...BorgVRServerProtocol.maximumMetadataIDs).contains(ids.count),
+          ids.allSatisfy({ UUID(uuidString: $0) != nil }) else {
+      throw BORGVRRemoteDataManagerError.invalidResponse(reason: "Invalid GETMETAS request.")
     }
-    try sendCommand("OPEN \(datasetID)", timeout: timeout)
-    let data = try receiveBinaryData(timeout: timeout, maximumPayloadSize: maximumBytes)
-    let metadata = try BORGVRMetaData(fromData: data)
-    guard metadata.uniqueID.caseInsensitiveCompare(datasetID) == .orderedSame else {
-      throw BORGVRRemoteDataManagerError.invalidResponse(reason: "Dataset metadata ID does not match the requested dataset.")
+    try sendCommand("GETMETAS \(mode.rawValue) " + ids.joined(separator: " "), timeout: timeout)
+    do {
+      return try ids.map { id in
+        let data = try BorgVRBinaryFrameReceiver.receive(connection: connection, timeout: timeout,
+          maximumPayloadSize: maximumBytes, allowEmpty: true)
+        if data.isEmpty { return nil }
+        let metadata = try BORGVRMetaData.decodeMetadata(data, mode: mode)
+        guard metadata.uniqueID.caseInsensitiveCompare(id) == .orderedSame else {
+          throw BORGVRRemoteDataManagerError.invalidResponse(reason: "GETMETAS returned the wrong dataset.")
+        }
+        return metadata
+      }
+    } catch {
+      cancel() // An incomplete batch cannot be reused for another command.
+      throw error
     }
-    return metadata
   }
 
   /**

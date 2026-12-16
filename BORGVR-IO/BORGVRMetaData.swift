@@ -241,7 +241,9 @@ private struct BORGVRBinaryReader: BORGVRBinaryInput {
     offset = end
     return T(littleEndian: value)
   }
+}
 
+private extension BORGVRBinaryInput {
   mutating func readBlock(expectedSize: Int? = nil) throws -> Data {
     let codec = try readInteger(UInt8.self, context: "block codec")
     let rawSize = try readInteger(UInt64.self, context: "block decoded size")
@@ -264,7 +266,9 @@ private struct BORGVRBinaryReader: BORGVRBinaryInput {
     guard count == Int(rawSize) else { throw BORGVRError.other("Invalid LZ4 metadata block.") }
     return decoded
   }
+}
 
+private extension BORGVRBinaryReader {
   mutating func readData(length: Int, context: String) throws -> Data {
     try require(length, context: context)
     let end = offset + length
@@ -623,6 +627,10 @@ final class LevelMetadata: Codable, CustomStringConvertible {
 
 // MARK: - BORGVRMetaData
 
+enum DatasetMetadataMode: String {
+  case basic = "BASIC", hist = "HIST", full = "FULL"
+}
+
 /**
  Represents the overall metadata for a volumetric dataset organized in a bricked hierarchy.
 
@@ -750,7 +758,7 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
     type: \(componentType), channels: \(channelInterpretation.name), min/max: \(bounds), \
     component ranges: \(componentRanges.map { "\($0.minimum)/\($0.maximum)" }.joined(separator: ", ")), \
     levels: \(levelMetadata.count), \
-    bricks: \(brickMetadata.count), \
+    bricks: \(catalogBrickCount), \
     label: “\(datasetDescription)”, \
     desc: “\(metaDescription)”, \
     uniqueID: “\(uniqueID)”
@@ -916,6 +924,34 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
   }
 
   private init() {}
+
+  // Catalog snapshots keep the validated hierarchy, not the individual brick records.
+  var catalogBrickCount: Int {
+    guard let last = levelMetadata.last else { return brickMetadata.count }
+    let n = last.totalBricks
+    return last.prevBricks + n.x * n.y * n.z
+  }
+
+  static func readMetadata(at url: URL, mode: DatasetMetadataMode) throws -> BORGVRMetaData {
+    if mode == .full { return try BORGVRMetaData(url: url) }
+    return try withMetadataFile(at: url) { file, _ in
+      var reader = BORGVRFileHeaderReader(file: file)
+      let metadata = BORGVRMetaData()
+      _ = try metadata.readCatalogFields(from: &reader, includeHistogram: mode == .hist)
+      return metadata
+    }
+  }
+
+  static func decodeMetadata(_ data: Data, mode: DatasetMetadataMode) throws -> BORGVRMetaData {
+    if mode == .full { return try BORGVRMetaData(fromData: data) }
+    var reader = BORGVRBinaryReader(data: data)
+    let metadata = BORGVRMetaData()
+    let fields = try metadata.readCatalogFields(from: &reader, includeHistogram: mode == .hist)
+    guard reader.remainingCount == 0, mode != .basic || fields.dataOffset == 0 else {
+      throw BORGVRError.other("Unexpected GETMETAS payload.")
+    }
+    return metadata
+  }
 
   /// Reads only the fields needed for a list row, without reading the brick table or mapping the volume.
   static func readListHeader(at url: URL) throws -> ListHeader {
@@ -1218,7 +1254,9 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
 
    - Returns: A `Data` object representing the serialized metadata.
    */
-  func toData() -> Data {
+  func toData() -> Data { metadataBytes(.full) }
+
+  func metadataBytes(_ mode: DatasetMetadataMode) -> Data {
     var data = Data()
     data.append(BORGVRMetaData.magicBytes)
     data.append(Data(from: formatVersion))
@@ -1252,10 +1290,11 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
     }
     data.appendBlock(provenanceData, compress: compressMetadataText)
     data.appendBlock(Data(meta.utf8), compress: compressMetadataText)
-    data.append(Data(from: Int64(brickMetadata.count)))
-    let block = histogram?.block ?? Data()
+    data.append(Data(from: Int64(mode == .full ? brickMetadata.count : catalogBrickCount)))
+    let block = mode == .basic ? Data() : (histogram?.block ?? Data())
     data.append(Data(from: Int64(block.count)))
     data.append(block)
+    if mode != .full { return data }
 
     for brick in brickMetadata {
       data.append(brick.toData(type: componentType, width: bytesPerComponent,
@@ -1347,8 +1386,8 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
    - Parameter data: The data blob containing serialized metadata.
    - Throws: An error if the data is invalid or incomplete.
    */
-  func fromData(_ data: Data, brickDataUpperBound: UInt64? = nil) throws {
-    var reader = BORGVRBinaryReader(data: data)
+  private func readCatalogFields(from reader: inout some BORGVRBinaryInput, includeHistogram: Bool) throws
+    -> (fullBrickByteCount: Int, metadataCount: Int, dataOffset: Int) {
     let (fullBrickByteCount, levelResult) = try readHeader(from: &reader)
     self.metaDescription = try reader.readString(
       context: "metaDescription",
@@ -1389,15 +1428,20 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
       throw BORGVRError.invalidValue(context: "brickDataOffset", reason: "must not be negative")
     }
     histogram = nil
-    if formatVersion == 6, dataOffset > 0 {
+    levelMetadata = levelResult.levels
+    if includeHistogram, formatVersion == 6, dataOffset > 0 {
       guard supportsHistogram, dataOffset <= 17 + componentCount * BorgVRHistogram2D.bytesPerChannel else {
         throw BORGVRError.other("Invalid histogram size or channel layout.")
       }
       histogram = try BorgVRHistogram2D(block: reader.readData(length: dataOffset, context: "histogram"), metadata: self)
-    } else {
-      try reader.skip(dataOffset, context: "brickDataOffset")
     }
+    return (fullBrickByteCount, metadataCount, dataOffset)
+  }
 
+  func fromData(_ data: Data, brickDataUpperBound: UInt64? = nil) throws {
+    var reader = BORGVRBinaryReader(data: data)
+    let (fullBrickByteCount, metadataCount, dataOffset) = try readCatalogFields(from: &reader, includeHistogram: true)
+    if formatVersion != 6 { try reader.skip(dataOffset, context: "brickDataOffset") }
     let rangeCount = componentRanges.count + (channelInterpretation == .independentChannels ? 1 : 0)
     let brickMetadataRecordSize = 16 + 2 * rangeCount * bytesPerComponent
     let (metadataByteCount, metadataByteCountOverflow) = metadataCount.multipliedReportingOverflow(
@@ -1421,7 +1465,6 @@ final class BORGVRMetaData: CustomStringConvertible, Codable {
       try setGradientBounds(reader.readData(length: metadataCount * gradientBytesPerBrick,
                                             context: "brick gradient bounds"))
     }
-    self.levelMetadata = levelResult.levels
   }
 
   private func readHeader(from reader: inout some BORGVRBinaryInput) throws

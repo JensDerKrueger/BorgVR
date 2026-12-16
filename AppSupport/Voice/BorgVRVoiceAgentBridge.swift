@@ -122,6 +122,19 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
 
   var toolDefinitions: [[String: Any]] {
     var tools = router.toolDefinitions
+    if let index = tools.firstIndex(where: { $0["name"] as? String == "search_datasets" }) {
+      tools[index]["description"] = """
+      Call with {} first for dataset IDs and short descriptions. Match the user's intent by meaning, not literal words. \
+      If needed, pass ids from that list for metadata on just those candidates, with histogram=true for 32 first-channel bins. \
+      Use nextOffset as offset for more results. Open a clear match directly using open_dataset with its exact id.
+      """
+      tools[index]["inputSchema"] = ["type": "object", "additionalProperties": false, "properties": [
+        "offset": ["type": "integer", "minimum": 0, "maximum": BorgVRMCPCatalogBudget.maximumEntries],
+        "ids": ["type": "array", "minItems": 1, "maxItems": BorgVRServerProtocol.maximumMetadataIDs,
+                "items": ["type": "string", "maxLength": 128]],
+        "histogram": ["type": "boolean"]
+      ]] as [String: Any]
+    }
     // The MCP description names both display modes, even when only one is enabled locally.
     if let index = tools.firstIndex(where: { $0["name"] as? String == "set_transfer_function_2d" }) {
       tools[index]["description"] = TransferFunction2D.primitiveListDescription + " Does not switch render mode."
@@ -225,6 +238,8 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
       return ["structuredContent": try VoiceAgentPolicy.observationPage(content, tool: name, offset: offset)]
     }
     switch name {
+      case "search_datasets":
+        return try await datasetCatalog(arguments, validateContext: validateContext)
       case "get_import_status":
         if let seconds = arguments["wait_seconds"] as? Double, seconds > 0,
            let job = importStatus, job.active {
@@ -435,19 +450,52 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     if name == "remove_measurement" {
       return try annotationList(service.listMeasurements(), key: "measurements", arguments: [:], encode: measurementResult)
     }
-    if name == "search_datasets", let payload = result["structuredContent"] as? [String: Any],
-       let matches = payload["matches"] as? [[String: Any]] {
-      searchResults = searchResults.filter { $0.value > Date() }
-      for match in matches {
-        if let id = match["id"] as? String {
-          if searchResults.count >= 2000, let oldest = searchResults.min(by: { $0.value < $1.value })?.key {
-            searchResults.removeValue(forKey: oldest)
-          }
-          searchResults[id] = Date().addingTimeInterval(300)
-        }
-      }
-    }
     return result
+  }
+
+  private func datasetCatalog(_ arguments: [String: Any], validateContext: () throws -> Void) async throws -> [String: Any] {
+    let ids = arguments["ids"] as? [String] ?? []
+    let offset = arguments["offset"] as? Int ?? 0
+    searchResults = searchResults.filter { $0.value > Date() }
+    guard ids.count <= BorgVRServerProtocol.maximumMetadataIDs, ids.allSatisfy({ searchResults[$0] != nil }) else {
+      return ["structuredContent": ["ok": false, "note": "Call search_datasets with {} first and use returned IDs."]]
+    }
+    let request: DatasetCatalogRequest = ids.isEmpty ? .overview :
+      .selected(Set(ids), histogram: arguments["histogram"] as? Bool == true)
+    let entries = try await service.listDatasets(request)
+    try validateContext()
+    try Task.checkCancellation()
+    guard (0...entries.count).contains(offset) else { throw VoiceAgentError.protocolViolation }
+    var matches: [[String: Any]] = []
+    var bytes = 256
+    for entry in entries.dropFirst(offset) {
+      var row: [String: Any] = ["id": entry.id, "description": BorgVRDatasetSearch.safeText(entry.description, limit: 512)]
+      if !ids.isEmpty {
+        if var metadata = entry.metadata {
+          metadata.meta = BorgVRDatasetSearch.safeText(metadata.meta, limit: 2048)
+          metadata.longDescription = BorgVRDatasetSearch.safeText(metadata.longDescription, limit: 1024)
+          metadata.provenance = metadata.provenance.prefix(4).map {
+            .init(timestampMilliseconds: $0.timestampMilliseconds, text: BorgVRDatasetSearch.safeText($0.text, limit: 256))
+          }
+          row["metadata"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(metadata))
+        } else { row["metadataAvailable"] = false }
+      }
+      let size = try JSONSerialization.data(withJSONObject: row).count + 1
+      if bytes + size > VoiceAgentPolicy.observationBytes(for: "search_datasets") {
+        if !matches.isEmpty { break }
+        row.removeValue(forKey: "metadata")
+        row["detailsOmitted"] = true
+      }
+      bytes += size
+      matches.append(row)
+      if searchResults.count >= BorgVRMCPCatalogBudget.maximumEntries,
+         let oldest = searchResults.min(by: { $0.value < $1.value })?.key { searchResults.removeValue(forKey: oldest) }
+      searchResults[entry.id] = Date().addingTimeInterval(300)
+    }
+    let next = offset + matches.count
+    var page: [String: Any] = ["matches": matches, "totalMatches": entries.count, "hasMore": next < entries.count]
+    if next < entries.count { page["nextOffset"] = next }
+    return ["structuredContent": page]
   }
 
   private func callMCP(_ name: String, _ arguments: [String: Any], validateContext: @escaping () throws -> Void) async throws -> [String: Any] {

@@ -35,9 +35,10 @@ enum BorgVRBinaryFrameReceiver {
   static func receive(
     connection: NWConnection,
     timeout: TimeInterval,
-    maximumPayloadSize: Int
+    maximumPayloadSize: Int,
+    allowEmpty: Bool = false
   ) throws -> Data {
-    try receive(maximumPayloadSize: maximumPayloadSize, timeout: timeout) {
+    try receive(maximumPayloadSize: maximumPayloadSize, timeout: timeout, allowEmpty: allowEmpty) {
       minimumLength, maximumLength, timeout in
       try receiveChunk(
         connection: connection,
@@ -51,6 +52,7 @@ enum BorgVRBinaryFrameReceiver {
   static func receive(
     maximumPayloadSize: Int,
     timeout: TimeInterval,
+    allowEmpty: Bool = false,
     receiveChunk: ChunkReceiver
   ) throws -> Data {
     guard maximumPayloadSize > 0, timeout > 0 else {
@@ -68,6 +70,7 @@ enum BorgVRBinaryFrameReceiver {
       | (UInt32(header[2]) << 16)
       | (UInt32(header[3]) << 24)
     )
+    if payloadSize == 0 && allowEmpty { return Data() }
     guard payloadSize > 0 else {
       throw BorgVRBinaryFrameError.emptyResponse
     }

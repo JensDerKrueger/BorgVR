@@ -482,8 +482,9 @@ public enum VoiceAgentPolicy {
   public static let pagedReads = ["get_histogram_1d": "counts", "get_histogram_2d": "counts",
                            "get_transfer_function_2d": "primitives"]
   // Use the same budget when constructing a page and when embedding it in the next decision.
-  static func observationBytes(for tool: String) -> Int {
+  public static func observationBytes(for tool: String) -> Int {
     switch tool {
+    case "search_datasets": 24 * 1024
     case "get_transfer_function_2d": 16 * 1024 // A primitive can include 256 RGBA8 rows and polygon vertices.
     case "get_histogram_1d", "get_histogram_2d": 8 * 1024
     default: 3800

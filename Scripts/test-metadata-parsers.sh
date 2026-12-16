@@ -16,6 +16,7 @@ swiftc \
   "$ROOT/BORGVR-IO/BORGVRDataBase.swift" \
   "$ROOT/BORGVR-IO/MemoryMappedFile.swift" \
   "$ROOT/BORGVR-IO/BORGVRFileData.swift" \
+  "$ROOT/BORGVR-Services/DatasetMetadataCache.swift" \
   "$ROOT/Tests/BORGVRMetaDataParserTests.swift" \
   -o "$BUILD_DIR/swift-metadata-parser-tests"
 "$BUILD_DIR/swift-metadata-parser-tests" "$BUILD_DIR/valid-metadata.bin"
