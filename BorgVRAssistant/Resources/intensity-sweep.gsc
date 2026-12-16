@@ -1,5 +1,8 @@
-# Inputs: channel, palette, width and cutoff. The host scopes temporary TF
-# changes and restores the original on completion, except on user takeover.
+# Inputs: channel, model (vision selection available).
+storetf
+set width 0.06
+set cutoff 0.2
+set palette grayscale
 set steps 100
 set total $steps + 1
 set delay 4
@@ -14,7 +17,9 @@ repeat $total as step
   smoothstep $channel $threshold $width $palette
   if $step == 0
     set reference capture $size
+    set referenceLow $threshold
     set fallback $reference
+    set fallbackLow $threshold
   else
     set image capture $size $reference
     set change difference $reference $image
@@ -24,6 +29,7 @@ repeat $total as step
         if $change > $best
           set best $change
           set fallback $image
+          set fallbackLow $threshold
         endif
       endif
     else
@@ -40,7 +46,11 @@ repeat $total as step
       endif
       if $ready
         set crossing $crossed * 1.0 / $steps
-        emit preview $image $reference $crossing $elapsed $change
+        set opaque $threshold + $width
+        emit preview $image channel $channel threshold $threshold opaque_from $opaque
+        emit row transitions reference_threshold $referenceLow crossed_threshold $crossing changed_fraction $change candidate_id $image candidate_threshold $threshold delay_steps $elapsed
+        emit finding candidate_thresholds $threshold
+        set referenceLow $threshold
         set reference $image
         set crossed -1
         set count $count + 1
@@ -56,5 +66,36 @@ repeat $total as step
 endrepeat
 
 if $count == 0
-  emit preview $fallback
+  set opaque $fallbackLow + $width
+  emit preview $fallback channel $channel threshold $fallbackLow opaque_from $opaque
+endif
+restoretf
+emit field mode smoothstep
+if $count == 0
+  emit field significant_change false
+else
+  emit field significant_change true
+endif
+
+publish "The live renderer used a temporary smooth RGBA ramp. Each changed_fraction compares the selected frame with the reference frame relative to visible content. This is not a material label or a segmentation."
+
+if $model
+  set series "These images are part of one sweep series of the same dataset, at the same pose, framing, and scale. Only the transfer function varies. The series is ordered by the lower intensity threshold, from low to high. Compare visible features at corresponding image positions across the supplied images."
+  set context "If a previous_preview description is provided, use it as context for what was visible just before this batch. A small bright fragment may be identifiable by its position in a larger structure visible in a different preview. Qualify uncertain matches; do not infer identity from intensity alone or report structures that are not visible in the image being described."
+  set detail "Describe each image in one or two short sentences, even if it is empty or similar to another image. Name visible structures and where fragments occur; distinguish surfaces from internal structures. Do not rank or select a preview or propose edits."
+  describe 5 "$series $context $detail"
+
+  set target "If the user names a target, select the preview that most clearly reveals that target, not one where it remains obscured or only a different structure is visible."
+  set quality "For a general request to improve the transfer function or visibility without a specific target, select the most informative preview. Prefer clearly distinguishable, coherent structures with distinct boundaries and internal detail over a uniform mass or scattered fragments. A missing target is not a reason to return null."
+  set color "Ignore the existing preview color when the request specifies a new color. Use the requested normalized RGB or white [1,1,1] if no color is specified. Use null rgb with a selected ID only for an explicit unchanged copy. Return null for both fields only if no preview fits, no TF change is requested, or applying a preview would overwrite settings the user wants preserved in a partial edit."
+  set choice select "$target $quality $color"
+  if $choice == colored
+    apply_colored_preview
+  else
+    if $choice == original
+      apply_preview
+    else
+      emit note "No sweep preview was selected for the request."
+    endif
+  endif
 endif

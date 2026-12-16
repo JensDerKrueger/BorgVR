@@ -63,6 +63,8 @@ enum AssistantRunFailure: String, LocalizedError {
   case knowledgeMissing = "knowledge_missing"
   case knowledgeInvalid = "knowledge_invalid"
   case contextInvalid = "context_invalid"
+  case modelRequestRejected = "model_request_rejected"
+  case contextLimit = "context_limit"
   case modelResponseInvalid = "model_response_invalid"
   case modelOutputLimit = "model_output_limit"
   case modelDecisionMissing = "model_decision_missing"
@@ -89,6 +91,8 @@ enum AssistantRunFailure: String, LocalizedError {
       case .knowledgeMissing: key = "BorgVR could not find the assistant knowledge package."
       case .knowledgeInvalid: key = "BorgVR could not read or validate the assistant knowledge package."
       case .contextInvalid: key = "BorgVR could not prepare the current state for the assistant."
+      case .modelRequestRejected: key = "The model server rejected the request."
+      case .contextLimit: return VoiceAgentError.contextLimit.localizedDescription
       case .modelResponseInvalid: key = "The model server returned an unexpected response."
       case .modelOutputLimit: key = "The model reached its output limit before BorgVR could use its decision."
       case .modelDecisionMissing: key = "The model did not return a BorgVR decision."
@@ -160,7 +164,7 @@ public struct VoiceAgentFeatures: Equatable, Sendable {
     case "set_iso_value": transferEditor && modes.contains(.iso)
     case "set_render_mode": modes.count > 1
     case "set_lighting": lightControls
-    case "set_transform", "rotate_view": transform
+    case "set_transform", "rotate_view", "focus_at": transform
     case "set_clipping": clipping
     case "upsert_sphere_marker": placement
     case "upsert_stroke_marker": drawing
@@ -212,7 +216,7 @@ public enum VoiceAgentPolicy {
   static let allowed: Set<String> = [
     "search_datasets", "open_dataset", "close_dataset", "get_command_history",
     "get_application_state", "get_transfer_function", "get_background", "set_render_mode",
-    "set_transform", "rotate_view", "set_iso_value", "set_clipping", "set_lighting",
+    "set_transform", "rotate_view", "focus_at", "set_iso_value", "set_clipping", "set_lighting",
     "set_background", "set_transfer_function", "set_bounding_box", "set_screen_projection", "reset_state",
     "get_volume_edit_state", "select_edit_state", "create_edit_state", "rename_edit_state", "delete_edit_state",
     "configure_volume_brush", "edit_volume", "wait_volume_edits",
@@ -286,8 +290,11 @@ public enum VoiceAgentPolicy {
       if datasetReady && conversionTools.contains(name) { return nil }
       if vision && ["set_background", "set_screen_projection", "get_background"].contains(name) { return nil }
       guard features.offers(name) else { return nil }
-      if !images && ["capture_screenshot", "pick_screenshot_positions"].contains(name) { return nil }
+      if !images && ["capture_screenshot", "pick_screenshot_positions", "focus_at"].contains(name) { return nil }
       var value = original
+      if name == "set_transform", !vision {
+        value["description"] = "Set absolute screen transform fields. Translation must be [x,y,0], scale must be [s,s,s] with s positive. Omitted fields stay unchanged."
+      }
       if let schema = VoiceAgentAnnotationPolicy.schema(for: name, features: features) {
         value["inputSchema"] = schema
         if name == "set_annotation_visibility" {
@@ -543,8 +550,33 @@ struct AssistantConversationState: Codable, Equatable {
   struct Deferred: Codable, Equatable {
     let datasetID: String?
     let opening: UUID?
-    var thresholds: [Int: [Double]] = [:]
+    var measurements: [Measurement]?
     var visual: Visual?
+
+    struct Measurement: Codable, Equatable {
+      let operation: String
+      let channel: Int
+      let values: [String: [Double]]
+    }
+
+    var hasFindings: Bool { measurements?.isEmpty == false || visual != nil }
+
+    mutating func retainMeasurements(_ update: [String: Any]) {
+      guard let operation = update["operation"] as? String,
+            let values = update["result"] as? [String: [Double]], !values.isEmpty,
+            let channel = (update["arguments"] as? [String: Any])?["channel"] as? Int else { return }
+      var items = measurements ?? []
+      items.removeAll { $0.operation == operation && $0.channel == channel }
+      items.append(.init(operation: operation, channel: channel, values: values))
+      measurements = Array(items.suffix(8))
+    }
+
+    var historicalMeasurements: [[String: Any]] {
+      (measurements ?? []).map {
+        ["source": "assistant", "type": "observation", "historical": true, "operation": $0.operation,
+         "arguments": ["channel": $0.channel], "result": $0.values]
+      }
+    }
 
     struct Visual: Codable, Equatable {
       let attempt: Int

@@ -1,0 +1,567 @@
+import BorgVRRenderTiming
+import Foundation
+import OSLog
+
+extension AssistantKnowledge {
+  struct Script: Decodable, Equatable {
+    let assetName: String
+    var source: String?
+    private(set) var usesPreviews = false
+
+    @MainActor mutating func resolve(in sources: [String: String]?) throws {
+      source = sources?[assetName] ?? Self.bundledSource(assetName)
+      usesPreviews = try compile().usesPreviews
+    }
+
+    init(from decoder: Decoder) throws {
+      assetName = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    static func validName(_ name: String) -> Bool {
+      name.range(of: #"\A[a-zA-Z0-9_-]{1,80}\.gsc\z"#, options: .regularExpression) != nil
+    }
+
+    static let bundledNames = (Bundle.main.urls(forResourcesWithExtension: "gsc", subdirectory: nil) ?? [])
+      .map(\.lastPathComponent).filter(validName).sorted()
+
+    static func bundledSource(_ name: String) -> String? {
+      guard validName(name), let url = Bundle.main.url(forResource: name, withExtension: nil) else { return nil }
+      return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    struct ScriptError: LocalizedError {
+      let location: String
+      let reason: String
+      var errorDescription: String? { "\(location): \(reason)" }
+    }
+
+    @MainActor func compile() throws -> (program: CommandInterpreter, usesPreviews: Bool) {
+      guard let text = source else {
+        throw ScriptError(location: assetName, reason: CommandResultCode.fileOpenFailed.description)
+      }
+      let program = CommandInterpreter()
+      var result = program.loadFromString(text)
+      var emitsPreview = false
+      var publishes = false
+      var emitsReport = false
+      var usesImaging = false
+      if result == .success {
+        result = program.validateInstructions { tokens in
+          if ["storetf", "restoretf", "smoothstep", "describe", "publish", "apply_preview", "apply_colored_preview"].contains(tokens[0]) {
+            usesImaging = true
+          }
+          switch tokens[0] {
+          case "storetf", "restoretf", "apply_preview", "apply_colored_preview": return tokens.count == 1
+          case "publish":
+            publishes = true
+            return tokens.count == 2
+          case "describe": return tokens.count == 3
+          case "smoothstep": return (4...5).contains(tokens.count)
+          case "progress": return tokens.count == 3
+          case "set":
+            guard tokens.count >= 3 else { return false }
+            if ["capture", "difference", "select"].contains(tokens[2]) { usesImaging = true }
+            switch tokens[2] {
+            case "select": return tokens.count == 4
+            case "capture": return (4...5).contains(tokens.count)
+            case "difference": return tokens.count == 5
+            default:
+              return !tokens.count.isMultiple(of: 2) &&
+                stride(from: 3, to: tokens.count, by: 2).allSatisfy { ["+", "-", "*", "/"].contains(tokens[$0]) }
+            }
+          case "emit":
+            guard tokens.count >= 3 else { return false }
+            switch tokens[1] {
+            case "preview": emitsPreview = true; return tokens.count <= 19 && !tokens.count.isMultiple(of: 2)
+            case "note": emitsReport = true; return tokens.count == 3
+            case "field": emitsReport = true; return tokens.count == 4
+            case "finding": return tokens.count == 4
+            case "row": emitsReport = true; return (5...19).contains(tokens.count) && !tokens.count.isMultiple(of: 2)
+            default: return false
+            }
+          default: return false
+          }
+        }
+      }
+      let hasOutput = usesImaging || emitsPreview ? emitsPreview && publishes : emitsReport
+      guard result == .success, hasOutput else {
+        let line = program.lastErrorLine.map { ":\($0)" } ?? ""
+        throw ScriptError(location: assetName + line, reason: result == .success ? "Expected a report or emit preview and publish" : result.description)
+      }
+      program.remainingInstructions = 50_000
+      return (program, emitsPreview)
+    }
+  }
+
+  // A workflow is a bounded sequence of investigation steps. New compositions do not require Swift code.
+  struct Step: Decodable {
+    enum Kind: String, Decodable { case screenshot, script }
+    let kind: Kind
+    let width: Int?
+    var script: Script?
+
+    var valid: Bool {
+      switch kind {
+        case .screenshot: script == nil && width.map { (64...512).contains($0) } == true
+        case .script: width == nil && script.map { Script.validName($0.assetName) } == true
+      }
+    }
+    var requiredTools: Set<String> {
+      switch kind {
+        case .screenshot: ["capture_screenshot"]
+        case .script: script?.usesPreviews == true
+          ? ["get_transfer_function", "set_transfer_function", "wait_until_rendered", "capture_screenshot"] : []
+      }
+    }
+  }
+
+  struct Workflow: Decodable {
+    let id: String
+    let description: String
+    var steps: [Step]
+
+    var usesPreviews: Bool { steps.contains { $0.script?.usesPreviews == true } }
+    var usesImages: Bool { usesPreviews || steps.contains { $0.kind == .screenshot } }
+
+    func available(native: Set<String>, mode: VoiceAgentFeatures.Mode?, imagesAllowed: Bool) -> Bool {
+      if usesImages && !imagesAllowed { return false }
+      if usesPreviews && (mode == .unlit2D || mode == .lit2D) { return false }
+      return steps.allSatisfy { $0.requiredTools.isSubset(of: native) }
+    }
+
+    var definition: [String: Any] {
+      let properties: [String: Any] = usesPreviews
+        ? ["channel": ["type": "integer", "minimum": 0, "maximum": 3]] : [:]
+      return ["name": id, "description": description,
+              "inputSchema": ["type": "object", "additionalProperties": false, "properties": properties]]
+    }
+  }
+
+}
+
+// Each invocation returns data or a proposed command, never an execution handle
+// to the model. The dispatcher alone commits a proposed change.
+@MainActor
+final class AssistantScriptRuntime {
+  private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
+  private unowned let workspace: any AssistantWorkspace
+  private let model: any AssistantDecisionModel
+  let tools = AssistantPreviewTools()
+  private(set) var effectInFlight = false
+  var onDiagnostic: ((String, String) -> Void)?
+  var onScriptLine: ((Int?) -> Void)?
+  var onRetry: ((String) -> Void)?
+  var direct: Bool { !(model is any AssistantPreviewModel) }
+
+  struct Output {
+    var report: [String: Any] = [:]
+    var findings: [String: Any]?
+    var images: [(id: String, png: Data)] = []
+    var note: String?
+    var decision: AssistantDecision?
+  }
+
+  init(workspace: any AssistantWorkspace, model: any AssistantDecisionModel) {
+    self.workspace = workspace
+    self.model = model
+  }
+
+  // Script-owned report fields are observations, never commands. Only explicitly
+  // emitted numeric findings can outlive the invocation in conversation state.
+  @MainActor private final class Report {
+    var fields: [String: Any] = [:]
+    var measurements: [String: [Double]] = [:]
+    var note: String?
+    var published = false
+    var previews: [Frame] = []
+    private var rowCount = 0
+
+    func register(in script: CommandInterpreter, imaging: GSCImaging<Frame>? = nil) {
+      script.registerCommand("emit", [.string, .restString]) { [self] args in
+        guard case .string(let kind) = args[0], case .strings(let values) = args[1],
+              let key = values.first else { return .invalidArguments }
+        if kind == "note", values.count == 1, note == nil {
+          note = key
+          return .success
+        }
+        guard !published else { return .invalidArguments }
+        func validKey(_ name: String) -> Bool {
+          !name.isEmpty && name.utf8.count <= 64 && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+        }
+        @MainActor func scalar(_ text: String) -> Any {
+          if let id = imaging?.frame(text)?.id { return id }
+          if let flag = Bool(text) { return flag }
+          if let number = Double(text), number.isFinite { return number }
+          return text
+        }
+        guard values.allSatisfy({ $0.utf8.count <= 256 }) else { return .invalidArguments }
+        if kind != "preview" {
+          guard validKey(key), !["previews", "previews_rendered", "note"].contains(key) else { return .invalidArguments }
+        }
+        switch kind {
+        case "finding":
+          guard values.count == 2, let value = Double(values[1]), value.isFinite,
+                measurements.count < 8 || measurements[key] != nil,
+                measurements[key, default: []].count < 32 else { return .invalidArguments }
+          measurements[key, default: []].append(value)
+        case "field":
+          guard values.count == 2, fields.count < 32, fields[key] == nil else { return .invalidArguments }
+          fields[key] = scalar(values[1])
+        case "row", "preview":
+          guard values.count <= 17, !values.count.isMultiple(of: 2) else { return .invalidArguments }
+          var row: [String: Any] = [:]
+          for i in stride(from: 1, to: values.count, by: 2) {
+            guard validKey(values[i]), row[values[i]] == nil else { return .invalidArguments }
+            row[values[i]] = scalar(values[i + 1])
+          }
+          let table: String
+          if kind == "preview" {
+            guard let frame = imaging?.frame(key), row["id"] == nil, previews.count < 32,
+                  !previews.contains(where: { $0.id == frame.id }) else { return .invalidArguments }
+            previews.append(frame)
+            row["id"] = frame.id
+            table = "previews"
+          } else {
+            guard !row.isEmpty, rowCount < 32,
+                  fields[key] == nil || fields[key] is [[String: Any]] else { return .invalidArguments }
+            rowCount += 1
+            table = key
+          }
+          var rows = fields[table] as? [[String: Any]] ?? []
+          rows.append(row)
+          fields[table] = rows
+        default: return .invalidArguments
+        }
+        return .success
+      }
+    }
+  }
+
+  private struct Frame {
+    let id: String
+    let opacity: GSCRamp
+    let image: any AssistantPreviewFrame
+    let palette: String
+
+    @MainActor func candidate(channel: Int) throws -> AssistantPreviewTools.Candidate {
+      let png = try image.png()
+      if image.isRaw { AssistantScriptTiming.current?.encodedPreviews += 1 }
+      return .init(id: id, opacity: opacity, channel: channel, palette: palette, png: png)
+    }
+  }
+
+  private func traceState(_ label: String, _ state: [String: Any]) {
+    if let onDiagnostic, let line = try? VoiceAgentPolicy.encoded(state) {
+      onDiagnostic(label, line)
+    }
+  }
+
+  func run(_ asset: AssistantKnowledge.Script, channel: Int, at version: AssistantEvidenceVersion,
+           request: String, state: [String: Any], deadline: ContinuousClock.Instant,
+           progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
+    let script = try asset.compile().program
+    script.onLine = { [weak self] line in self?.onScriptLine?(line) }
+    defer { onScriptLine?(nil) }
+    guard asset.usesPreviews else {
+      let report = Report()
+      report.register(in: script)
+      script.registerCommand("progress", [.int, .int]) { args in
+        guard case .int(let count) = args[0], case .int(let limit) = args[1], limit > 0,
+              (0...limit).contains(count) else { return .invalidArguments }
+        progress(.executing, "\(count) / \(limit)")
+        return .success
+      }
+      try await execute(script, asset: asset, version: version, deadline: deadline)
+      guard report.note != nil || !report.fields.isEmpty else { throw VoiceAgentError.commandFailed }
+      return Output(report: report.fields, findings: report.measurements, note: report.note)
+    }
+    let dataset = (state["dataset"] as? [String: Any] ?? [:]).filter {
+      ["description", "dimensions", "physicalExtentMeters"].contains($0.key)
+    }
+    let timing = AssistantScriptTiming()
+    return try await AssistantScriptTiming.local.withValue(timing) {
+      try await RenderOperationTiming.local.withValue(timing.render) {
+        try await runImaging(script, asset: asset, channel: channel, at: version, request: request,
+                             dataset: dataset, deadline: deadline, timing: timing, progress: progress)
+      }
+    }
+  }
+
+  private func check(_ version: AssistantEvidenceVersion, deadline: ContinuousClock.Instant) throws {
+    try Task.checkCancellation()
+    guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+    guard ContinuousClock.now < deadline else { throw VoiceAgentError.timedOut }
+  }
+
+  private func execute(_ script: CommandInterpreter, asset: AssistantKnowledge.Script,
+                       version: AssistantEvidenceVersion, deadline: ContinuousClock.Instant,
+                       afterBatch: () -> Void = {}) async throws {
+    try check(version, deadline: deadline)
+    while true {
+      let result = try await script.runAsyncBatch()
+      try check(version, deadline: deadline)
+      afterBatch()
+      if result == .finished { return }
+      guard result == .success else {
+        Self.log.error("Assistant GSC \(asset.assetName, privacy: .public):\(script.lastErrorLine ?? 0) \(result.description, privacy: .public)")
+        throw VoiceAgentError.commandFailed
+      }
+    }
+  }
+
+  private func runImaging(_ script: CommandInterpreter, asset: AssistantKnowledge.Script,
+                          channel: Int, at version: AssistantEvidenceVersion, request: String,
+                          dataset: [String: Any], deadline: ContinuousClock.Instant, timing: AssistantScriptTiming,
+                          progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
+    var output = Output()
+    let report = Report()
+    let vision = model as? any AssistantPreviewModel
+    script.setVariable("channel", String(channel))
+    script.setVariable("model", vision == nil ? "0" : "1")
+
+    func check() throws { try self.check(version, deadline: deadline) }
+    func command(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any] {
+      try Task.checkCancellation()
+      guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+      let result = try await workspace.execute(name, arguments: arguments, at: version)
+      try Task.checkCancellation()
+      guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+      try AssistantCommandRejection.check(result)
+      return result
+    }
+    var original: [[Int]]?
+    var stored = false
+    var useRaw = timing.prefersRawCapture
+    func restore() async throws {
+      guard let samples = original else { throw VoiceAgentError.protocolViolation }
+      _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
+      effectInFlight = false
+      original = nil
+    }
+    script.registerCommand("storetf", []) { [weak script] _ in
+      guard let script, !stored, !report.published else { return .invalidArguments }
+      stored = true
+      return script.suspend {
+        let state = try await command("get_transfer_function", ["channel": channel])
+        let table = state["structuredContent"] as? [String: Any]
+        guard let samples = table?["samples"] as? [[Int]], (2...65536).contains(samples.count),
+              table?["samplesArePreview"] as? Bool != true else { throw VoiceAgentError.commandFailed }
+        original = samples
+        return ""
+      }
+    }
+    script.registerCommand("restoretf", []) { [weak script] _ in
+      guard let script else { return .invalidArguments }
+      return script.suspend {
+        try await restore()
+        return ""
+      }
+    }
+    func capture(_ previewWidth: Int, _ previous: (any AssistantPreviewFrame)?) async throws -> any AssistantPreviewFrame {
+      _ = try await command("wait_until_rendered", ["timeout_seconds": 5])
+      if useRaw {
+        let start = ContinuousClock.now
+        let raw = try await workspace.capturePreviewFrame(maxWidth: previewWidth, previous: previous, at: version)
+        timing.record(.rawCapture, duration: start.duration(to: .now))
+        try Task.checkCancellation()
+        guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+        if let raw {
+          timing.rawFrames += 1
+          return raw
+        }
+        useRaw = false
+      }
+      let result = try await command("capture_screenshot", ["include_alpha": true, "max_width": previewWidth])
+      guard let content = result["content"] as? [[String: Any]], let raw = content.first?["data"] as? String,
+            raw.utf8.count <= 4_000_000, let png = Data(base64Encoded: raw), let image = workspace.decodePreviewFrame(png) else {
+        throw VoiceAgentError.commandFailed
+      }
+      return image
+    }
+    let imaging = GSCImaging<Frame>()
+    let prefix = "scan-" + String(UUID().uuidString.prefix(8))
+    var renders = 0
+    var writes = 0
+    var current: (ramp: GSCRamp, palette: String)?
+    var pendingProgress: (Int, Int)?
+    imaging.register(in: script, smoothstep: { [self] target, ramp, palette in
+      guard target == channel, let original, writes < 512 else { throw VoiceAgentError.protocolViolation }
+      writes += 1
+      let samples = ramp.samples(count: original.count, rainbow: palette == "rainbow")
+        .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
+      effectInFlight = true
+      _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
+      current = (ramp, palette)
+    }, capture: { size, previous in
+      guard let current, original != nil, renders < 512 else { throw VoiceAgentError.protocolViolation }
+      let image = try await capture(size, previous?.image)
+      renders += 1
+      timing.captures += 1
+      return Frame(id: "\(prefix)-\(renders)", opacity: current.ramp, image: image, palette: current.palette)
+    }, difference: { before, after in
+      try await AssistantScriptTiming.difference(before.image, after.image, color: true)
+    }, progress: { pendingProgress = ($0, $1) })
+
+    report.register(in: script, imaging: imaging)
+    script.registerCommand("publish", [.string]) { [weak script, self] args in
+      guard let script, case .string(let note) = args[0], !report.published,
+            !report.previews.isEmpty, original == nil else { return .invalidArguments }
+      return script.suspend { [self] in
+        try check()
+        let items = try AssistantScriptTiming.measure(.previewSelection) {
+          try report.previews.map { try $0.candidate(channel: channel) }
+        }
+        output.images = tools.publish(items, at: version, direct: direct)
+        output.report = report.fields
+        output.report["note"] = note
+        output.report["previews_rendered"] = renders
+        output.findings = report.measurements
+        report.published = true
+        report.previews.removeAll()
+        imaging.clear()
+        onDiagnostic?("script timing", timing.summary(channel: channel, completed: true))
+        traceState("script report", output.report)
+        return ""
+      }
+    }
+
+    var descriptions: [AssistantPreviewDescription]?
+    var selection: AssistantPreviewSelection?
+    script.registerCommand("describe", [.int, .string]) { [weak script, self] args in
+      guard let script, report.published, let vision, descriptions == nil,
+            case .int(let size) = args[0], (1...32).contains(size), case .string(let instructions) = args[1]
+      else { return .invalidArguments }
+      return script.suspend { [self] in
+        try check()
+        descriptions = try await describePreviews(tools.candidates, using: vision, dataset: dataset,
+          instructions: instructions, batchSize: size, check: check, progress: progress)
+        return ""
+      }
+    }
+    script.registerValueCommand("select", [.string]) { [weak script, self] args in
+      guard let script, let vision, let descriptions, selection == nil, case .string(let instructions) = args[0]
+      else { return .status(.invalidArguments) }
+      return .status(script.suspend { [self] in
+        progress(.selectingPreview, nil)
+        let result = try await selectPreview(using: vision, request: request, instructions: instructions,
+                                             descriptions: descriptions, check: check)
+        selection = result
+        guard result.previewID != nil else { return "none" }
+        return result.rgb == nil ? "original" : "colored"
+      })
+    }
+    // A script may only propose a validated model selection. The ordinary tool
+    // dispatcher checks the live context and permissions again before writing.
+    for name in AssistantKnowledge.previewWriteTools {
+      script.registerCommand(name, []) { [self] _ in
+        guard let selection, let id = selection.previewID, output.decision == nil,
+              name != AssistantKnowledge.coloredPreviewTool || selection.rgb != nil else { return .invalidArguments }
+        var arguments: [String: Any] = ["id": id]
+        if name == AssistantKnowledge.coloredPreviewTool { arguments["rgb"] = selection.rgb }
+        guard let encoded = try? VoiceAgentPolicy.encoded(arguments) else { return .invalidArguments }
+        traceState("preview selection", arguments)
+        output.decision = .init(kind: .apply, operation: name, arguments: encoded, focus: nil, text: nil)
+        return .success
+      }
+    }
+    var nextUpdate = ContinuousClock.now
+    defer {
+      if !report.published && writes > 0 { onDiagnostic?("script timing", timing.summary(channel: channel, completed: false)) }
+    }
+    do {
+      try await execute(script, asset: asset, version: version, deadline: deadline) {
+        if let (count, limit) = pendingProgress, ContinuousClock.now >= nextUpdate || count == limit || report.published {
+          progress(.executing, "\(count) / \(limit)")
+          pendingProgress = nil
+          nextUpdate = ContinuousClock.now + .milliseconds(120)
+        }
+      }
+      guard report.published else { throw VoiceAgentError.commandFailed }
+      output.note = report.note
+      if output.decision != nil, let id = selection?.previewID { tools.provided(id) }
+      return output
+    } catch {
+      // Keep the frame on Stop or takeover. Otherwise unwind an unfinished TF scope.
+      if effectInFlight, original != nil, !Task.isCancelled, workspace.evidenceVersion == version { try await restore() }
+      throw error
+    }
+  }
+
+  private func describePreviews(_ series: [AssistantPreviewTools.Candidate], using model: any AssistantPreviewModel,
+                                dataset: [String: Any], instructions: String, batchSize: Int, check: () throws -> Void,
+                                progress: (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> [AssistantPreviewDescription] {
+    var descriptions: [AssistantPreviewDescription] = []
+    for start in stride(from: 0, to: series.count, by: batchSize) {
+      let images = series.dropFirst(start).prefix(batchSize).map { (id: $0.id, png: $0.png) }
+      progress(.describingPreviews, "\(start + images.count) / \(series.count)")
+      let context = AssistantPreviewDescriptionContext(dataset: dataset, previewCount: series.count,
+                                                      firstPreviewIndex: start + 1, previousDescription: descriptions.last?.description,
+                                                      instructions: instructions)
+      let batch = try await model.retryStructuredPhase(onRetry: { self.onRetry?($0) }) {
+        try check()
+        let described = try await model.describePreviews(images, context: context)
+        try check()
+        guard described.count == images.count else { throw AssistantRunFailure.modelDecisionInvalid }
+        return try zip(images, described).map { image, text -> AssistantPreviewDescription in
+          let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !description.isEmpty else { throw AssistantRunFailure.modelDecisionInvalid }
+          return .init(id: image.id, description: String(description.prefix(400)))
+        }
+      }
+      descriptions += batch
+    }
+    try check()
+    traceState("preview descriptions", ["previews": descriptions.map { ["id": $0.id, "description": $0.description] }])
+    return descriptions
+  }
+
+  private func selectPreview(using model: any AssistantPreviewModel, request: String, instructions: String,
+                             descriptions: [AssistantPreviewDescription], check: () throws -> Void) async throws -> AssistantPreviewSelection {
+    var correction: String?
+    return try await model.retryStructuredPhase(onRetry: { self.onRetry?($0) }) {
+      try check()
+      let prompt = correction.map { instructions + "\n" + $0 } ?? instructions
+      let selection = try await model.selectPreview(request: request, instructions: prompt, descriptions: descriptions)
+      try check()
+      func reject(_ reason: String) throws -> Never {
+        if correction != nil { throw AssistantCommandRejection(detail: reason) }
+        correction = reason
+        throw AssistantRunFailure.modelDecisionInvalid
+      }
+      if let id = selection.previewID {
+        guard descriptions.contains(where: { $0.id == id }) else {
+          try reject("Unknown preview_id. Copy an exact ID from the supplied descriptions, not an image number. Available IDs: " +
+                     descriptions.map(\.id).joined(separator: ", "))
+        }
+        if let rgb = selection.rgb, rgb.count != 3 || !rgb.allSatisfy({ (0...1).contains($0) }) {
+          try reject("Invalid rgb. Supply exactly three numbers in 0...1 or null.")
+        }
+      } else if selection.rgb != nil {
+        try reject("With a null preview_id, rgb must also be null.")
+      }
+      return selection
+    }
+  }
+}
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of
+ Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ the Software, and to permit persons to whom the Software is furnished to do so,
+ subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */

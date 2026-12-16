@@ -6,6 +6,26 @@ typealias VisionBorgVRSession = BorgVRSession<SharedAppModel, RuntimeAppModel, S
 extension BorgVRSession where VisualizationState == SharedAppModel,
                               RuntimeState == RuntimeAppModel,
                               SettingsState == StoredAppModel {
+  @discardableResult
+  func focus(on point: SIMD3<Float>, zoom: Float = 2, source: BorgVRCommandSource) throws -> Bool {
+    guard let extent = runtimeState.activeDatasetInfo?.volumeScale,
+          let view = runtimeState.mcpRenderBridge.focusView else { return false }
+    // Work in the shared anchor's coordinate system, not the headset's world space.
+    let inverseAnchor = visualizationState.originFromWorldAnchorMatrix.inverse
+    let eye4 = inverseAnchor * SIMD4(view.eye, 1)
+    let forward4 = inverseAnchor * SIMD4(view.forward, 0)
+    let eye = SIMD3(eye4.x, eye4.y, eye4.z)
+    let forward = simd_normalize(SIMD3(forward4.x, forward4.y, forward4.z))
+    var transform = currentSnapshot().transform
+    let hit = transform.translation + transform.offset(of: point, extent: extent)
+    let distance = simd_distance(eye, hit)
+    guard distance.isFinite, distance > 0, forward.x.isFinite else { return false }
+    transform.scale *= zoom
+    transform.translation = eye + forward * distance - transform.offset(of: point, extent: extent)
+    try perform(.setTransform(transform), source: source)
+    return true
+  }
+
   static func vision(
     sharedAppModel: SharedAppModel,
     runtimeAppModel: RuntimeAppModel,
@@ -119,21 +139,11 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
             sharedAppModel.applyDatasetViewState(state)
             sharedAppModel.synchronize(kind: .full)
           case .setLighting(let direction, let ambient, let diffuse, let specular):
-            if let direction {
-              guard simd_length_squared(direction) > 0.000_001 else {
-                throw BorgVRSessionCommandError.invalidLightDirection
-              }
-              sharedAppModel.lightDirection = simd_normalize(direction)
-            }
-            if let ambient {
-              sharedAppModel.ambientLightColor = try validatedVisionLightColor(ambient)
-            }
-            if let diffuse {
-              sharedAppModel.diffuseLightColor = try validatedVisionLightColor(diffuse)
-            }
-            if let specular {
-              sharedAppModel.specularLightColor = try validatedVisionLightColor(specular)
-            }
+            try validateLighting(direction: direction, ambient: ambient, diffuse: diffuse, specular: specular)
+            if let direction { sharedAppModel.lightDirection = simd_normalize(direction) }
+            if let ambient { sharedAppModel.ambientLightColor = ambient }
+            if let diffuse { sharedAppModel.diffuseLightColor = diffuse }
+            if let specular { sharedAppModel.specularLightColor = specular }
             sharedAppModel.synchronize(kind: .stateOnly)
           case .setAnnotationVisibility(let objects, let measurements):
             guard objects != nil || measurements != nil else {
@@ -158,8 +168,8 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
                 guard let asset else {
                   throw BorgVRSessionCommandError.meshAssetNotFound(state.assetID)
                 }
-                sharedAppModel.sceneMeshAssets[asset.id] = asset
                 let instance = try state.instance(asset: asset)
+                sharedAppModel.sceneMeshAssets[asset.id] = asset
                 if let index = sharedAppModel.sceneMeshInstances.firstIndex(where: {
                   $0.id == instance.id
                 }) {
@@ -388,16 +398,6 @@ private func validVisionClipping(minimum: SIMD3<Float>, maximum: SIMD3<Float>) -
   minimum.x >= 0 && minimum.y >= 0 && minimum.z >= 0 &&
     maximum.x <= 1 && maximum.y <= 1 && maximum.z <= 1 &&
     minimum.x <= maximum.x && minimum.y <= maximum.y && minimum.z <= maximum.z
-}
-
-private func validatedVisionLightColor(_ color: SIMD3<Float>) throws -> SIMD3<Float> {
-  guard color.x.isFinite, color.y.isFinite, color.z.isFinite,
-        color.x >= 0, color.x <= 1,
-        color.y >= 0, color.y <= 1,
-        color.z >= 0, color.z <= 1 else {
-    throw BorgVRSessionCommandError.invalidLightColor
-  }
-  return color
 }
 
 private func applyVisionDefaultLighting(to state: SharedAppModel) {

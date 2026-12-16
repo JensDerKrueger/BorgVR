@@ -291,7 +291,7 @@ struct macOSApp: App {
 #if !BORGVR_DISABLE_ASSISTANT
         .onChange(of: appModel.datasetSessionState) { _, _ in voiceAgent.invalidateContext() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-          voiceAgent.cancelSpeech()
+          voiceAgent.cancelSpeechInput()
         }
 #endif
         .onChange(of: appSettings.logLevel) { _, newValue in

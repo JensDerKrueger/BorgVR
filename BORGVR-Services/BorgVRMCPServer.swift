@@ -1015,6 +1015,27 @@ final class BorgVRMCPToolRouter {
           content = [["type": "text", "text": "Extended screenshot saved."]]
         }
         return ["content": content, "structuredContent": metadata]
+      case "focus_at":
+        let id = try uuid("screenshot_id", in: arguments)
+        let x = try BorgVRVolumeEditingArguments.number(arguments["x"])
+        let y = try BorgVRVolumeEditingArguments.number(arguments["y"])
+        let zoom = try BorgVRVolumeEditingArguments.number(arguments["zoom"] ?? 2)
+        guard (0...1).contains(x), (0...1).contains(y), (1...8).contains(zoom) else {
+          throw BorgVRMCPCommandError.invalidArgument("Expected normalized x and y and a relative zoom from 1 to 8.")
+        }
+        func rejected(_ reason: String) -> [String: Any] {
+          ["content": [["type": "text", "text": reason]], "structuredContent": ["not_applied": true, "reason": reason]]
+        }
+        guard let positions = service.screenshotPositions(id: id) else {
+          return rejected("Screenshot expired. Capture a fresh screenshot before focusing.")
+        }
+        guard let point = positions.position(x: x, y: y) else {
+          return rejected("No visible volume at that pixel. Choose a point on the visible target.")
+        }
+        guard try service.focus(on: point, zoom: Float(zoom)) else {
+          return rejected("Focus unavailable. Check the current render before retrying.")
+        }
+        return structuredToolResult(service.applicationState())
       case "pick_screenshot_positions":
         let id = try uuid("screenshot_id", in: arguments)
         guard let samples = arguments["points"] as? [[String: Any]], (1...64).contains(samples.count) else {
@@ -1321,6 +1342,12 @@ final class BorgVRMCPToolRouter {
       tool("capture_extended_screenshot", "Wait for volume paging to settle, then capture the PNG and matching XYZ position map as one .borgvrcapture file. Supply an absolute output_path for large captures; inline responses are limited to 12 MiB before base64. include_alpha defaults to true. Existing files require overwrite:true.", properties: [
         "include_alpha": ["type": "boolean"], "output_path": ["type": "string"], "overwrite": ["type": "boolean"]
       ]),
+      tool("focus_at", "Center a visible point and zoom relative to the current view. Use screenshot_id, normalized x,y from top left and zoom (default 2; 1 centers only). Keeps rotation.", properties: [
+        "screenshot_id": ["type": "string", "maxLength": 36],
+        "x": ["type": "number", "minimum": 0, "maximum": 1],
+        "y": ["type": "number", "minimum": 0, "maximum": 1],
+        "zoom": ["type": "number", "minimum": 1, "maximum": 8, "default": 2]
+      ], required: ["screenshot_id", "x", "y"]),
       tool("pick_screenshot_positions", "Read visible volume positions from the latest screenshot using its screenshotId. x and y are normalized image coordinates from the top left. Returns normalized dataset XYZ or null for each point in order; available:false means capture a new image. This does not edit or create a marker.", properties: [
         "screenshot_id": ["type": "string", "maxLength": 36],
         "points": ["type": "array", "minItems": 1, "maxItems": 64, "items": [

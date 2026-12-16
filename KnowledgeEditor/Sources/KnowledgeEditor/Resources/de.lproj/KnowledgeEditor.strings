@@ -53,6 +53,8 @@
 "Unsaved draft" = "Ungespeicherter Entwurf";
 "Live" = "Live";
 "No dataset open" = "Kein Datensatz geöffnet";
+"Dataset open" = "Datensatz geöffnet";
+"Connect both dataset states to the root, or connect goals directly." = "Verbinde beide Datensatzzustände mit der Wurzel oder verknüpfe die Ziele direkt.";
 "Loading dataset" = "Datensatz wird geladen";
 "Rendering" = "Rendering";
 "No active request" = "Kein aktiver Auftrag";
@@ -71,7 +73,6 @@
 "Checking reply" = "Antwort prüfen";
 "Capturing initial view" = "Startansicht aufnehmen";
 "Capturing result" = "Ergebnis aufnehmen";
-"Scanning intensities" = "Intensitäten durchlaufen";
 "Analyzing previews" = "Vorschauen analysieren";
 "Selecting preview" = "Vorschau auswählen";
 "Last operation" = "Zuletzt:";

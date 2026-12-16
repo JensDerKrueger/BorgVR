@@ -5,6 +5,13 @@ public struct KnowledgeStatus {
   public enum Workspace {
     case noDataset, loading(String), rendering(String)
 
+    var nodeKind: NodeKind {
+      switch self {
+        case .noDataset: .noDataset
+        case .loading, .rendering: .datasetOpen
+      }
+    }
+
     var label: String {
       switch self {
         case .noDataset: ke("No dataset open")
@@ -53,7 +60,7 @@ public struct KnowledgeStatus {
 public struct KnowledgeActivity: Equatable {
   public enum Phase: String {
     case intake, updatingState, deciding, executing, reviewing, reviewingReply
-    case capturingStart, capturingResult, sweeping, describingPreviews, selectingPreview
+    case capturingStart, capturingResult, describingPreviews, selectingPreview
 
     var title: String {
       switch self {
@@ -65,7 +72,6 @@ public struct KnowledgeActivity: Equatable {
         case .reviewingReply: ke("Checking reply")
         case .capturingStart: ke("Capturing initial view")
         case .capturingResult: ke("Capturing result")
-        case .sweeping: ke("Scanning intensities")
         case .describingPreviews: ke("Analyzing previews")
         case .selectingPreview: ke("Selecting preview")
       }
@@ -238,7 +244,7 @@ public struct KnowledgeEditorView: View {
   }
 
   private var runningScript: String? {
-    guard let live, live.phase == .executing || live.phase == .sweeping,
+    guard let live, [.executing, .describingPreviews, .selectingPreview].contains(live.phase),
           let operation = live.operation
     else { return nil }
     return session.document?.scriptReferences[operation]
@@ -425,6 +431,7 @@ public struct KnowledgeEditorView: View {
   }
 
   private func graph(_ document: KnowledgeDocument, asList: Bool, inline: Bool) -> some View {
+    let workspaceKind = session.hasDraft ? nil : status?.workspace.nodeKind
     let visible = document.nodes.filter { matches([$0.id, $0.description, $0.kind.title] + $0.operations + $0.ruleIDs + $0.methodNames) }
     return Group {
       if document.nodes.isEmpty {
@@ -445,7 +452,8 @@ public struct KnowledgeEditorView: View {
               if !nodes.isEmpty {
                 Section(kind.title) {
                   ForEach(nodes) { node in
-                    itemRow(node.id, summary: node.description, icon: node.kind.icon, active: live?.contains(node.id) == true,
+                    itemRow(node.id, summary: node.description, icon: node.kind.icon,
+                            active: live?.contains(node.id) == true || workspaceKind == node.kind,
                             selection: .node(node.id), inline: inline)
                       .id(node.id)
                   }
@@ -460,7 +468,7 @@ public struct KnowledgeEditorView: View {
       } else {
         let visibleSelection = inline ? inspectorSelection : selection
         let selectedID = if case .node(let id) = visibleSelection { id } else { Optional<String>.none }
-        KnowledgeGraphView(document: document, selected: selectedID, activity: live,
+        KnowledgeGraphView(document: document, selected: selectedID, activity: live, workspaceKind: workspaceKind,
                            matching: query.isEmpty ? nil : Set(visible.map(\.id)), zoom: zoom,
                            scaleChanged: { graphScale = $0 }) { id in
           pick(.node(id), inline: inline)

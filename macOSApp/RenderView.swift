@@ -729,7 +729,15 @@ struct RenderView: View {
     }
   }
 
-  private func handleDoubleClick() -> Bool {
+  private func handleDoubleClick(_ update: RenderDragUpdate) -> Bool {
+    if appModel.interactionMode == .model {
+      if let screen = normalizedPosition(for: update),
+         let hit = appModel.projectedVolumePositionHandler?(screen, nil) {
+        _ = try? session.focus(on: hit, source: .mouse)
+        sharePlay.flushSynchronization()
+      }
+      return true
+    }
     guard appModel.interactionMode == .measurement else { return false }
     if appModel.removeSelectedVolumeMeasurementPoint() {
       synchronizeMeasurements()

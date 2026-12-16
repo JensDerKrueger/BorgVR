@@ -37,6 +37,10 @@ struct BorgVRTransformSnapshot: Codable, Equatable, Sendable {
   var rotation: SIMD4<Float>
   var translation: SIMD3<Float>
   var scale: SIMD3<Float>
+
+  func offset(of point: SIMD3<Float>, extent: SIMD3<Float>) -> SIMD3<Float> {
+    simd_quatf(vector: rotation).act((point - SIMD3(repeating: 0.5)) * extent * scale)
+  }
 }
 
 struct BorgVRLightingSnapshot: Codable, Equatable, Sendable {
@@ -1196,6 +1200,27 @@ typealias ScreenBorgVRSession = BorgVRSession<RenderingParameters, AppModel, App
 extension BorgVRSession where VisualizationState == RenderingParameters,
                               RuntimeState == AppModel,
                               SettingsState == AppSettings {
+  @discardableResult
+  func focus(on point: SIMD3<Float>, zoom: Float = 2, source: BorgVRCommandSource) throws -> Bool {
+    guard let metadata = runtimeState.activeDatasetMetadata else { return false }
+    let extent = VolumeRenderResources.normalizedVolumeExtent(for: metadata)
+    var transform = currentSnapshot().transform
+    let distance = BorgVRScreenViewState.cameraDistance
+    let depthOffset = transform.offset(of: point, extent: extent).z
+    // In perspective the picked plane moves towards/away from the camera as
+    // the model grows. Solve for the requested magnification at that plane.
+    let denominator = distance + (zoom - 1) * depthOffset
+    let factor = settingsState.parallelProjection ? zoom : distance * zoom / max(denominator, 0.0001)
+    let range = ScreenInteractionLimits.modelScale
+    let scale = min(range.upperBound, max(range.lowerBound, transform.scale.x * factor))
+    transform.scale = SIMD3(repeating: scale)
+    let offset = transform.offset(of: point, extent: extent)
+    guard settingsState.parallelProjection || offset.z < distance else { return false }
+    transform.translation = SIMD3(-offset.x, -offset.y, 0)
+    try perform(.setTransform(transform), source: source)
+    return true
+  }
+
   static func screen(
     appModel: AppModel,
     renderingParameters: RenderingParameters,
@@ -1324,21 +1349,11 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
             renderModeDidChange(state.common.renderMode)
             synchronizeFullState()
           case .setLighting(let direction, let ambient, let diffuse, let specular):
-            if let direction {
-              guard simd_length_squared(direction) > 0.000_001 else {
-                throw BorgVRSessionCommandError.invalidLightDirection
-              }
-              renderingParameters.lightDirection = simd_normalize(direction)
-            }
-            if let ambient {
-              renderingParameters.ambientLightColor = try validatedLightColor(ambient)
-            }
-            if let diffuse {
-              renderingParameters.diffuseLightColor = try validatedLightColor(diffuse)
-            }
-            if let specular {
-              renderingParameters.specularLightColor = try validatedLightColor(specular)
-            }
+            try validateLighting(direction: direction, ambient: ambient, diffuse: diffuse, specular: specular)
+            if let direction { renderingParameters.lightDirection = simd_normalize(direction) }
+            if let ambient { renderingParameters.ambientLightColor = ambient }
+            if let diffuse { renderingParameters.diffuseLightColor = diffuse }
+            if let specular { renderingParameters.specularLightColor = specular }
             synchronizeState()
           case .setAnnotationVisibility(let objects, let measurements):
             guard objects != nil || measurements != nil else {
@@ -1361,8 +1376,8 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
                 guard let asset else {
                   throw BorgVRSessionCommandError.meshAssetNotFound(state.assetID)
                 }
-                appModel.sceneMeshAssets[asset.id] = asset
                 let instance = try state.instance(asset: asset)
+                appModel.sceneMeshAssets[asset.id] = asset
                 if let index = appModel.sceneMeshInstances.firstIndex(where: {
                   $0.id == instance.id
                 }) {
@@ -1593,14 +1608,19 @@ private func validClipping(minimum: SIMD3<Float>, maximum: SIMD3<Float>) -> Bool
     minimum.x <= maximum.x && minimum.y <= maximum.y && minimum.z <= maximum.z
 }
 
-private func validatedLightColor(_ color: SIMD3<Float>) throws -> SIMD3<Float> {
-  guard color.x.isFinite, color.y.isFinite, color.z.isFinite,
-        color.x >= 0, color.x <= 1,
-        color.y >= 0, color.y <= 1,
-        color.z >= 0, color.z <= 1 else {
-    throw BorgVRSessionCommandError.invalidLightColor
+// Validate the whole command before either renderer writes its first field.
+func validateLighting(direction: SIMD3<Float>?, ambient: SIMD3<Float>?, diffuse: SIMD3<Float>?, specular: SIMD3<Float>?) throws {
+  if let direction {
+    let lengthSquared = simd_length_squared(direction)
+    guard lengthSquared.isFinite, lengthSquared > 0.000_001 else {
+      throw BorgVRSessionCommandError.invalidLightDirection
+    }
   }
-  return color
+  for case let color? in [ambient, diffuse, specular] {
+    guard (0...1).contains(color.x), (0...1).contains(color.y), (0...1).contains(color.z) else {
+      throw BorgVRSessionCommandError.invalidLightColor
+    }
+  }
 }
 
 /*

@@ -67,9 +67,33 @@ public final class KnowledgeCommunication: ObservableObject {
     append(Entry(title: name))
   }
 
-  @discardableResult public func endOperation(_ result: String = "") -> Bool {
+  public func step(_ name: String, outcome: String, error: Error?) {
+    guard let error else {
+      if !endOperation(outcome) { note(outcome, detail: name == "-" ? "" : name) }
+      return
+    }
+
+    // Keep the Swift case name, but never dump associated values or NSError.userInfo.
+    let mirror = Mirror(reflecting: error)
+    var kind = String(describing: type(of: error))
+    if mirror.displayStyle == .enum {
+      if let payload = mirror.children.first {
+        if let label = payload.label { kind += "." + label }
+      } else {
+        kind += "." + String(describing: error)
+      }
+    }
+    let nsError = error as NSError
+    let result = "\(outcome): \(kind)\n\(nsError.localizedDescription)\n\(nsError.domain) (\(nsError.code))"
+    // A nested model request can already have closed the operation's timing entry.
+    if !endOperation(result, failed: true) {
+      append(Entry(title: name, response: result, failed: true, duration: .zero))
+    }
+  }
+
+  @discardableResult public func endOperation(_ result: String = "", failed: Bool = false) -> Bool {
     guard let entry = runs.last?.entries.last(where: { $0.model == nil && $0.duration == nil }) else { return false }
-    complete(entry.id, response: result, received: 0, failed: false)
+    complete(entry.id, response: result, received: 0, failed: failed)
     return true
   }
 

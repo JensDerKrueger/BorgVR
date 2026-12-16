@@ -66,6 +66,8 @@ class ImmersiveInteraction {
   private var brushProjectionTokens: [String: UUID] = [:]
   private var brushScaleDistance: Float?
   private var quickMarkerDragActive = false
+  private var focusPinch: (start: Date, hand: SIMD3<Float>?, target: SIMD3<Float>)?
+  private var previousFocusTap: (end: Date, target: SIMD3<Float>)?
   private var quickMarkerCandidateTime: Date?
   private var quickMarkerCandidatePosition: SIMD3<Float>?
   private let quickMarkerMaxDistance: Float = 0.15
@@ -313,6 +315,42 @@ class ImmersiveInteraction {
       sharedAppModel.modelTransform.scale = SIMD3(repeating: sharedAppModel.lastModelTransform.scale.x * (Float(distance - tmpDistance) + 1))
       commit(.visualization, source: .hand)
       sharedAppModel.synchronize(kind: .transformOnly)
+    }
+  }
+
+  // Two short, consecutive pinches, not a simultaneous two-hand scale gesture.
+  private func trackModelFocus(_ event: SpatialEventCollection.Event) {
+    let now = Date()
+    switch event.phase {
+    case .active:
+      let hand = inputWorldPosition(from: event)
+      if let pinch = focusPinch {
+        if let start = pinch.hand, let hand, simd_distance(start, hand) > 0.025 {
+          focusPinch?.start = .distantPast
+        }
+      } else if let target = ray(from: event).map({ $0.origin + $0.direction }) ?? hand {
+        focusPinch = (now, hand, target)
+      }
+    case .ended:
+      defer { focusPinch = nil }
+      guard let pinch = focusPinch, now.timeIntervalSince(pinch.start) < 0.35 else {
+        previousFocusTap = nil
+        return
+      }
+      guard let first = previousFocusTap, pinch.start.timeIntervalSince(first.end) < 0.35,
+            simd_distance(first.target, pinch.target) < 0.12 else {
+        previousFocusTap = (now, pinch.target)
+        return
+      }
+      previousFocusTap = nil
+      let depth = volumeInteractionDepthLock.withLock { volumeInteractionDepthSnapshot }
+      guard let hit = depth?.normalizedVolumePosition(projectingToward: pinch.target) else { return }
+      Task { @MainActor [weak session] in
+        _ = try? session?.focus(on: hit, source: .hand)
+      }
+    default:
+      focusPinch = nil
+      previousFocusTap = nil
     }
   }
 
@@ -3272,6 +3310,10 @@ class ImmersiveInteraction {
                            _ transferEditState: RuntimeAppModel.TransferEditState,
                            datasetInfo: RuntimeAppModel.DatasetInfo?,
                            toggleChannel: @escaping @MainActor (Int) -> Void) {
+    if interactionMode != .model || events.count > 1 || doubleEventIsRunning {
+      focusPinch = nil
+      previousFocusTap = nil
+    }
     guard spatialAccessoryActions.isEmpty, activeSpatialStylusID == nil else { return }
     if let mode = session.tf2DProbe.activeSpatialMode {
       handleProbe(events, mode: mode, datasetInfo: datasetInfo)
@@ -3350,9 +3392,10 @@ class ImmersiveInteraction {
        ) {
       return
     }
-    if interactionMode == .drawing || interactionMode == .objectPlacement {
+    if interactionMode == .drawing || interactionMode == .objectPlacement || interactionMode == .model {
       resetQuickMarkerState()
-    } else {
+    }
+    if interactionMode != .drawing && interactionMode != .objectPlacement {
       sharedAppModel.selectedVolumeMarkerID = nil
     }
 
@@ -3360,7 +3403,8 @@ class ImmersiveInteraction {
       sharedAppModel.selectedVolumeMeasurementPointID = nil
     }
 
-    if interactionMode != .drawing,
+    if interactionMode != .model,
+       interactionMode != .drawing,
        interactionMode != .objectPlacement,
        interactionMode != .screenView,
        events.count == 1,
@@ -3375,6 +3419,7 @@ class ImmersiveInteraction {
       case .model:
         switch events.count {
         case 1:
+          if !doubleEventIsRunning { trackModelFocus(events.first!) }
           handleTranslationAndRotation(events.first!)
         case 2:
           handleScaling(events)

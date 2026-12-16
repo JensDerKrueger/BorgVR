@@ -16,6 +16,8 @@ final class VisionMCPRenderBridge: @unchecked Sendable {
   private let lock = NSLock()
   private var pendingRequest: Request?
   private var frameCount: UInt64 = 0
+  private var lastView: (eye: SIMD3<Float>, forward: SIMD3<Float>)?
+  var focusView: (eye: SIMD3<Float>, forward: SIMD3<Float>)? { lock.withLock { lastView } }
   let screenshotCache = BorgVRScreenshotCache()
 
   func requestScreenshot(id: UUID, maxWidth: Int?, completion: @escaping Completion) {
@@ -31,6 +33,7 @@ final class VisionMCPRenderBridge: @unchecked Sendable {
 
   func invalidateScreenshot() {
     lock.lock()
+    lastView = nil
     let request = pendingRequest
     pendingRequest = nil
     screenshotCache.begin(nil)
@@ -64,9 +67,10 @@ final class VisionMCPRenderBridge: @unchecked Sendable {
   }
 
   @discardableResult
-  func recordFrame() -> UInt64 {
+  func recordFrame(eye: SIMD3<Float>, forward: SIMD3<Float>) -> UInt64 {
     lock.lock()
     defer { lock.unlock() }
+    lastView = (eye, forward)
     frameCount &+= 1
     return frameCount
   }
@@ -261,6 +265,10 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
         throw BorgVRMCPCommandError.invalidArgument("Unknown render mode.")
     }
     try session.perform(.setRenderMode(renderMode), source: .mcp)
+  }
+
+  func focus(on point: SIMD3<Float>, zoom: Float) throws -> Bool {
+    try session.focus(on: point, zoom: zoom, source: .mcp)
   }
 
   func setTransform(

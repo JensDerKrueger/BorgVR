@@ -29,7 +29,8 @@ xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
 "$TEMP/render-preview-tests"
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
   "$SOURCES/VoiceAgentProtocol.swift" "$SOURCES/VoiceAgentAnnotationPolicy.swift" \
-  "$GSC"/*.swift "$SOURCES/BorgVRAssistantCore.swift" "$ROOT/AppSupport/Voice/BorgVRVoicePreview.swift" \
+  "$GSC"/*.swift "$SOURCES/BorgVRAssistantCore.swift" "$SOURCES/AssistantScriptRuntime.swift" \
+  "$SOURCES/AssistantPreviewTools.swift" "$ROOT/AppSupport/Voice/BorgVRVoicePreview.swift" \
   "$PREVIEW/RenderPreview.swift" -I "$TEMP" -L "$TEMP" -lBorgVRRenderTiming \
   "$SOURCES/VoiceAgentModelClient.swift" \
   "$ROOT/Tests/AssistantCoreTests.swift" -o "$TEMP/assistant-core-tests"

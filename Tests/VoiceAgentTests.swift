@@ -232,7 +232,7 @@ struct VoiceAgentTests {
     try expect(tfReads.union(["set_transfer_function_2d"]).isDisjoint(with: rgb.compactMap { $0["name"] as? String }),
       "RGB received histogram or 2D TF tools")
     try expect(!rgb.contains { ["set_transfer_function", "set_transfer_function_component", "set_render_mode",
-      "capture_screenshot", "pick_screenshot_positions",
+      "capture_screenshot", "pick_screenshot_positions", "focus_at",
                                "set_screen_projection", "set_background"].contains($0["name"] as? String ?? "") }, "Unsupported tools exposed")
     let rgbReset = rgb.first { $0["name"] as? String == "reset_state" }!["inputSchema"] as! [String: Any]
     try VoiceAgentPolicy.validate(["scope": "clipping"], schema: rgbReset)
@@ -384,6 +384,8 @@ struct VoiceAgentTests {
     try expect(!agent.speech.hasProgressSpeech, "An empty step scheduled speech")
     agent.speech.speakProgress("Preparing the next step.", rateMultiplier: 1)
     try expect(agent.speech.hasProgressSpeech, "Step speech was not scheduled")
+    agent.cancelSpeechInput()
+    try expect(agent.speech.hasProgressSpeech, "Cancelling microphone input on focus loss interrupted narration")
     agent.cancelSpeech()
     try expect(!agent.speech.hasProgressSpeech, "Stopping speech left a pending step")
     func savedMessages() throws -> [String]? {
@@ -501,9 +503,24 @@ struct VoiceAgentTests {
     let bridge = BorgVRVoiceAgentBridge(service: service) {
       VoiceAgentContext(datasetID: datasetID, openingID: opening, editStateID: nil)
     }
-    guard let initialView = bridge.sweepView() else { throw Failure.failed("A scalar screen dataset is not cacheable") }
+
     func command(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any] {
       try await bridge.executeTool(name: name, arguments: arguments, validateContext: { try Task.checkCancellation() })
+    }
+    let before = session.currentSnapshot()
+    let invalidCommands: [(String, [String: Any], String)] = [
+      ("set_transform", ["translation": [0, 0, 0.5]], "XY translation"),
+      ("set_transform", ["scale": [1, 2, 1]], "uniform scaling"),
+      ("rotate_view", ["axis": [0, 0, 0], "degrees": 30], "Rotation"),
+      ("set_clipping", ["minimum": [0.8, 0, 0], "maximum": [0.2, 1, 1]], "Clipping bounds"),
+      ("set_lighting", ["direction": [1, 0, 0], "ambient": [0.7, 0.7, 0.7], "diffuse": [2, 0, 0]], "Light colors"),
+      ("set_transfer_function_component", ["channel": 0, "component": 3, "points": [[0.5, 0], [0.4, 1]]], "strictly increasing")
+    ]
+    for (name, args, expected) in invalidCommands {
+      let receipt = try await command(name, args)["structuredContent"] as? [String: Any]
+      try expect(receipt?["not_applied"] as? Bool == true && receipt?["ok"] as? Bool == false &&
+                 (receipt?["error"] as? String)?.contains(expected) == true && session.currentSnapshot() == before,
+                 "Rejected \(name) changed the view or lost its concrete reason")
     }
     let fixture = URL(fileURLWithPath: CommandLine.arguments[2]).appendingPathComponent("histogram.data")
     try FileManager.default.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[1]), to: fixture)
@@ -559,14 +576,7 @@ struct VoiceAgentTests {
                session.frameSnapshot().transferFunctions[0].samples.map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] } == curve &&
                tfCommits == 1, "The sweep TF must be an actual app edit and render state")
     app.recordCompletedRenderFrame(datasetKey: app.activeDatasetRenderKey, missingBrickCount: 0)
-    try expect(bridge.sweepView().map(initialView.matches) == true,
-               "Changing the live TF or finishing a frame invalidated the sweep")
-    let aspect = session.visualizationState.viewportAspectRatio
-    _ = session.visualizationState.updateViewportAspectRatio(aspect * 1.2)
-    let resized = bridge.sweepView()
-    _ = session.visualizationState.updateViewportAspectRatio(aspect)
-    try expect(resized.map(initialView.matches) == false && bridge.sweepView().map(initialView.matches) == true,
-               "A change to screen framing was not included in the sweep cache key")
+
 
     let pending = Task { @MainActor in try await command("capture_screenshot", ["max_width": 512]) }
     let deadline = ContinuousClock.now + .seconds(2)
@@ -598,8 +608,8 @@ struct VoiceAgentTests {
       app.renderPreviewCapture.complete(preview, succeeded: buffer.status == .completed, pagingComplete: true)
     }
     defer { app.wakeRenderPreview = nil }
-    guard let before = try await bridge.captureSweepPreview(maxWidth: 4, previous: nil),
-          let after = try await bridge.captureSweepPreview(maxWidth: 4, previous: before) else {
+    guard let before = try await bridge.capturePreviewFrame(maxWidth: 4, previous: nil),
+          let after = try await bridge.capturePreviewFrame(maxWidth: 4, previous: before) else {
       throw Failure.failed("The bridge did not deliver the renderer preview")
     }
     let delta = try await before.compare(to: after, color: true, useGPU: true, verify: true)
@@ -607,7 +617,7 @@ struct VoiceAgentTests {
                delta.matchedReference == true && delta.fraction == 0 && !requests.hasOutstandingRequest,
                "The raw bridge used the screenshot path or lost its size or comparison")
     let png = try after.png()
-    let decoded = bridge.decodeSweepPreview(png)
+    let decoded = bridge.decodePreviewFrame(png)
     try expect(decoded?.isRaw == false && decoded?.width == 4 && decoded?.coverage == 8,
                "The bridge could not round-trip the selected preview as PNG")
   }

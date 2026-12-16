@@ -413,6 +413,10 @@ Older v5-only clients and servers need updating before they can open v6 files.
   BorgVR keeps only the most recent map in RAM and drops it when another capture
   starts or the dataset is closed. Picking uses the render interaction depth, not
   semantic object detection or segmentation.
+  To center a visible point without rotating the volume, call `focus_at` with the same
+  `screenshot_id`, normalized `x`, `y`, and optional relative `zoom` (1–8, default 2).
+  Capture a new image before repeating. In Model mode, double-click (macOS), double-tap
+  (iOS), or pinch twice with one hand (visionOS) for the same 2× focus.
 
   The `.borgvrcapture` file starts with the 8 ASCII bytes `BVRPOS1\n`, then
   three little-endian uint32 values: width, height and PNG length. The PNG

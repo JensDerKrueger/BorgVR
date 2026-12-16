@@ -53,6 +53,8 @@
 "Unsaved draft" = "Brouillon non enregistré";
 "Live" = "En direct";
 "No dataset open" = "Aucun jeu de données ouvert";
+"Dataset open" = "Jeu de données ouvert";
+"Connect both dataset states to the root, or connect goals directly." = "Reliez les deux états du jeu de données à la racine ou reliez directement les objectifs.";
 "Loading dataset" = "Chargement du jeu de données";
 "Rendering" = "Rendu";
 "No active request" = "Aucune demande en cours";
@@ -71,7 +73,6 @@
 "Checking reply" = "Vérification de la réponse";
 "Capturing initial view" = "Capture de la vue initiale";
 "Capturing result" = "Capture du résultat";
-"Scanning intensities" = "Balayage des intensités";
 "Analyzing previews" = "Analyse des aperçus";
 "Selecting preview" = "Sélection de l’aperçu";
 "Last operation" = "Dernière opération :";

@@ -490,6 +490,47 @@ struct MCPVisualizationTests {
     let screenshotRecordingURL = root.appendingPathComponent("screenshot-recording.gsc")
     let screenshotRecording = try await tool("stop_command_recording", ["output_path": screenshotRecordingURL.path])
     try expect(screenshotRecording["isError"] as? Bool != true, "Screenshot recording failed: \(screenshotRecording)")
+
+    let focusID = (inline["structuredContent"] as! [String: Any])["screenshotId"] as! String
+    let initialTransform = session.currentSnapshot().transform
+    for (id, x) in [(savedID, 0.125), (focusID, 0.875)] {
+      let miss = try await tool("focus_at", ["screenshot_id": id, "x": x, "y": x])
+      try expect((miss["structuredContent"] as? [String: Any])?["not_applied"] as? Bool == true &&
+                 session.currentSnapshot().transform == initialTransform, "Focus changed the view on stale ID or background")
+    }
+    for zoom in [0, -1, true, 9] as [Any] {
+      let rejected = try await tool("focus_at", ["screenshot_id": focusID, "x": 0.125, "y": 0.125, "zoom": zoom])
+      try expect(rejected["isError"] as? Bool == true && session.currentSnapshot().transform == initialTransform,
+                 "Invalid focus zoom was accepted")
+    }
+    let projection = settings.parallelProjection
+    for parallel in [true, false] {
+      settings.parallelProjection = parallel
+      let rotation = simd_quatf(angle: 0.4, axis: SIMD3<Float>(0, 1, 0)).vector
+      try service.setTransform(rotation: rotation, translation: SIMD3(0.1, 0.2, 0), scale: .one)
+      let point = SIMD3<Float>(0.125, 0.875, 0.25)
+      let extent = VolumeRenderResources.normalizedVolumeExtent(for: metadata)
+      func magnification(_ transform: BorgVRTransformSnapshot) -> Float {
+        let depth = transform.offset(of: point, extent: extent).z
+        return parallel ? transform.scale.x : transform.scale.x / (BorgVRScreenViewState.cameraDistance - depth)
+      }
+      for zoom: Float in [2, 2, 1.5] {
+        let before = session.currentSnapshot().transform
+        let fresh = try await tool("capture_screenshot", ["output_path": previewURL.path, "overwrite": true])
+        let id = (fresh["structuredContent"] as! [String: Any])["screenshotId"]!
+        var args: [String: Any] = ["screenshot_id": id, "x": 0.125, "y": 0.125]
+        if zoom != 2 { args["zoom"] = zoom }
+        let focused = try await tool("focus_at", args)
+        let after = session.currentSnapshot().transform
+        let center = after.translation + after.offset(of: point, extent: extent)
+        try expect(focused["isError"] as? Bool != true && abs(center.x) < 0.0001 && abs(center.y) < 0.0001 &&
+                   after.translation.z == 0 && simd_distance(after.rotation, rotation) < 0.0001 &&
+                   abs(magnification(after) / magnification(before) - zoom) < 0.0001,
+                   "Focus failed to center the picked point at the requested relative zoom")
+      }
+    }
+    settings.parallelProjection = projection
+    try session.perform(.setTransform(initialTransform), source: .mouse)
     for alpha in [true, false] { try FileManager.default.removeItem(at: root.appendingPathComponent("capture-\(alpha).png")) }
     try FileManager.default.removeItem(at: previewURL)
     try FileManager.default.removeItem(at: extendedURL)

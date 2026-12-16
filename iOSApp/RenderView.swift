@@ -992,8 +992,16 @@ struct RenderView: View {
   }
 
   private var doubleTapInteractionGesture: some Gesture {
-    TapGesture(count: 2)
-      .onEnded {
+    SpatialTapGesture(count: 2, coordinateSpace: .global)
+      .onEnded { value in
+        if appModel.interactionMode == .model {
+          if let screen = renderSurface.normalizedScreenPosition(forGlobalPoint: value.location),
+             let hit = appModel.projectedVolumePositionHandler?(screen, nil) {
+            _ = try? session.focus(on: hit, source: .touch)
+            sharePlay.flushSynchronization()
+          }
+          return
+        }
         if appModel.interactionMode == .volumeEditing { return }
         if appModel.interactionMode == .measurement {
           if appModel.removeSelectedVolumeMeasurementPoint() {

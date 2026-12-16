@@ -540,6 +540,7 @@ protocol BorgVRMCPCommandService: AnyObject {
   func setRenderOptimizations(subbrickSkipping: Bool?, opacityAdaptiveSampling: Bool?, alphaEpsilon: Float?) throws
   func setScreenProjection(fieldOfView: Float?, parallel: Bool?) throws
   func setBoundingBox(visible: Bool) throws
+  func focus(on point: SIMD3<Float>, zoom: Float) throws -> Bool
   func setTransform(
     rotation: SIMD4<Float>?,
     translation: SIMD3<Float>?,

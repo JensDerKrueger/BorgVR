@@ -16,8 +16,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   enum KnowledgeRunState { case idle, running, awaitingReply, completed, stopping, cancelled, failed }
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
   let settings: VoiceAgentSettings
-  let knowledgeEditorSession = KnowledgeEditorSession(bundledScripts: AssistantKnowledge.Scan.bundledNames,
-                                                      loadScript: AssistantKnowledge.Scan.bundledSource)
+  let knowledgeEditorSession = KnowledgeEditorSession(bundledScripts: AssistantKnowledge.Script.bundledNames,
+                                                      loadScript: AssistantKnowledge.Script.bundledSource)
   let communication = KnowledgeCommunication()
   let speech = VoiceAgentSpeech()
   @Published private(set) var connectionState: ConnectionState = .disconnected
@@ -63,7 +63,6 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   private var approval: CheckedContinuation<Bool, Never>?
   private var selectedFile: CheckedContinuation<URL?, Never>?
   private var continuation: (question: String, core: BorgVRAssistantCore, package: Data)?
-  private let sweepCache = AssistantSweepCache()
   private var history = VoiceAgentCommandHistory<VoiceAgentContext?>()
   private var conversationDirty = false
   private var saveAfterRun: UUID?
@@ -75,6 +74,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   public func cancelSpeech() { speech.cancel() }
+  public func cancelSpeechInput() { speech.cancelInput() }
 
   init(settings: VoiceAgentSettings, conversationStore: VoiceAgentConversationStore? = nil) {
     let conversationStore = conversationStore ?? VoiceAgentConversationStore(secrets: settings.secrets)
@@ -168,18 +168,16 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   func snapshot() throws -> [String: Any] { try bridge?.stateSnapshot() ?? [:] }
-  func sweepView() -> AssistantSweepView? { bridge?.sweepView() }
-
-  func captureSweepPreview(maxWidth: Int, previous: (any AssistantPreviewFrame)?, at version: AssistantEvidenceVersion) async throws
+  func capturePreviewFrame(maxWidth: Int, previous: (any AssistantPreviewFrame)?, at version: AssistantEvidenceVersion) async throws
     -> (any AssistantPreviewFrame)? {
     let id = generation
     try check(id, version)
-    let preview = try await bridge?.captureSweepPreview(maxWidth: maxWidth, previous: previous)
+    let preview = try await bridge?.capturePreviewFrame(maxWidth: maxWidth, previous: previous)
     try check(id, version)
     return preview
   }
 
-  func decodeSweepPreview(_ png: Data) -> (any AssistantPreviewFrame)? { bridge?.decodeSweepPreview(png) }
+  func decodePreviewFrame(_ png: Data) -> (any AssistantPreviewFrame)? { bridge?.decodePreviewFrame(png) }
 
   var features: VoiceAgentFeatures { bridge?.features ?? .init() }
 
@@ -265,7 +263,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         } else {
           guard let knowledge = try? AssistantKnowledge.load(package) else { throw AssistantRunFailure.knowledgeInvalid }
           assistant = BorgVRAssistantCore(workspace: self, model: client, knowledge: knowledge,
-            imagesAllowed: self.settings.sharesProviderImages, sweepCache: self.sweepCache,
+            imagesAllowed: self.settings.sharesProviderImages,
             conversationState: self.history.assistantState)
         }
         core = assistant
@@ -277,9 +275,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         assistant.onDiagnostic = { [weak communication = self.communication] title, detail in
           communication?.note(title, detail: detail)
         }
-        assistant.onStep = { [weak communication = self.communication] name, outcome in
-          guard let communication, !communication.endOperation(outcome) else { return }
-          communication.note(outcome, detail: name == "-" ? "" : name)
+        assistant.onStep = { [weak communication = self.communication] name, outcome, error in
+          communication?.step(name, outcome: outcome, error: error)
         }
         let result = try await assistant.run(prompt, answering: previous?.question,
           timeLimit: .seconds(self.settings.workMinutes * 60), responseLength: responseLength,
@@ -291,9 +288,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
             guard self.generation == id, !Task.isCancelled else { return }
             self.knowledgeActivity = (package, self.evidenceVersion.opening, state)
             switch state.phase {
+            case .executing where state.progress != nil: break
             case .capturingStart, .capturingResult, .executing:
               self.communication.operation(state.operation ?? state.phase.rawValue)
-            case .sweeping: break
             default: self.communication.endOperation()
             }
           }) { operation, text in
@@ -329,6 +326,10 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         let provider = self.settings.identity.provider.rawValue
         Self.log.error("Assistant request failed: provider=\(provider, privacy: .public) code=\(code, privacy: .public)")
         if core?.effectInFlight == true { self.errorText = VoiceAgentError.completionUncertain.localizedDescription }
+        else if diagnostic == .contextLimit {
+          self.errorText = VoiceAgentPolicy.failure(code: code, changesApplied: (core?.applied ?? 0) > 0,
+                                                   completionUncertain: false).localizedDescription
+        }
         else if let error = error as? VoiceAgentError, error == .connection || error == .configuration {
           self.errorText = error.localizedDescription
         }
@@ -449,7 +450,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     if name != VoiceAgentPolicy.commandHistoryTool, result["isError"] as? Bool != true,
        let summary = result["structuredContent"] as? [String: Any], summary["not_applied"] as? Bool != true,
        summary["ok"] as? Bool != false {
-      AssistantSweepTiming.measure(.historyAppend) {
+      AssistantScriptTiming.measure(.historyAppend) {
         history.append(scope: bridge.context, tool: name, arguments: arguments, result: VoiceAgentPolicy.compactResult(summary, tool: name))
         conversationDirty = true
       }
@@ -553,7 +554,6 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
 
   public func disconnect() {
     cancel()
-    sweepCache.last = nil
     settingsIdentity = nil
     connectionState = .disconnected
     model = ""
@@ -565,7 +565,6 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     communication.clear()
     knowledgeActivity = nil
     knowledgeRunState = .idle
-    sweepCache.last = nil
     messages.removeAll()
     history.clear()
     conversationDirty = false
@@ -621,14 +620,13 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     messages.removeAll(); history.clear(); removeConversation()
     conversationDirty = false
     saveAfterRun = nil
-    sweepCache.last = nil
     continuation = nil
   }
 
   private func saveConversation() {
     guard settings.savesConversation, storeOwner == settings.archiveOwnerID, conversationDirty, !history.isEmpty else { return }
     do {
-      try AssistantSweepTiming.measure(.historySave) { try conversationStore.save(history, owner: storeOwner) }
+      try AssistantScriptTiming.measure(.historySave) { try conversationStore.save(history, owner: storeOwner) }
       conversationDirty = false
       conversationStorageError = nil
     }

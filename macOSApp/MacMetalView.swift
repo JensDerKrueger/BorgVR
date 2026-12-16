@@ -20,7 +20,7 @@ struct MacMetalView: NSViewRepresentable {
   var onPointerDown: (RenderDragUpdate) -> Void = { _ in }
   var onMagnificationDelta: (CGFloat) -> Void = { _ in }
   var onMagnificationEnded: () -> Void = {}
-  var onDoubleClick: () -> Bool = { false }
+  var onDoubleClick: (RenderDragUpdate) -> Bool = { _ in false }
   var onKeyboardShortcut: (MacRenderShortcut) -> Void = { _ in }
   var onModifierFlagsChanged: (NSEvent.ModifierFlags) -> Void = { _ in }
   var onPointerHover: (RenderDragUpdate?) -> Void = { _ in }
@@ -87,7 +87,7 @@ final class InteractiveMTKView: MTKView {
   var onPointerDown: (RenderDragUpdate) -> Void = { _ in }
   var onMagnificationDelta: (CGFloat) -> Void = { _ in }
   var onMagnificationEnded: () -> Void = {}
-  var onDoubleClick: () -> Bool = { false }
+  var onDoubleClick: (RenderDragUpdate) -> Bool = { _ in false }
   var onKeyboardShortcut: (MacRenderShortcut) -> Void = { _ in }
   var onModifierFlagsChanged: (NSEvent.ModifierFlags) -> Void = { _ in }
   var onPointerHover: (RenderDragUpdate?) -> Void = { _ in }
@@ -153,21 +153,14 @@ final class InteractiveMTKView: MTKView {
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
     lastDragLocation = convert(event.locationInWindow, from: nil)
-    if event.clickCount >= 2, onDoubleClick() {
+    guard let location = lastDragLocation else { return }
+    let update = RenderDragUpdate(delta: .zero, location: location, viewSize: bounds.size,
+                                  isDirectPointer: true, modifierFlags: event.modifierFlags)
+    if event.clickCount.isMultiple(of: 2), onDoubleClick(update) {
       lastDragLocation = nil
       return
     }
-    if let lastDragLocation {
-      onPointerDown(
-        RenderDragUpdate(
-          delta: .zero,
-          location: lastDragLocation,
-          viewSize: bounds.size,
-          isDirectPointer: true,
-          modifierFlags: event.modifierFlags
-        )
-      )
-    }
+    onPointerDown(update)
   }
 
   override func mouseDragged(with event: NSEvent) {

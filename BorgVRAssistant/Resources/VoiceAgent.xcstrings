@@ -369,6 +369,14 @@
         "es": { "stringUnit": { "state": "translated", "value": "BorgVR no ha podido preparar el estado actual para el asistente." } }
       }
     },
+    "The model server rejected the request.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Der Modellserver hat die Anfrage abgelehnt." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Le serveur du modèle a rejeté la requête." } },
+        "es": { "stringUnit": { "state": "translated", "value": "El servidor del modelo ha rechazado la solicitud." } }
+      }
+    },
     "The model server returned an unexpected response.": {
       "extractionState": "manual",
       "localizations": {

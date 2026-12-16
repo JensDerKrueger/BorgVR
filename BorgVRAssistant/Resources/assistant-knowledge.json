@@ -14,6 +14,10 @@
       "text": "If the target is off-screen or the viewing angle is wrong, translate or rotate the volume."
     },
     {
+      "id": "view.focus", "operations": ["focus_at"],
+      "text": "If a requested structure is visible but too small or off-center, use focus_at on a visible point of that structure in the current render instead of guessing a translation. Use current_screenshot_id as screenshot_id, normalized x,y from the top left and relative zoom (usually 2). If no current screenshot ID is available, capture a new screenshot first. Inspect the result before zooming further."
+    },
+    {
       "id": "view.clipping", "operations": ["set_clipping"],
       "text": "If material in front blocks the target, consider reversible clipping."
     },
@@ -31,7 +35,7 @@
     },
     {
       "id": "intensity.component", "operations": ["inspect.intensity_bands", "inspect.previews", "get_transfer_function", "set_transfer_function_component", "apply_colored_preview", "apply_preview"],
-      "text": "To reveal a structure with the 1D transfer function, start with the intensity sweep when available. If a sweep preview shows the requested structure, use it with the requested color, or white if no color was requested. Only edit components directly if no preview fits or the sweep is unavailable. Honor explicit requests for partial edits or for copying a preview unchanged. Check the live result."
+      "text": "To improve visibility with the 1D transfer function, start with the intensity sweep when available. If a sweep preview shows the requested structure, use it with the requested color, or white if no color was requested. Without a specific target, choose the most informative preview showing distinct, coherent structures. Only edit components directly if no preview fits or the sweep is unavailable. Honor explicit requests for partial edits or for copying a preview unchanged. Check the live result."
     },
     {
       "id": "intensity.distribution", "operations": ["get_histogram_1d"],
@@ -61,13 +65,27 @@
   "decisionGraph": {
     "root": "assistant",
     "nodes": [
-      {"id": "assistant", "kind": "root", "description": "What does the user want to do?", "children": ["visibility"],
-       "ruleIDs": ["state.before_guessing", "view.visibility", "view.transform", "view.clipping", "view.transfer", "view.rendering", "view.editing"]},
+      {"id": "assistant", "kind": "root", "description": "What does the user want to do?", "children": ["no_dataset", "dataset_open"],
+       "ruleIDs": ["state.before_guessing"]},
+      {"id": "no_dataset", "kind": "noDataset", "description": "No dataset is open. Find or import a dataset when the task needs one.",
+       "children": ["import", "catalog"]},
+      {"id": "dataset_open", "kind": "datasetOpen", "description": "A dataset is open. Use the current dataset unless the user wants a different one.",
+       "children": ["visibility", "catalog", "close"],
+       "ruleIDs": ["view.visibility", "view.transform", "view.focus", "view.clipping", "view.transfer", "view.rendering", "view.editing"]},
+      {"id": "import", "kind": "goal", "description": "Create a dataset from local files.", "children": ["import.convert"]},
+      {"id": "import.convert", "kind": "method", "description": "Import or combine user-selected volumes.", "operations": ["import_volume", "fuse_volumes"]},
+      {"id": "catalog", "kind": "goal", "description": "Find a dataset or open a requested dataset.", "children": ["catalog.select"]},
+      {"id": "catalog.select", "kind": "method", "description": "Search the catalog and use the matching dataset ID to open it if requested.",
+       "children": ["catalog.search", "catalog.open"]},
+      {"id": "catalog.search", "kind": "observe", "description": "Find matching datasets.", "operations": ["search_datasets"]},
+      {"id": "catalog.open", "kind": "apply", "description": "Open the selected dataset.", "operations": ["open_dataset"]},
+      {"id": "close", "kind": "goal", "description": "Return to the main menu.", "children": ["close.dataset"]},
+      {"id": "close.dataset", "kind": "method", "description": "Close the current dataset.", "operations": ["close_dataset"]},
       {"id": "visibility", "kind": "goal", "description": "Reveal or emphasize a structure in a loaded volume. Use observations to distinguish causes if the user leaves the method open.",
        "children": ["visibility.transform", "visibility.clipping", "visibility.tf", "visibility.rendering", "visibility.editing"]},
       {"id": "visibility.transform", "kind": "method", "description": "Reframe the target or change the viewing angle. If a named view is uncertain and screenshots are available, show the XYZ bounding box if hidden. Check the pose before a correction and after any rotation. Do not infer anatomical front from the box alone.",
        "methodNames": ["drehe", "rotiere", "verschiebe", "rotate", "translate", "pan"],
-       "operations": ["rotate_view", "set_transform"], "children": ["transform.reference_box", "transform.observe_pose", "transform.verify_pose"]},
+       "operations": ["rotate_view", "set_transform", "focus_at"], "children": ["transform.reference_box", "transform.observe_pose", "transform.verify_pose"]},
       {"id": "visibility.clipping", "kind": "method", "description": "Use reversible clipping when material in front blocks the target and spatial separation can reveal it.",
        "methodNames": ["clippe", "clipping", "clip", "querschnitt", "cutaway"],
        "operations": ["set_clipping"], "children": ["visibility.verify"]},
@@ -107,9 +125,9 @@
   "workflows": [
     {
       "id": "inspect.intensity_bands",
-      "description": "First 1D transfer-function workflow for revealing a requested structure, before editing components. Sweep a temporary RGBA ramp, restore the original curve, then describe candidate images and select a preview and color for the request if one fits. Otherwise return the sweep evidence. If the user stops the sweep, leave the visible curve in place.",
+      "description": "First 1D transfer-function workflow for improving visibility or revealing a requested structure, before editing components. Sweep a temporary RGBA ramp, restore the original curve, then describe candidate images and select a preview and color for the request if one fits. Otherwise return the sweep evidence. If the user stops the sweep, leave the visible curve in place.",
       "steps": [
-        {"kind": "intensityScan", "scan": {"script": "intensity-sweep.gsc", "differenceThreshold": 0.2, "palette": "grayscale", "transitionWidth": 0.06}}
+        {"kind": "script", "script": "intensity-sweep.gsc"}
       ]
     }
   ]

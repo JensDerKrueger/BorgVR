@@ -6,8 +6,8 @@ final class KnowledgeDocumentTests: XCTestCase {
   func testSharedScriptLibraryAndIndependentCopy() throws {
     let data = Data("""
     {"version":1,"rules":[],"workflows":[
-      {"id":"inspect.one","steps":[{"kind":"intensityScan","scan":{"transitionWidth":0.06,"script":"a.gsc"}}]},
-      {"id":"inspect.two","steps":[{"kind":"intensityScan","scan":{"transitionWidth":0.05,"script":"a.gsc"}}]}]}
+      {"id":"inspect.one","steps":[{"kind":"script","script":"a.gsc"}]},
+      {"id":"inspect.two","steps":[{"kind":"script","script":"a.gsc"}]}]}
     """.utf8)
     var doc = try KnowledgeDocument(data: data, bundledScripts: ["a.gsc", "b.gsc"]) { _ in "original" }
     XCTAssertEqual(doc.scripts.map(\.name), ["a.gsc", "b.gsc"])
@@ -33,22 +33,17 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertEqual(reopened.scripts.count, 2)
   }
 
-  func testLegacyInlineScriptDoesNotMaskSharedOriginal() throws {
+  func testLegacyScanIsRejected() {
     let data = Data("""
     {"version":1,"rules":[],"workflows":[
-      {"id":"inspect.one","steps":[{"kind":"intensityScan","scan":{"transitionWidth":0.06,"script":"a.gsc","source":"edit"}}]},
-      {"id":"inspect.two","steps":[{"kind":"intensityScan","scan":{"transitionWidth":0.05,"script":"a.gsc"}}]}]}
+      {"id":"inspect.one","steps":[{"kind":"intensityScan","scan":{"transitionWidth":0.06}}]}]}
     """.utf8)
-    let doc = try KnowledgeDocument(data: data) { _ in "original" }
-    let saved = try KnowledgeDocument(data: doc.data()) { _ in "original" }
-    XCTAssertEqual(saved.scriptReferences["inspect.two"], "a.gsc")
-    XCTAssertEqual(saved.scripts.first { $0.id == saved.scriptReferences["inspect.one"] }?.text, "edit")
+    XCTAssertThrowsError(try KnowledgeDocument(data: data) { _ in "original" })
   }
 
   @MainActor func testScriptDraftRoundTripAndRestore() throws {
     let data = Data("""
-    {"version":1,"rules":[],"workflows":[{"id":"inspect.test","steps":[{"kind":"intensityScan",
-      "scan":{"transitionWidth":0.06,"script":"test.gsc","palette":"grayscale"}}]}]}
+    {"version":1,"rules":[],"workflows":[{"id":"inspect.test","steps":[{"kind":"script","script":"test.gsc"}]}]}
     """.utf8)
     let session = KnowledgeEditorSession { $0 == "test.gsc" ? "original" : nil }
     session.reload(data)
@@ -67,7 +62,26 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertEqual(session.document?.scripts.first?.text, "original")
   }
 
+  @MainActor func testOperationFailureWithoutOpenTimingEntry() throws {
+    let log = KnowledgeCommunication()
+    log.begin(id: UUID(), prompt: "Inspect")
+    let error = NSError(domain: "Preview", code: 17, userInfo: [
+      NSLocalizedDescriptionKey: "Missing preview", "private": "do-not-export"
+    ])
+    log.step("workflow", outcome: "operation_failed", error: error)
+    let entry = try XCTUnwrap(log.runs.last?.entries.last)
+    XCTAssertTrue(entry.failed)
+    XCTAssertEqual(entry.title, "workflow")
+    XCTAssertTrue(entry.response.contains("Preview (17)"))
+    XCTAssertTrue(entry.response.contains("Missing preview"))
+    XCTAssertFalse(entry.response.contains("do-not-export"))
+  }
+
   @MainActor func testCommunicationExport() throws {
+    enum TestError: LocalizedError {
+      case contextChanged
+      var errorDescription: String? { "Dataset changed" }
+    }
     let log = KnowledgeCommunication()
     let id = UUID()
     log.begin(id: id, prompt: "Show bones")
@@ -80,9 +94,17 @@ final class KnowledgeDocumentTests: XCTestCase {
       log.operation("capture_screenshot")
       log.endOperation("observed")
     }
+    log.operation("open_dataset")
+    log.step("open_dataset", outcome: "operation_failed", error: TestError.contextChanged)
     log.finish(id: id)
     let run = try XCTUnwrap(log.runs.first)
+    let failed = try XCTUnwrap(run.entries.last)
+    XCTAssertEqual(failed.title, "open_dataset")
+    XCTAssertTrue(failed.failed)
+    XCTAssertNotNil(failed.duration)
+    XCTAssertTrue(failed.response.contains("operation_failed: TestError.contextChanged\nDataset changed"))
     let text = run.transcript()
+    XCTAssertTrue(text.contains("Status: failed\nResult:\n" + failed.response))
     for value in ["Show bones", "decision", "Qwen", "System\nrules", "Full context", "Model output", "observed",
                   "final_reply", "Model calls: 2", "Duration:", "Total:"] {
       XCTAssertTrue(text.contains(value), value)
@@ -210,6 +232,32 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertTrue(document.rules.isEmpty)
   }
 
+  func testWorkspaceBranchesShareGoalsAndPreserveOlderLayouts() throws {
+    var document = try KnowledgeDocument(data: fixture)
+    XCTAssertEqual(GraphLayout(document: document).headers.count, 4)
+    let root = try XCTUnwrap(document.nodes.firstIndex { $0.id == "root" })
+    document.nodes[root].children.removeAll { $0 == "goal" }
+    try document.addNode(id: "menu", kind: .noDataset, parent: "root")
+    document.nodes[try XCTUnwrap(document.nodes.firstIndex { $0.id == "menu" })].description = "Menu"
+    try document.link("goal", to: "menu")
+    XCTAssertEqual(document.issues(operations: nil).count, 1)
+    try document.addNode(id: "loaded", kind: .datasetOpen, parent: "root")
+    document.nodes[try XCTUnwrap(document.nodes.firstIndex { $0.id == "loaded" })].description = "Dataset"
+    try document.link("goal", to: "loaded")
+    let saved = try KnowledgeDocument(data: document.data())
+    XCTAssertEqual(saved.issues(operations: nil), [])
+    XCTAssertEqual(saved.parents(of: "goal").map(\.id), ["menu", "loaded"])
+    let layout = GraphLayout(document: saved)
+    XCTAssertEqual(layout.headers.count, 5)
+    XCTAssertEqual(layout.centers["menu"]?.y, layout.centers["loaded"]?.y)
+    let menu = try XCTUnwrap(layout.centers["menu"])
+    let loaded = try XCTUnwrap(layout.centers["loaded"])
+    XCTAssertEqual(layout.centers["goal"]?.x, (menu.x + loaded.x) / 2)
+    XCTAssertEqual(KnowledgeStatus.Workspace.noDataset.nodeKind, .noDataset)
+    XCTAssertEqual(KnowledgeStatus.Workspace.loading("A").nodeKind, .datasetOpen)
+    XCTAssertEqual(KnowledgeStatus.Workspace.rendering("A").nodeKind, .datasetOpen)
+  }
+
   func testLayoutDrawsSharedNodeOnlyOnce() throws {
     let document = try KnowledgeDocument(data: fixture)
     let layout = GraphLayout(document: document)
@@ -217,9 +265,54 @@ final class KnowledgeDocumentTests: XCTestCase {
     let parent = try XCTUnwrap(layout.centers["left"])
     let otherParent = try XCTUnwrap(layout.centers["right"])
     let child = try XCTUnwrap(layout.centers["check"])
-    XCTAssertEqual(parent.x, otherParent.x)
-    XCTAssertGreaterThan(abs(parent.y - otherParent.y), GraphLayout.nodeSize.height)
-    XCTAssertGreaterThan(child.x - parent.x, GraphLayout.nodeSize.width)
+    XCTAssertEqual(parent.y, otherParent.y)
+    XCTAssertGreaterThan(otherParent.x - parent.x, GraphLayout.nodeSize.width)
+    XCTAssertGreaterThan(child.y - parent.y, GraphLayout.nodeSize.height)
+    XCTAssertEqual(child.x, (parent.x + otherParent.x) / 2)
+  }
+
+  func testTopDownLayoutGroupsSiblingsAndCentersParents() throws {
+    var document = try KnowledgeDocument(data: fixture)
+    document.removeNode("check")
+    for (name, parent) in [("a", "left"), ("c", "right"), ("b", "left"), ("d", "right")] {
+      try document.addNode(id: name, kind: .observe, parent: parent)
+    }
+    let layout = GraphLayout(document: document)
+    let x = try ["a", "b", "c", "d"].map { try XCTUnwrap(layout.centers[$0]).x }
+    XCTAssertGreaterThan(x[1] - x[0], GraphLayout.nodeSize.width)
+    XCTAssertEqual(x[1] - x[0], x[3] - x[2])
+    XCTAssertGreaterThan(x[2] - x[1], x[1] - x[0])
+    XCTAssertEqual(layout.centers["left"]?.x, (x[0] + x[1]) / 2)
+    XCTAssertEqual(layout.centers["right"]?.x, (x[2] + x[3]) / 2)
+    for node in document.nodes {
+      let center = try XCTUnwrap(layout.centers[node.id])
+      for id in node.children {
+        let child = try XCTUnwrap(layout.centers[id])
+        XCTAssertGreaterThan(child.y - center.y, GraphLayout.nodeSize.height)
+      }
+    }
+  }
+
+  func testSharedVerificationDoesNotCrossAdjacentBranch() throws {
+    var document = try KnowledgeDocument(data: fixture)
+    try document.addNode(id: "read", kind: .observe, parent: "right")
+    for id in ["third", "fourth"] {
+      try document.addNode(id: id, kind: .method, parent: "goal")
+      try document.link("check", to: id)
+    }
+    let layout = GraphLayout(document: document)
+    let read = try XCTUnwrap(layout.centers["read"])
+    let shared = try XCTUnwrap(layout.centers["check"])
+    let left = try XCTUnwrap(layout.centers["left"])
+    let right = try XCTUnwrap(layout.centers["right"])
+    XCTAssertLessThan(read.x, shared.x)
+    XCTAssertLessThan(right.x, left.x)
+    XCTAssertEqual(read.x, right.x)
+    let expanded = layout.expanded(toHeight: layout.size.height * 2)
+    XCTAssertEqual(expanded.centers["check"]?.x, shared.x)
+    XCTAssertEqual(expanded.centers["check"]?.y, shared.y * 2)
+    XCTAssertLessThan(expanded.portX(at: shared, toward: right, neighbours: ["left", "right"]),
+                      expanded.portX(at: shared, toward: left, neighbours: ["left", "right"]))
   }
 
   func testRequestStateControlsGraphHighlight() {

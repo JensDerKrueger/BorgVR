@@ -72,9 +72,12 @@ def read_inventory(root=ROOT):
     if recorded & local or not set.union(*settings.values()) <= recorded | local:
         raise ValueError("A registered setting has no unambiguous GSC recording policy")
     bundle = json.loads(read("BorgVRAssistant/Resources/assistant-knowledge.json"))
-    core = read("BorgVRAssistant/Sources/BorgVRAssistantCore.swift")
+    core = "\n".join(read(f"BorgVRAssistant/Sources/{file}.swift")
+                     for file in ("BorgVRAssistantCore", "AssistantPreviewTools"))
     internal = {row["id"] for row in bundle["workflows"]}
     internal.update(re.findall(r'\[\s*"name"\s*:\s*"([a-z_.]+)"\s*,\s*"description"\s*:', core))
+    constants = dict(re.findall(r'static let (\w+) = "([a-z_.]+)"', core))
+    internal.update(constants[key] for key in re.findall(r'"name": AssistantKnowledge\.(\w+)', core))
     return {"symbols": symbols, "mcp": mcp, "agent": agent, "local_client": local_client,
             "internal_agent": internal, "gsc": gsc,
             "settings": settings, "recorded_settings": recorded, "local_settings": local}

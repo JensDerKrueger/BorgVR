@@ -13,7 +13,6 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
 
   private let session: ScreenBorgVRSession
   var commandExecutor: (any BorgVRCommandExecuting)? { session }
-  var viewportAspectRatio: Float { session.visualizationState.viewportAspectRatio }
   private let datasetListProvider: DatasetListProvider
   private let datasetOpener: DatasetOpener
   private let datasetCloser: DatasetCloser
@@ -201,6 +200,10 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
 
   func setBoundingBox(visible: Bool) throws {
     try session.perform(.setBoundingBox(visible), source: .mcp)
+  }
+
+  func focus(on point: SIMD3<Float>, zoom: Float) throws -> Bool {
+    try session.focus(on: point, zoom: zoom, source: .mcp)
   }
 
   func setTransform(

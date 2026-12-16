@@ -3,6 +3,7 @@ import BorgVRTF2D
 import Foundation
 import Combine
 import CryptoKit
+import os
 import simd
 
 /// Supplied by the host app, never by the model. A lease holds the renderer/import gate.
@@ -59,6 +60,8 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   private var importCancellation: BorgVRVolumeConversionCancellationToken?
   private var supportingFileReply: CheckedContinuation<URL?, Never>?
   private let origin = BorgVRCommandSource.controller(UUID().uuidString)
+  private let commandRevision = OSAllocatedUnfairLock(initialState: UInt64(0))
+  private var commandObservation: AnyCancellable?
   private var searchResults: [String: Date] = [:]
   private var assistantExportID: UUID?
   private var deletionPreview: (value: VoiceAgentAnnotationDeletion, context: VoiceAgentContext, digest: Data, expires: Date)?
@@ -83,6 +86,9 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     self.contextProvider = context
     self.readinessProvider = isReady
     self.beginImport = beginImport
+    self.commandObservation = service.commandExecutor?.commandEvents.sink { @Sendable [origin, commandRevision] event in
+      if event.source == origin { commandRevision.withLock { $0 &+= 1 } }
+    }
   }
 
   var applicationDatasetContext: VoiceAgentContext? { contextProvider() }
@@ -178,39 +184,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     return VoiceAgentPolicy.compactResult(object, tool: "get_application_state")
   }
 
-  func sweepView() -> AssistantSweepView? {
-    #if os(macOS) || os(iOS)
-    guard let screen = service as? BorgVRScreenCommandService, let context = applicationDatasetContext else { return nil }
-    var state = service.applicationState()
-    // The sweep only replaces one TF. Other active channels or shared voxel edits can change its images.
-    guard state.rendererReady, state.transferFunctionCount == 1, state.volumeEditing?.shared != true,
-          state.volumeEditing?.isUpdatingBricks != true else { return nil }
-    let rotation = state.transform.rotation
-    let translation = state.transform.translation
-    guard rotation.count == 4, translation.count == 3,
-          rotation.allSatisfy(\.isFinite), translation.allSatisfy(\.isFinite) else { return nil }
-    struct Signature: Encodable {
-      let state: BorgVRMCPApplicationState
-      let aspectRatio: Float
-      let editStateID: UUID?
-      let editRevision: UInt64?
-    }
-    state.transform.rotation = []
-    state.transform.translation = []
-    state.completedFrame = 0
-    state.volumeEditing = nil
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    guard let signature = try? encoder.encode(Signature(state: state, aspectRatio: screen.viewportAspectRatio,
-      editStateID: context.editStateID, editRevision: service.volumeEditing.editRevision)) else { return nil }
-    return AssistantSweepView(opening: context.openingID, rotation: .init(rotation), translation: .init(translation),
-                              renderSignature: signature)
-    #else
-    return nil
-    #endif
-  }
-
-  func captureSweepPreview(maxWidth: Int, previous: (any AssistantPreviewFrame)?) async throws -> (any AssistantPreviewFrame)? {
+  func capturePreviewFrame(maxWidth: Int, previous: (any AssistantPreviewFrame)?) async throws -> (any AssistantPreviewFrame)? {
     let reference = (previous as? BorgVRVoicePreview)?.image.frame
     let frame: RenderPreviewFrame?
     #if os(visionOS)
@@ -221,12 +195,40 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     return frame.map { BorgVRVoicePreview(image: .raw($0)) }
   }
 
-  func decodeSweepPreview(_ png: Data) -> (any AssistantPreviewFrame)? {
+  func decodePreviewFrame(_ png: Data) -> (any AssistantPreviewFrame)? {
     RenderPreviewImage.decodePNG(png).map { BorgVRVoicePreview(image: $0) }
   }
 
   func executeTool(name: String, arguments: [String: Any], validateContext: @escaping () throws -> Void) async throws -> [String: Any] {
     try validateContext()
+    let before = commandRevision.withLock { $0 }
+    do {
+      return try await dispatchTool(name: name, arguments: arguments, validateContext: validateContext)
+    } catch {
+      // Only explicit input/precondition failures are rejections. An error after a
+      // command began or committed (e.g. during readback) cannot certify a no-op.
+      guard commandRevision.withLock({ $0 }) == before else { throw error }
+      let code: String
+      switch error {
+        case BorgVRSessionCommandError.invalidClipping: code = "invalid_clipping"
+        case BorgVRSessionCommandError.invalidAnnotation: code = "invalid_annotation"
+        case is BorgVRSessionCommandError, BorgVRMCPCommandError.invalidArgument,
+             BorgVRVolumeEditingCommandError.invalidArgument: code = "invalid_arguments"
+        case BorgVRMCPCommandError.unsupported: code = "unsupported"
+        case BorgVRMCPCommandError.noDataset, BorgVRMCPCommandError.rendererUnavailable,
+             BorgVRMCPCommandError.screenshotUnavailable, BorgVRMCPCommandError.isoSurfaceUnavailable,
+             BorgVRVolumeEditingCommandError.unavailable, BorgVRVolumeEditingCommandError.busy,
+             BorgVRVolumeEditingCommandError.unknownExport: code = "unavailable"
+        default: throw error
+      }
+      try Task.checkCancellation()
+      try validateContext()
+      return ["structuredContent": ["ok": false, "not_applied": true, "code": code,
+                                    "error": error.localizedDescription]]
+    }
+  }
+
+  private func dispatchTool(name: String, arguments: [String: Any], validateContext: @escaping () throws -> Void) async throws -> [String: Any] {
     if VoiceAgentPolicy.pagedReads[name] != nil {
       var query = arguments
       let offset = query.removeValue(forKey: "offset") as? Int ?? 0
@@ -427,18 +429,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
         return annotationRejection("The points do not form a nondegenerate measurement. Area points must be coplanar and volume points non-coplanar; no change was applied.")
       }
     }
-    let result: [String: Any]
-    do {
-      result = try await BorgVRCommandExecutionContext.$originOverride.withValue(origin) {
-        try await router.callTool(name: name, arguments: arguments, validateContext: validateContext)
-      }
-    } catch BorgVRSessionCommandError.invalidClipping where name == "set_clipping" {
-      // This validation rejects the command before changing any clipping state.
-      return ["structuredContent": ["ok": false, "not_applied": true, "code": "invalid_clipping",
-        "error": "Clipping bounds were not changed. Each minimum must be less than or equal to its maximum, and all bounds must be between zero and one."]]
-    } catch BorgVRSessionCommandError.invalidAnnotation where ["upsert_sphere_marker", "upsert_stroke_marker", "upsert_measurement"].contains(name) {
-      return annotationRejection("The annotation failed validation before being applied. Check coordinates, radius, colors and geometry.")
-    }
+    let result = try await callMCP(name, arguments, validateContext: validateContext)
     if name == "upsert_measurement", let content = result["structuredContent"] as? [String: Any],
        let rawID = content["id"] as? String, let id = UUID(uuidString: rawID),
        let state = service.listMeasurements().first(where: { $0.id == id }) {

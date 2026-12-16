@@ -140,6 +140,11 @@ final class VoiceAgentSpeech: ObservableObject {
   }
 
   func cancel() {
+    cancelInput()
+    stopSpeaking()
+  }
+
+  func cancelInput() {
     generation = UUID()
     delivered = true
     stopInput()
@@ -149,7 +154,6 @@ final class VoiceAgentSpeech: ObservableObject {
     recognition = nil
     recognizer = nil
     request = nil
-    stopSpeaking()
   }
 
   static func utterance(_ text: String, rateMultiplier: Double) -> AVSpeechUtterance {

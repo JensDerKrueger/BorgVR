@@ -53,6 +53,8 @@
 "Unsaved draft" = "Borrador sin guardar";
 "Live" = "En directo";
 "No dataset open" = "No hay ningún conjunto de datos abierto";
+"Dataset open" = "Conjunto de datos abierto";
+"Connect both dataset states to the root, or connect goals directly." = "Conecta ambos estados del conjunto de datos a la raíz o conecta los objetivos directamente.";
 "Loading dataset" = "Cargando conjunto de datos";
 "Rendering" = "Renderizado";
 "No active request" = "No hay ninguna solicitud activa";
@@ -71,7 +73,6 @@
 "Checking reply" = "Comprobando la respuesta";
 "Capturing initial view" = "Capturando la vista inicial";
 "Capturing result" = "Capturando el resultado";
-"Scanning intensities" = "Explorando intensidades";
 "Analyzing previews" = "Analizando vistas previas";
 "Selecting preview" = "Seleccionando vista previa";
 "Last operation" = "Última operación:";

@@ -1,0 +1,355 @@
+import BorgVRRenderTiming
+import Foundation
+
+struct AssistantPreviewDescription {
+  let id: String
+  let description: String
+}
+
+struct AssistantPreviewDescriptionContext {
+  let dataset: [String: Any]
+  let previewCount: Int
+  let firstPreviewIndex: Int
+  let previousDescription: String?
+  let instructions: String
+}
+
+struct AssistantPreviewSelection: Decodable {
+  let previewID: String?
+  let rgb: [Double]?
+
+  private enum CodingKeys: String, CodingKey {
+    case previewID = "preview_id"
+    case rgb
+  }
+}
+
+@MainActor
+protocol AssistantPreviewModel: AssistantDecisionModel {
+  func describePreviews(_ images: [(id: String, png: Data)], context: AssistantPreviewDescriptionContext) async throws -> [String]
+  func selectPreview(request: String, instructions: String, descriptions: [AssistantPreviewDescription]) async throws -> AssistantPreviewSelection
+}
+
+@MainActor
+public protocol AssistantPreviewFrame {
+  var width: Int { get }
+  var height: Int { get }
+  var coverage: Int { get }
+  var isRaw: Bool { get }
+  func png() throws -> Data
+  func compare(to next: any AssistantPreviewFrame, color: Bool, useGPU: Bool, verify: Bool) async throws -> AssistantPreviewDelta
+}
+
+public struct AssistantPreviewDelta {
+  public let fraction: Double
+  public let usedGPU: Bool
+  public let matchedReference: Bool?
+
+  public init(fraction: Double, usedGPU: Bool, matchedReference: Bool?) {
+    self.fraction = fraction
+    self.usedGPU = usedGPU
+    self.matchedReference = matchedReference
+  }
+}
+
+@MainActor
+protocol AssistantImagingWorkspace: AnyObject {
+  func capturePreviewFrame(maxWidth: Int, previous: (any AssistantPreviewFrame)?, at version: AssistantEvidenceVersion) async throws
+    -> (any AssistantPreviewFrame)?
+  func decodePreviewFrame(_ png: Data) -> (any AssistantPreviewFrame)?
+}
+
+extension AssistantImagingWorkspace {
+  func capturePreviewFrame(maxWidth: Int, previous: (any AssistantPreviewFrame)?, at version: AssistantEvidenceVersion) async throws
+    -> (any AssistantPreviewFrame)? { nil }
+}
+
+@MainActor
+final class AssistantScriptTiming {
+  enum Phase { case historyAppend, historySave, rawCapture, previewSelection }
+
+  private enum ComparisonMode: String { case metal, cpu, verify }
+  static let local = TaskLocal<AssistantScriptTiming?>(wrappedValue: nil)
+  static var current: AssistantScriptTiming? { local.get() }
+  let render = RenderOperationTiming()
+  private let started = ContinuousClock.now
+  private var durations: [Phase: Duration] = [:]
+  private var historySaves = 0
+  private var metalPairs = 0
+  private var cpuPairs = 0
+  private var verifiedPairs = 0
+  private var mismatches = 0
+  private let comparisonMode: ComparisonMode = {
+    #if DEBUG
+    if let override = UserDefaults.standard.string(forKey: "assistant.scriptComparison"),
+       let mode = ComparisonMode(rawValue: override) { return mode }
+    #endif
+    return .metal
+  }()
+  var prefersRawCapture: Bool {
+    #if DEBUG
+    if UserDefaults.standard.string(forKey: "assistant.scriptCapture") == "png" { return false }
+    #endif
+    return comparisonMode != .cpu
+  }
+  var captures = 0
+  var rawFrames = 0
+  var encodedPreviews = 0
+
+  func record(_ phase: Phase, duration: Duration) {
+    durations[phase, default: .zero] += duration
+    if phase == .historySave { historySaves += 1 }
+  }
+
+  static func measure<T>(_ phase: Phase, _ body: () throws -> T) rethrows -> T {
+    guard let timing = current else { return try body() }
+    let start = ContinuousClock.now
+    defer { timing.record(phase, duration: start.duration(to: .now)) }
+    return try body()
+  }
+
+  static func difference(_ before: any AssistantPreviewFrame, _ after: any AssistantPreviewFrame, color: Bool) async throws -> Double {
+    try Task.checkCancellation()
+    guard before.width == after.width, before.height == after.height else { return 0 }
+    let timing = current
+    let mode = timing?.comparisonMode ?? .metal
+    let delta = try await before.compare(to: after, color: color, useGPU: mode != .cpu, verify: mode == .verify)
+    try Task.checkCancellation()
+    if delta.usedGPU { timing?.metalPairs += 1 } else { timing?.cpuPairs += 1 }
+    if let matched = delta.matchedReference {
+      timing?.verifiedPairs += 1
+      if !matched { timing?.mismatches += 1 }
+    }
+    return delta.fraction
+  }
+
+  func summary(channel: Int, completed: Bool) -> String {
+    let total = started.duration(to: .now)
+    let measured = durations.values.reduce(.zero, +) + render.totalMeasured
+    func milliseconds(_ duration: Duration) -> Int {
+      let (seconds, attoseconds) = duration.components
+      return Int((Double(seconds) * 1_000 + Double(attoseconds) / 1e15).rounded())
+    }
+    func ms(_ phase: Phase) -> Int { milliseconds(durations[phase, default: .zero]) }
+    func renderMS(_ phase: RenderOperationTiming.Phase) -> Int { milliseconds(render[phase]) }
+    let history = durations[.historyAppend, default: .zero] + durations[.historySave, default: .zero]
+    let imagePhases: [RenderOperationTiming.Phase] = [.pngEncode, .pngWrite, .positions, .pngRead, .pngDecode, .previewCompare]
+    let image = imagePhases.reduce(durations[.previewSelection, default: .zero]) { $0 + render[$1] }
+    return "channel=\(channel) completed=\(completed) captures=\(captures) screenshot_waits=\(render.completedScreenshotWaits) total_ms=\(milliseconds(total)) " +
+      "frame_wait_ms=\(renderMS(.frameWait)) paging_ms=\(renderMS(.paging)) image_processing_ms=\(milliseconds(image)) " +
+      "history_ms=\(milliseconds(history)) history_save_ms=\(ms(.historySave)) history_saves=\(historySaves) " +
+      "other_ms=\(milliseconds(total - measured)) " +
+      "png_encode_ms=\(renderMS(.pngEncode)) png_write_ms=\(renderMS(.pngWrite)) position_copy_ms=\(renderMS(.positions)) " +
+      "png_read_ms=\(renderMS(.pngRead)) preview_decode_ms=\(renderMS(.pngDecode)) preview_compare_ms=\(renderMS(.previewCompare)) " +
+      "preview_selection_ms=\(ms(.previewSelection)) comparison_mode=\(comparisonMode.rawValue) " +
+      "metal_pairs=\(metalPairs) cpu_pairs=\(cpuPairs) verified_pairs=\(verifiedPairs) mismatches=\(mismatches) " +
+      "verification_ms=\(renderMS(.referenceCompare)) raw_capture_ms=\(ms(.rawCapture)) raw_frames=\(rawFrames) preview_pngs=\(encodedPreviews)"
+  }
+}
+
+extension AssistantKnowledge {
+  static let coloredPreviewTool = "apply_colored_preview"
+  static let previewWriteTools: Set<String> = ["apply_preview", coloredPreviewTool]
+
+}
+
+@MainActor
+final class AssistantPreviewTools {
+  struct Candidate {
+    let id: String
+    let opacity: GSCRamp
+    let channel: Int
+    let palette: String
+    let png: Data
+  }
+
+  // A handle refers only to the current script's published output.
+  private(set) var candidates: [Candidate] = []
+  private var previewVersion: AssistantEvidenceVersion?
+  private var deliveredPreviews: Set<String> = []
+
+  func publish(_ items: [Candidate], at version: AssistantEvidenceVersion, direct: Bool)
+    -> [(id: String, png: Data)] {
+    candidates = items
+    previewVersion = version
+    deliveredPreviews.removeAll()
+    return direct ? items.prefix(Self.previewPageSize).map { ($0.id, $0.png) } : []
+  }
+
+  func provided(_ id: String) { deliveredPreviews.insert(id) }
+  func provided(_ offer: Offer) { deliveredPreviews.formUnion(offer.attached) }
+
+  struct Offer {
+    var tools: [[String: Any]] = []
+    var unavailable: Set<String> = []
+    var evidence: [String: Any]?
+    var attached: Set<String> = []
+  }
+
+  func offer(at version: AssistantEvidenceVersion, attached: Set<String>, direct: Bool) -> Offer {
+    let eligible = previewVersion == version ? Set(candidates.map(\.id)) : []
+    let delivered = deliveredPreviews.intersection(eligible)
+    var offer = Offer(tools: [Self.applyPreviewTool, Self.applyColoredPreviewTool],
+                      attached: eligible.intersection(attached))
+    if direct {
+      let unseen = remainingPreviews(at: version, excluding: attached)
+      offer.tools.append(Self.nextPreviewsTool)
+      if unseen.isEmpty { offer.unavailable.insert("inspect.previews") }
+      if !eligible.isEmpty {
+        offer.evidence = ["previously_provided_ids": delivered.sorted(), "unseen_ids": unseen,
+                          "status": unseen.isEmpty ? "no_unseen_previews_remain" : "more_previews_available"]
+      }
+    }
+    if eligible.isDisjoint(with: delivered.union(attached)) {
+      offer.unavailable.formUnion(AssistantKnowledge.previewWriteTools)
+    }
+    return offer
+  }
+
+  func clear() {
+    candidates.removeAll()
+    deliveredPreviews.removeAll()
+    previewVersion = nil
+  }
+
+  private func remainingPreviews(at version: AssistantEvidenceVersion, excluding attached: Set<String> = []) -> [String] {
+    guard previewVersion == version else { return [] }
+    return candidates.map(\.id).filter { !deliveredPreviews.contains($0) && !attached.contains($0) }
+  }
+
+  // Only for inspect.previews; the script sets the batch size for describe.
+  static let previewPageSize = 5
+
+  func page(preferred: [String] = [], at version: AssistantEvidenceVersion) throws -> [(id: String, png: Data)] {
+    let remaining = remainingPreviews(at: version)
+    guard !remaining.isEmpty else { return [] }
+    let unseen = Set(remaining)
+    var chosen: [String] = []
+    for id in preferred + remaining where unseen.contains(id) && !chosen.contains(id) {
+      chosen.append(id)
+      if chosen.count == Self.previewPageSize { break }
+    }
+    return try images(chosen, at: version)
+  }
+
+  private func images(_ ids: [String], at version: AssistantEvidenceVersion) throws -> [(id: String, png: Data)] {
+    guard previewVersion == version else { throw VoiceAgentError.contextChanged }
+    return try ids.map { id in
+      guard let candidate = candidates.first(where: { $0.id == id }) else { throw VoiceAgentError.contextChanged }
+      return (id, candidate.png)
+    }
+  }
+
+  struct Match: Equatable {
+    let id: String
+    let alreadyActive: Bool
+  }
+
+  struct Write {
+    let id: String
+    let modelArguments: [String: Any]
+    let colored: Bool
+    let commandArguments: [String: Any]
+    var operation: String { "set_transfer_function" }
+    var receiptOperation: String { colored ? AssistantKnowledge.coloredPreviewTool : operation }
+
+    func receipt(unchanged: Bool) -> String {
+      if colored {
+        return unchanged
+          ? "The selected alpha ramp and RGB tint are already active. No settings changed. Verify the live render if it has not been checked."
+          : "Applied the alpha ramp from \(id) and ramped to the requested RGB. The source image did not show this new color; verify the live render before claiming success."
+      }
+      return unchanged
+        ? "The current RGB and alpha already match the selected preview \(id). No settings changed."
+        : "Applied the intensity settings represented by \(id) exactly, including RGB and alpha. This receipt confirms the settings, not that the whole request was met."
+    }
+  }
+
+  func prepareWrite(_ name: String, arguments: [String: Any], at version: AssistantEvidenceVersion,
+                    workspace: any AssistantWorkspace) async throws -> Write {
+    guard let id = arguments["id"] as? String, let candidate = candidates.first(where: { $0.id == id }),
+          previewVersion == version, deliveredPreviews.contains(id) else { throw VoiceAgentError.protocolViolation }
+    let colored = name == AssistantKnowledge.coloredPreviewTool
+    let tint: SIMD3<UInt8>?
+    if colored {
+      guard let rgb = arguments["rgb"] as? [Double], rgb.count == 3, rgb.allSatisfy({ (0...1).contains($0) }) else { throw VoiceAgentError.protocolViolation }
+      let bytes = rgb.map { UInt8(($0 * 255).rounded()) }
+      tint = SIMD3(bytes[0], bytes[1], bytes[2])
+    } else { tint = nil }
+    let table = try await workspace.execute("get_transfer_function", arguments: ["channel": candidate.channel], at: version)
+    let tf = table["structuredContent"] as? [String: Any] ?? [:]
+    guard let count = tf["originalSampleCount"] as? Int ?? (tf["samples"] as? [[Int]])?.count,
+          (2...65536).contains(count) else { throw VoiceAgentError.commandFailed }
+    let samples = candidate.opacity.samples(count: count, rainbow: candidate.palette == "rainbow", tint: tint)
+      .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
+    return Write(id: id, modelArguments: arguments, colored: colored,
+                 commandArguments: ["channel": candidate.channel, "samples": samples])
+  }
+
+  static func addContext(to context: inout [String: Any], match matchingPreview: Match?, verifiesVisually: Bool) {
+    if let matchingPreview {
+      context[verifiesVisually ? "applied_preview" : "matching_preview"] = matchingPreview.id
+      if matchingPreview.alreadyActive { context["matching_preview_already_active"] = true }
+    }
+  }
+
+  static func instructions(for names: Set<String>, match matchingPreview: Match?, verifiesVisually: Bool) -> [String] {
+    var notes: [String] = []
+    let matchingPreviewAlreadyActive = !verifiesVisually && matchingPreview?.alreadyActive == true
+    if names.contains(AssistantKnowledge.coloredPreviewTool) { notes.append(Self.previewApplicationInstructions) }
+    if matchingPreviewAlreadyActive {
+      notes.append("The selected preview already matched the live RGBA before apply_preview. The matching view was already active, so no transfer function was written by this operation. Treat the preview goal as met. Finish or advance and say the matching view was already active; do not claim that you adjusted the transfer function or run another check for this outcome.")
+    } else if matchingPreview != nil && !verifiesVisually {
+      notes.append("The current RGBA curve matches the preview selected for this goal. That image already establishes the preview's appearance. Finish or advance without another screenshot or adjustment for the same outcome.")
+    }
+    return notes
+  }
+
+  private static let nextPreviewsTool: [String: Any] = [
+    "name": "inspect.previews", "description": "Attach the next up to \(previewPageSize) unseen internal previews. Call with {} to advance; optional ids prioritize specific unseen previews. Old or unknown IDs do not change which previews are eligible. The user cannot see these images.",
+    "inputSchema": ["type": "object", "additionalProperties": false,
+                    "properties": ["ids": ["type": "array", "minItems": 1, "maxItems": previewPageSize, "items": ["type": "string"]]]],
+  ]
+
+  private static let applyPreviewTool: [String: Any] = [
+    "name": "apply_preview", "description": "Copy an inspected preview's RGB and opacity exactly.",
+    "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id"],
+                    "properties": ["id": ["type": "string"]]],
+  ]
+
+  private static let applyColoredPreviewTool: [String: Any] = [
+    "name": AssistantKnowledge.coloredPreviewTool,
+    "description": "Keep the preview's alpha ramp and ramp RGB from zero to the supplied color. Replaces all four components.",
+    "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id", "rgb"], "properties": [
+      "id": ["type": "string"],
+      "rgb": ["type": "array", "minItems": 3, "maxItems": 3,
+              "items": ["type": "number", "minimum": 0, "maximum": 1]],
+    ]] as [String: Any],
+  ]
+
+  private static let previewApplicationInstructions = """
+  A colored preview keeps the selected alpha ramp and ramps RGB to the chosen color. Verify the tint on the live render, not on the source image.
+  """
+}
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of
+ Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+ the Software, and to permit persons to whom the Software is furnished to do so,
+ subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */

@@ -20,11 +20,15 @@ public struct KnowledgeOperations {
 }
 
 enum NodeKind: String, CaseIterable {
-  case root, goal, method, observe, apply, verify
+  case root, noDataset, datasetOpen, goal, method, observe, apply, verify
+
+  var isWorkspace: Bool { self == .noDataset || self == .datasetOpen }
 
   var title: String {
     switch self {
       case .root: ke("Root")
+      case .noDataset: ke("No dataset open")
+      case .datasetOpen: ke("Dataset open")
       case .goal: ke("Goal")
       case .method: ke("Method")
       case .observe: ke("Observe")
@@ -33,26 +37,29 @@ enum NodeKind: String, CaseIterable {
     }
   }
 
-  var column: Int {
+  var level: Int {
     switch self {
       case .root: 0
-      case .goal: 1
-      case .method: 2
-      case .observe, .apply, .verify: 3
+      case .noDataset, .datasetOpen: 1
+      case .goal: 2
+      case .method: 3
+      case .observe, .apply, .verify: 4
     }
   }
 
   var childKinds: [Self] {
     switch self {
-      case .root: [.goal]
+      case .root: [.noDataset, .datasetOpen, .goal]
+      case .noDataset, .datasetOpen: [.goal]
       case .goal: [.method]
       case .method: [.observe, .apply, .verify]
       default: []
     }
   }
 
-  var acceptsRules: Bool { self == .root || column == 3 }
-  var acceptsOperations: Bool { column >= 2 }
+  var isStep: Bool { self == .observe || self == .apply || self == .verify }
+  var acceptsRules: Bool { self == .root || isWorkspace || isStep }
+  var acceptsOperations: Bool { self == .method || isStep }
 }
 
 struct KnowledgeNode: Identifiable {
@@ -136,34 +143,21 @@ struct KnowledgeDocument {
     guard package["scripts"] == nil || package["scripts"] is [String: String] else {
       throw KnowledgeDocumentError.invalidFile
     }
-    var sources = package["scripts"] as? [String: String] ?? [:]
+    let sources = package["scripts"] as? [String: String] ?? [:]
     var names = Set(bundledScripts).union(sources.keys)
-    var legacy: [(id: String, name: String, source: String)] = []
     for workflow in workflows {
-      guard let id = workflow["id"] as? String, let steps = workflow["steps"] as? [[String: Any]],
-            let scan = steps.first(where: { $0["kind"] as? String == "intensityScan" })?["scan"] as? [String: Any],
-            scan["transitionWidth"] is NSNumber else { continue }
-      let name = scan["script"] as? String ?? "intensity-sweep.gsc"
-      guard scriptReferences[id] == nil else { throw KnowledgeDocumentError.duplicateID }
-      names.insert(name)
-      scriptReferences[id] = name
-      if let source = scan["source"] as? String {
-        guard sources[name] == nil else { throw KnowledgeDocumentError.invalidFile }
-        legacy.append((id, name, source))
+      guard let id = workflow["id"] as? String, let steps = workflow["steps"] as? [[String: Any]] else {
+        throw KnowledgeDocumentError.invalidFile
       }
-    }
-    // Older drafts stored the code on the step. Never overwrite another step's asset.
-    for entry in legacy {
-      var name = entry.name
-      if scriptReferences.values.filter({ $0 == name }).count > 1 {
-        var index = 1
-        repeat {
-          name = "imported-\(index).gsc"
-          index += 1
-        } while !names.insert(name).inserted
-        scriptReferences[entry.id] = name
+      for step in steps {
+        if step["kind"] as? String == "screenshot" { continue }
+        guard step["kind"] as? String == "script", let name = step["script"] as? String else {
+          throw KnowledgeDocumentError.invalidFile
+        }
+        guard scriptReferences[id] == nil else { throw KnowledgeDocumentError.duplicateID }
+        names.insert(name)
+        scriptReferences[id] = name
       }
-      sources[name] = entry.source
     }
     scripts = names.sorted().map { .init(name: $0, original: loadScript($0), source: sources[$0]) }
     rules = try ruleFields.map { fields in
@@ -238,11 +232,8 @@ struct KnowledgeDocument {
       for i in workflows.indices {
         guard let id = workflows[i]["id"] as? String, let name = scriptReferences[id],
               var steps = workflows[i]["steps"] as? [[String: Any]],
-              let index = steps.firstIndex(where: { $0["kind"] as? String == "intensityScan" }),
-              var scan = steps[index]["scan"] as? [String: Any] else { continue }
-        scan["source"] = nil
-        scan["script"] = name
-        steps[index]["scan"] = scan
+              let index = steps.firstIndex(where: { $0["kind"] as? String == "script" }) else { continue }
+        steps[index]["script"] = name
         workflows[i]["steps"] = steps
       }
       result["workflows"] = workflows
@@ -334,6 +325,10 @@ struct KnowledgeDocument {
     guard let rootID else { return result }
     if !(3...64).contains(nodes.count) { result.append(ke("A graph must contain between 3 and 64 nodes.")) }
     if node(rootID)?.kind != .root { result.append(ke("The graph has no valid root.")) }
+    let branches = node(rootID)?.children.compactMap { node($0)?.kind } ?? []
+    if branches.contains(where: \.isWorkspace) && (branches.count != 2 || Set(branches) != [.noDataset, .datasetOpen]) {
+      result.append(ke("Connect both dataset states to the root, or connect goals directly."))
+    }
     var visited: Set<String> = [], pending = [rootID]
     while let id = pending.popLast() {
       if visited.insert(id).inserted { pending += node(id)?.children ?? [] }
@@ -346,11 +341,11 @@ struct KnowledgeDocument {
       if value.children.contains(where: { id in node(id).map { !value.kind.childKinds.contains($0.kind) } ?? true }) ||
          Set(value.children).count != value.children.count { add("A child connection is invalid or duplicated.") }
       if value.kind == .method && parents(of: value.id).count != 1 { add("A method must belong to exactly one goal.") }
-      if (value.kind == .root || value.kind == .goal) && value.children.isEmpty { add("This node requires at least one child.") }
+      if !value.kind.acceptsOperations && value.children.isEmpty { add("This node requires at least one child.") }
       if value.kind == .method && value.operations.isEmpty && !value.children.contains(where: { node($0)?.kind == .apply }) {
         add("A method requires a change operation or an Apply step.")
       }
-      if value.kind.column == 3 && value.operations.isEmpty { add("This step requires at least one operation.") }
+      if value.kind.isStep && value.operations.isEmpty { add("This step requires at least one operation.") }
       if (!value.kind.acceptsOperations && !value.operations.isEmpty) || value.operations.count > 16 ||
           Set(value.operations).count != value.operations.count { add("The operation list is invalid for this node.") }
       if let known {
