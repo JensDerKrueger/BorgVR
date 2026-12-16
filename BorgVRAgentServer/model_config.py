@@ -6,7 +6,15 @@ import re
 
 CUDA_IMAGE = "vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1"
 ROCM_IMAGE = "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773cdd486154ddea94c213300f4ed7cc42b7af1"
+QWEN4_CUDA_IMAGE = "vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"
 MODEL_REVISION = "345d467b117d1fd5eda9b879a5988de9ae5f47a7"
+QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
+QWEN4_MODELS = {QWEN4_MODEL, QWEN4_MODEL + "-FP8"}
+QWEN4_DEFAULTS = {
+    "TOOL_PARSER": "qwen4", "REASONING_PARSER": "qwen4", "THINKING_MODE": "off",
+    "VISION_ENABLED": "true", "CONTEXT_LENGTH": "16384", "MAX_SEQS": "1",
+    "GPU_MEMORY_FRACTION": "0.90",
+}
 
 PROFILES = {
     "qwen36-35b": {
@@ -26,6 +34,16 @@ PROFILES = {
         "TOOL_PARSER": "qwen3_coder", "REASONING_PARSER": "qwen3", "THINKING_MODE": "off",
         "VISION_ENABLED": "true", "CONTEXT_LENGTH": "131072", "MAX_SEQS": "2",
         "MIN_FREE_GIB": "160",
+    },
+    "qwen4-35b-fp8": {
+        **QWEN4_DEFAULTS,
+        "MODEL": QWEN4_MODEL + "-FP8", "MODEL_REVISION": "96ea0a8503cae69ab63ba4710bce595e50d2998e",
+        "MIN_FREE_GIB": "100",
+    },
+    "qwen4-35b-bf16": {
+        **QWEN4_DEFAULTS,
+        "MODEL": QWEN4_MODEL, "MODEL_REVISION": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
+        "DTYPE": "bfloat16", "MIN_FREE_GIB": "160",
     },
     "custom": {
         "MODEL": "", "MODEL_REVISION": "", "TOOL_PARSER": "",
@@ -127,6 +145,10 @@ class ModelConfig:
             result += ["--reasoning-parser", self.reasoning_parser]
         if self.thinking != "default":
             result += ["--default-chat-template-kwargs", '{"enable_thinking":' + ("true" if self.thinking == "on" else "false") + "}"]
+        if self.model in QWEN4_MODELS:
+            result += ["--trust-remote-code", "--code-revision", self.revision,
+                       "--enable-prefix-caching", "--disable-flashinfer-autotune",
+                       "--kv-cache-dtype", "nvfp4", "--attention-config.indexer_kv_dtype", "fp8"]
         if self.attention_backend != "auto":
             result += ["--attention-backend", self.attention_backend]
         if self.tensor_parallel_size > 1:

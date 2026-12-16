@@ -10,7 +10,7 @@ import switch_model as menu
 
 
 @pytest.mark.parametrize("answer,expected", [("0", None), ("1", "qwen36-35b"),
-    ("2", "qwen35-4b"), ("3", "qwen38-27b")])
+    ("2", "qwen35-4b"), ("3", "qwen38-27b"), ("4", "qwen4-35b-fp8"), ("5", "qwen4-35b-bf16")])
 def test_numbered_menu(answer, expected):
     output = []
     assert menu.select_profile(PROFILES["qwen38-27b"]["MODEL"], ask=lambda _: answer, output=output.append) == expected
@@ -19,7 +19,7 @@ def test_numbered_menu(answer, expected):
 
 
 def test_invalid_menu_input_and_eof_have_no_side_effects():
-    answers = iter(["", "-1", "4", "$(id)", "1; exit", "١", "0"])
+    answers = iter(["", "-1", "6", "$(id)", "1; exit", "١", "0"])
     assert menu.select_profile(None, ask=lambda _: next(answers), output=lambda _: None) is None
     def eof(_):
         raise EOFError

@@ -15,7 +15,7 @@ import stat
 import subprocess
 import tempfile
 
-from model_config import CUDA_IMAGE, ROCM_IMAGE, PROFILES, ModelConfig, profile_values
+from model_config import CUDA_IMAGE, PROFILES, QWEN4_CUDA_IMAGE, QWEN4_MODELS, ROCM_IMAGE, ModelConfig, profile_values
 
 ROOT = Path(__file__).resolve().parent
 PYTHON_IMAGE = "python:3.12.15-slim-bookworm@sha256:6a0e06f5ba0b373d051aabd3fffb9b873f27f9a2a3a14bcbe37dee6f0e3bbc70"
@@ -132,9 +132,12 @@ def gpu_groups(root):
 
 def validate_model_gpu(values):
     config = ModelConfig.from_env(values)
-    if config.nccl_p2p_disable and values.get("BORGVR_BACKEND", "cuda") != "cuda":
+    backend = values.get("BORGVR_BACKEND", "cuda")
+    if config.model in QWEN4_MODELS and backend != "cuda":
+        raise ValueError("These Qwen4 profiles require --backend cuda")
+    if config.nccl_p2p_disable and backend != "cuda":
         raise ValueError("--nccl-p2p-disable true requires --backend cuda")
-    if config.tensor_parallel_size > 1 and (values.get("BORGVR_BACKEND", "cuda") != "cuda" or values.get("BORGVR_GPU", "0") != "all"):
+    if config.tensor_parallel_size > 1 and (backend != "cuda" or values.get("BORGVR_GPU", "0") != "all"):
         raise ValueError("Multi-GPU inference currently requires --backend cuda --gpu all. Select --tensor-parallel-size 1 for a single GPU or ROCm.")
     return config
 
@@ -170,9 +173,14 @@ def inference_values(args, existing=None):
     gpu = args.gpu or existing.get("BORGVR_GPU", "0")
     if not re.fullmatch(r"[0-9]+|GPU-[A-Fa-f0-9-]+", gpu) and not (gpu == "all" and backend == "cuda"):
         raise ValueError("GPU must be an index or GPU UUID; only CUDA also accepts all")
-    image = args.vllm_image or existing.get("BORGVR_VLLM_IMAGE", CUDA_IMAGE if backend == "cuda" else ROCM_IMAGE)
-    if args.backend and backend != existing.get("BORGVR_BACKEND", "cuda") and not args.vllm_image:
-        image = CUDA_IMAGE if backend == "cuda" else ROCM_IMAGE
+    uses_qwen4 = values["BORGVR_MODEL"] in QWEN4_MODELS
+    used_qwen4 = existing.get("BORGVR_MODEL") in QWEN4_MODELS
+    default_image = QWEN4_CUDA_IMAGE if uses_qwen4 else (CUDA_IMAGE if backend == "cuda" else ROCM_IMAGE)
+    previous_image = existing.get("BORGVR_VLLM_IMAGE")
+    if (backend != existing.get("BORGVR_BACKEND", "cuda") or (uses_qwen4 and not used_qwen4)
+            or (not uses_qwen4 and previous_image == QWEN4_CUDA_IMAGE)):
+        previous_image = None
+    image = args.vllm_image or previous_image or default_image
     values.update(BORGVR_BACKEND=backend, BORGVR_VLLM_IMAGE=image_reference(image), BORGVR_GPU=gpu,
                   BORGVR_RENDER_GID=device_group("render"), BORGVR_VIDEO_GID=device_group("video"))
     values["BORGVR_TENSOR_PARALLEL_SIZE"] = str(validate_model_gpu(values).tensor_parallel_size)

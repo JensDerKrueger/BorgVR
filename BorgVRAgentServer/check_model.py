@@ -1,5 +1,6 @@
-"""Test the TLS endpoint with an image and structured output; no external dependencies."""
+"""Test the TLS endpoint with synthetic images and structured output."""
 
+import argparse
 import base64
 import http.client
 import json
@@ -11,17 +12,17 @@ import zlib
 from configure import ROOT, read_configuration
 
 
-def red_png():
+def solid_png(rgb):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     size = 64
     header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
-    rows = (b"\x00" + b"\xff\x00\x00" * size) * size
+    rows = (b"\x00" + bytes(rgb) * size) * size
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def test(root=ROOT):
+def test(root=ROOT, *, five_images=False):
     values = read_configuration(root)
     bind = values["BORGVR_BIND_ADDRESS"]
     address = "127.0.0.1" if bind == "0.0.0.0" else bind
@@ -54,26 +55,43 @@ def test(root=ROOT):
     request("/invocations", {}, authenticated=False, expected=404)
     models = request("/v1/models")
     model = models["data"][0]["id"]
-    image = "data:image/png;base64," + base64.b64encode(red_png()).decode("ascii")
+    colors = {
+        "green": (0, 255, 0), "red": (255, 0, 0), "white": (255, 255, 255),
+        "blue": (0, 0, 255), "yellow": (255, 255, 0),
+    }
+    if five_images:
+        expected = {"colors": list(colors)}
+        properties = {"colors": {"type": "array", "minItems": 5, "maxItems": 5,
+                                 "items": {"type": "string", "enum": sorted(colors)}}}
+        prompt = "Identify the dominant color of each image. Return the colors in the order the images appear."
+    else:
+        expected = {"color": "red"}
+        properties = {"color": {"type": "string", "enum": ["red", "green", "blue"]}}
+        prompt = "Identify the dominant color of the image."
+    content = [{"type": "text", "text": "Which colors are shown?" if five_images else "Which color is shown?"}]
+    for rgb in colors.values() if five_images else (colors["red"],):
+        image = "data:image/png;base64," + base64.b64encode(solid_png(rgb)).decode("ascii")
+        content.append({"type": "image_url", "image_url": {"url": image}})
     body = {
         "model": model, "temperature": 0, "max_tokens": 512,
-        "messages": [{"role": "system", "content": "Identify the dominant color of the image."},
-                     {"role": "user", "content": [{"type": "text", "text": "Which color is shown?"},
-                                                  {"type": "image_url", "image_url": {"url": image}}]}],
+        "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": content}],
         "response_format": {"type": "json_schema", "json_schema": {"name": "color_test", "schema": {
-            "type": "object", "required": ["color"], "additionalProperties": False,
-            "properties": {"color": {"type": "string", "enum": ["red", "green", "blue"]}},
+            "type": "object", "required": list(properties), "additionalProperties": False, "properties": properties,
         }}},
     }
     result = request("/v1/chat/completions", body)["choices"][0]
-    if result.get("finish_reason") == "length" or json.loads(result["message"]["content"]) != {"color": "red"}:
-        raise ValueError("Model did not return the expected structured result for the synthetic image")
-    print(f"{model}: TLS, authentication, endpoint restrictions, vision and structured JSON OK.")
+    if result.get("finish_reason") == "length" or json.loads(result["message"]["content"]) != expected:
+        raise ValueError("Model did not return the expected ordered colors for the synthetic images"
+                         if five_images else "Model did not return the expected structured result for the synthetic image")
+    vision = "five-image vision" if five_images else "vision"
+    print(f"{model}: TLS, authentication, endpoint restrictions, {vision} and structured JSON OK.")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--five-images", action="store_true", help="Check all five images in one completion.")
     try:
-        test()
+        test(five_images=parser.parse_args().five_images)
     except (OSError, ValueError, IndexError, KeyError, TypeError, http.client.HTTPException) as error:
         # Do not print upstream bodies, credentials or request data.
         detail = str(error) if isinstance(error, ValueError) and str(error).startswith(("/", "Model did not")) else type(error).__name__

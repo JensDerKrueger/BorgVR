@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 import configure
-from model_config import CUDA_IMAGE, ROCM_IMAGE, PROFILES, ModelConfig, profile_values
+from model_config import CUDA_IMAGE, PROFILES, QWEN4_CUDA_IMAGE, ROCM_IMAGE, ModelConfig, profile_values
 
 
 @pytest.mark.parametrize("profile", [name for name in PROFILES if name != "custom"])
@@ -21,9 +21,38 @@ def test_profiles_pin_independent_model_revisions_and_keep_vision(profile):
     assert config.model == PROFILES[profile]["MODEL"]
     assert len(config.revision) == 40 and config.vision
     args = config.arguments()
-    assert "--trust-remote-code" not in args and "--enable-auto-tool-choice" in args
+    assert "--enable-auto-tool-choice" in args
+    assert ("--trust-remote-code" in args) == profile.startswith("qwen4-")
     assert args[args.index("--revision") + 1] == config.revision
     assert json.loads(args[args.index("--limit-mm-per-prompt") + 1]) == {"video": 0}
+
+
+@pytest.mark.parametrize("profile,suffix,dtype", [
+    ("qwen4-35b-fp8", "-FP8", "auto"),
+    ("qwen4-35b-bf16", "", "bfloat16"),
+])
+def test_qwen4_profiles_select_the_right_checkpoint_image_and_parsers(profile, suffix, dtype):
+    parser = argparse.ArgumentParser()
+    configure.add_model_options(parser)
+    original = configure.inference_values(parser.parse_args([
+        "--profile", "qwen38-27b", "--gpu", "all", "--tensor-parallel-size", "2",
+        "--nccl-p2p-disable", "true", "--disable-custom-all-reduce", "true",
+    ]))
+    selected = parser.parse_args(["--profile", profile])
+    updated = {**original, **configure.inference_values(selected, original)}
+    config = configure.validate_model_gpu(updated)
+    assert config.model == "Qwen/Qwen4-35B-A3B" + suffix
+    assert config.dtype == dtype and config.quantization == "auto"
+    assert config.tool_parser == config.reasoning_parser == "qwen4"
+    assert config.tensor_parallel_size == 2 and config.nccl_p2p_disable and config.disable_custom_all_reduce
+    assert updated["BORGVR_GPU"] == "all"
+    assert updated["BORGVR_VLLM_IMAGE"] == QWEN4_CUDA_IMAGE
+    args = config.arguments()
+    assert args[args.index("--code-revision") + 1] == config.revision
+    assert args[args.index("--kv-cache-dtype") + 1] == "nvfp4"
+    previous_profile = parser.parse_args(["--profile", "qwen38-27b"])
+    restored = {**updated, **configure.inference_values(previous_profile, updated)}
+    assert restored == original
 
 
 @pytest.mark.parametrize("override,expected", [(None, 131072), ("16384", 16384)])
