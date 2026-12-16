@@ -63,12 +63,13 @@ public struct VoiceKnowledgeWindow: View {
 
   public var body: some View {
     let observations = VoiceAgentPolicy.reads.union(["inspect.previews", AssistantKnowledge.orientationTool])
-    let changes = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(["apply_preview"]).subtracting(observations)
+    let changes = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(AssistantKnowledge.previewWriteTools).subtracting(observations)
     let activity = agent.knowledgeActivity.flatMap { trace -> KnowledgeActivity? in
       guard trace.opening == agent.evidenceVersion.opening else { return nil }
       return KnowledgeActivity(package: trace.package, path: trace.state.path, stepIDs: trace.state.stepIDs,
         ruleIDs: trace.state.ruleIDs, operation: trace.state.operation, isRunning: agent.knowledgeRunState == .running,
-        phase: .init(rawValue: trace.state.phase.rawValue) ?? .deciding)
+        phase: .init(rawValue: trace.state.phase.rawValue) ?? .deciding, goal: trace.state.goal,
+        previousOperation: trace.state.previousOperation, progress: trace.state.progress)
     }
     let workspace: KnowledgeStatus.Workspace = if let dataset = agent.knowledgeWorkspace.datasetTitle ?? agent.knowledgeWorkspace.datasetID {
       agent.knowledgeWorkspace.ready ? .rendering(dataset) : .loading(dataset)
@@ -89,6 +90,7 @@ public struct VoiceKnowledgeWindow: View {
     KnowledgeEditorView(session: agent.knowledgeEditorSession, activePackage: settings.knowledgeData,
       bundledPackage: VoiceAgentSettings.bundledKnowledge, operations: .init(observations: observations, changes: changes),
       activity: activity, status: KnowledgeStatus(workspace: workspace, request: request),
+      communication: agent.communication,
       validate: { _ = try AssistantKnowledge.load($0) },
       apply: { try settings.selectKnowledge($0) })
   }

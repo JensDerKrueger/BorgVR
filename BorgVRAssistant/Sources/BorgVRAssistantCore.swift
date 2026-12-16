@@ -213,13 +213,19 @@ struct AssistantStateInput {
 }
 
 struct AssistantKnowledgeActivity: Equatable {
-  enum Phase: String { case intake, updatingState, deciding, executing, reviewing }
+  enum Phase: String {
+    case intake, updatingState, deciding, executing, reviewing, reviewingReply
+    case capturingStart, capturingResult, sweeping, describingPreviews, selectingPreview
+  }
 
   let phase: Phase
   let path: [String]
   let stepIDs: Set<String>
   let ruleIDs: Set<String>
   let operation: String?
+  let previousOperation: String?
+  let goal: String?
+  let progress: String?
 }
 
 enum AssistantReplyVerdict: String, CaseIterable, Decodable {
@@ -244,7 +250,7 @@ protocol AssistantDecisionModel {
                               matchingPreviewAlreadyActive: Bool) async throws -> AssistantReplyVerdict
 }
 
-struct AssistantSweepDescription: Decodable {
+struct AssistantSweepDescription {
   let id: String
   let description: String
 }
@@ -253,7 +259,7 @@ struct AssistantSweepDescriptionContext {
   let dataset: [String: Any]
   let previewCount: Int
   let firstPreviewIndex: Int
-  let previousPreview: AssistantSweepDescription?
+  let previousDescription: String?
 }
 
 struct AssistantSweepSelection: Decodable {
@@ -268,7 +274,8 @@ struct AssistantSweepSelection: Decodable {
 
 @MainActor
 protocol AssistantSweepModel: AssistantDecisionModel {
-  func describeSweepPreviews(_ images: [(id: String, png: Data)], context: AssistantSweepDescriptionContext) async throws -> [AssistantSweepDescription]
+  var sweepDescriptionModelID: String { get }
+  func describeSweepPreviews(_ images: [(id: String, png: Data)], context: AssistantSweepDescriptionContext) async throws -> [String]
   func selectSweepPreview(request: String, descriptions: [AssistantSweepDescription]) async throws -> AssistantSweepSelection
 }
 
@@ -324,6 +331,7 @@ public struct AssistantPreviewDelta {
 @MainActor
 protocol AssistantWorkspace: AnyObject {
   var evidenceVersion: AssistantEvidenceVersion { get }
+  var features: VoiceAgentFeatures { get }
   func manualChangeDomains(since revision: UInt64) -> [String]
   func waitForUser() async throws
   func snapshot() throws -> [String: Any]
@@ -336,6 +344,7 @@ protocol AssistantWorkspace: AnyObject {
 }
 
 extension AssistantWorkspace {
+  var features: VoiceAgentFeatures { .init() }
   func manualChangeDomains(since revision: UInt64) -> [String] { [] }
   func sweepView() -> AssistantSweepView? { nil }
   func captureSweepPreview(maxWidth: Int, previous: (any AssistantPreviewFrame)?, at version: AssistantEvidenceVersion) async throws
@@ -434,11 +443,20 @@ final class AssistantSweepCache {
     let png: Data
   }
 
-  struct Evidence {
+  // Descriptions belong to these exact images. A new sweep starts with no descriptions.
+  @MainActor final class Evidence {
     let candidates: [String: Candidate]
     let order: [String]
     let initialIDs: [String]
     let report: [String: Any]
+    var descriptions: (modelID: String, dataset: [String: Any], items: [AssistantSweepDescription])?
+
+    init(candidates: [String: Candidate], order: [String], initialIDs: [String], report: [String: Any]) {
+      self.candidates = candidates
+      self.order = order
+      self.initialIDs = initialIDs
+      self.report = report
+    }
   }
 
   struct Entry {
@@ -475,10 +493,72 @@ struct AssistantKnowledge: Decodable {
     let differenceThreshold: Double
     let palette: String
     let transitionWidth: Double?
+    var script: String?
+    var source: String?
+
+    var assetName: String { script ?? "intensity-sweep.gsc" }
+
+    static func validName(_ name: String) -> Bool {
+      name.range(of: #"\A[a-zA-Z0-9_-]{1,80}\.gsc\z"#, options: .regularExpression) != nil
+    }
+
+    static let bundledNames = (Bundle.main.urls(forResourcesWithExtension: "gsc", subdirectory: nil) ?? [])
+      .map(\.lastPathComponent).filter(validName).sorted()
+
+    static func bundledSource(_ name: String) -> String? {
+      guard validName(name), let url = Bundle.main.url(forResource: name, withExtension: nil) else { return nil }
+      return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    struct ScriptError: LocalizedError {
+      let location: String
+      let reason: String
+      var errorDescription: String? { "\(location): \(reason)" }
+    }
+
+    @MainActor func program() throws -> CommandInterpreter {
+      guard let text = source ?? Self.bundledSource(assetName) else {
+        throw ScriptError(location: assetName, reason: CommandResultCode.fileOpenFailed.description)
+      }
+      let program = CommandInterpreter()
+      var result = program.loadFromString(text)
+      var emitsPreview = false
+      if result == .success {
+        result = program.validateInstructions { tokens in
+          switch tokens[0] {
+          case "smoothstep": return (4...5).contains(tokens.count)
+          case "progress": return tokens.count == 3
+          case "set":
+            guard tokens.count >= 3 else { return false }
+            switch tokens[2] {
+            case "capture": return (4...5).contains(tokens.count)
+            case "difference": return tokens.count == 5
+            default:
+              return !tokens.count.isMultiple(of: 2) &&
+                stride(from: 3, to: tokens.count, by: 2).allSatisfy { ["+", "-", "*", "/"].contains(tokens[$0]) }
+            }
+          case "emit":
+            guard [3, 7].contains(tokens.count), tokens[1] == "preview" else { return false }
+            emitsPreview = true
+            return true
+          default: return false
+          }
+        }
+      }
+      guard result == .success, emitsPreview else {
+        let line = program.lastErrorLine.map { ":\($0)" } ?? ""
+        throw ScriptError(location: assetName + line, reason: result == .success ? "emit preview?" : result.description)
+      }
+      program.remainingInstructions = 50_000
+      return program
+    }
 
     var valid: Bool {
       guard (0.01...1).contains(differenceThreshold), ["grayscale", "rainbow"].contains(palette) else { return false }
-      if let transitionWidth { return (0.005...0.25).contains(transitionWidth) }
+      if let transitionWidth {
+        return (0.005...0.25).contains(transitionWidth) && Self.validName(assetName)
+      }
+      guard script == nil, source == nil else { return false }
       guard let initialBands, let maxPreviews, let minWidth, (2...8).contains(initialBands) else { return false }
       return (initialBands...32).contains(maxPreviews) && (0.01...0.5).contains(minWidth)
     }
@@ -489,7 +569,7 @@ struct AssistantKnowledge: Decodable {
     enum Kind: String, Decodable { case screenshot, intensityScan }
     let kind: Kind
     let width: Int?
-    let scan: Scan?
+    var scan: Scan?
 
     var valid: Bool {
       switch kind {
@@ -508,7 +588,7 @@ struct AssistantKnowledge: Decodable {
   struct Workflow: Decodable {
     let id: String
     let description: String
-    let steps: [Step]
+    var steps: [Step]
 
     var definition: [String: Any] {
       let properties: [String: Any] = steps.contains { $0.kind == .intensityScan }
@@ -592,6 +672,16 @@ struct AssistantKnowledge: Decodable {
       return Set((method.operations ?? []) + children(of: method).flatMap { $0.operations ?? [] })
     }
 
+    // Display evidence only. A tool can identify a branch even when the model omitted route.
+    func location(of operation: String, preferredMethod: String?, verifying: Bool) -> (method: String?, steps: Set<String>) {
+      let candidates = nodes.filter { $0.kind == .method && operations(for: $0.id).contains(operation) }
+      guard let method = candidates.first(where: { $0.id == preferredMethod }) ??
+              (candidates.count == 1 ? candidates.first : nil) else { return (nil, []) }
+      let leaves = children(of: method).filter { $0.operations?.contains(operation) == true }
+      let matching = leaves.filter { $0.kind == (verifying ? .verify : .observe) }
+      return (method.id, Set((matching.isEmpty ? leaves : matching).map(\.id)))
+    }
+
     func guidanceNodes(for operation: String, preferredMethod: String?) -> (matching: [Node], next: [Node]) {
       let matches = nodes.filter { method in
         method.kind == .method && ((method.operations ?? []).contains(operation) ||
@@ -655,7 +745,8 @@ struct AssistantKnowledge: Decodable {
 
   let version: Int
   let rules: [Rule]
-  let workflows: [Workflow]
+  let scripts: [String: String]?
+  private(set) var workflows: [Workflow]
   let decisionGraph: DecisionGraph?
 
   struct GuidancePlan {
@@ -663,11 +754,12 @@ struct AssistantKnowledge: Decodable {
     let after: Set<String>
   }
 
-  static func load(_ data: Data) throws -> Self {
+  @MainActor static func load(_ data: Data) throws -> Self {
     guard data.count <= 128 * 1024 else { throw VoiceAgentError.protocolViolation }
-    let pack = try JSONDecoder().decode(Self.self, from: data)
+    var pack = try JSONDecoder().decode(Self.self, from: data)
     let ids = pack.rules.map(\.id) + pack.workflows.map(\.id)
     guard pack.version == 1, pack.rules.count <= 64, pack.workflows.count <= 16,
+          pack.scripts?.keys.allSatisfy(Scan.validName) != false,
           Set(ids).count == ids.count,
           ids.allSatisfy({ $0.range(of: "^[a-z][a-z0-9_.]{0,63}$", options: .regularExpression) != nil }),
           pack.rules.allSatisfy({ !$0.text.isEmpty && $0.text.utf8.count <= 1600 && $0.operations.count <= 16 }),
@@ -678,6 +770,18 @@ struct AssistantKnowledge: Decodable {
           pack.decisionGraph?.valid(workflows: Set(pack.workflows.map(\.id)), rules: Set(pack.rules.map(\.id))) != false,
           pack.guidanceFitsBudget()
     else { throw VoiceAgentError.protocolViolation }
+    // Resolve once per package. The resolved source is part of the sweep cache key.
+    for i in pack.workflows.indices {
+      for j in pack.workflows[i].steps.indices {
+        guard var scan = pack.workflows[i].steps[j].scan, scan.transitionWidth != nil else { continue }
+        if let source = pack.scripts?[scan.assetName] {
+          guard scan.source == nil else { throw VoiceAgentError.protocolViolation }
+          scan.source = source
+        }
+        _ = try scan.program()
+        pack.workflows[i].steps[j].scan = scan
+      }
+    }
     return pack
   }
 
@@ -708,6 +812,26 @@ struct AssistantKnowledge: Decodable {
     }
     let operations = Set(rules.flatMap(\.operations) + (decisionGraph?.nodes.flatMap { $0.operations ?? [] } ?? []))
     return fits(initial) && operations.allSatisfy { fits(initial.union(guidancePlan(for: $0).after)) }
+  }
+}
+
+private extension VoiceAgentFeatures.Mode {
+  var alternate: Self? {
+    switch self {
+    case .unlit: .lit
+    case .lit: .unlit
+    case .unlit2D: .lit2D
+    case .lit2D: .unlit2D
+    case .iso: nil
+    }
+  }
+
+  var imageID: String {
+    switch self {
+    case .unlit, .unlit2D: "orientation_unlit"
+    case .lit, .lit2D: "orientation_lit"
+    case .iso: "orientation_iso"
+    }
   }
 }
 
@@ -750,27 +874,7 @@ final class BorgVRAssistantCore {
     }
   }
 
-  private enum OrientationMode: String {
-    case unlit = "transfer_function", lit = "transfer_function_lighting", iso = "isovalue"
-    case unlit2D = "transfer_function_2d", lit2D = "transfer_function_2d_lighting"
-
-    var alternate: Self? {
-      switch self {
-        case .unlit: .lit
-        case .lit: .unlit
-        case .unlit2D: .lit2D
-        case .lit2D: .unlit2D
-        case .iso: nil
-      }
-    }
-    var imageID: String {
-      switch self {
-        case .unlit, .unlit2D: "orientation_unlit"
-        case .lit, .lit2D: "orientation_lit"
-        case .iso: "orientation_iso"
-      }
-    }
-  }
+  private typealias OrientationMode = VoiceAgentFeatures.Mode
 
   private struct OrientationObservation {
     let attempt: Int
@@ -815,8 +919,9 @@ final class BorgVRAssistantCore {
   private var events: [[String: Any]] = []
   private var nextAttemptID = 1
   private var findings: [[String: Any]] = []
-  private var candidates: [String: Candidate] = [:]
-  private var previewOrder: [String] = []
+  private var activeSweep: AssistantSweepCache.Evidence?
+  private var candidates: [String: Candidate] { activeSweep?.candidates ?? [:] }
+  private var previewOrder: [String] { activeSweep?.order ?? [] }
   private var previewVersion: AssistantEvidenceVersion?
   private var deliveredPreviews: Set<String> = []
   private var attachments: [(id: String, png: Data)] = []
@@ -831,6 +936,9 @@ final class BorgVRAssistantCore {
   private var extraToolSchemas: Set<String> = []
   private(set) var applied = 0
   private(set) var effectInFlight = false
+  var onDiagnostic: ((String, String) -> Void)?
+  var onScriptLine: ((Int?) -> Void)?
+  var onStep: ((String, String) -> Void)?
   private var lastOperation: String?
   private var knownVersion: AssistantEvidenceVersion?
   private var openQuestion = ""
@@ -863,33 +971,50 @@ final class BorgVRAssistantCore {
            onConversationStateChange: (AssistantConversationState?) -> Void = { _ in },
            onKnowledgeActivity: (AssistantKnowledgeActivity) -> Void = { _ in },
            progress: (_ operation: String, _ text: String?) -> Void = { _, _ in }) async throws -> Outcome {
+    let outcome = try await execute(message, answering: question, timeLimit: timeLimit, responseLength: responseLength,
+                                    onConversationStateChange: onConversationStateChange,
+                                    onKnowledgeActivity: onKnowledgeActivity, progress: progress)
+    if let app = stateAtLastUpdate, let version = versionAtLastUpdate {
+      deferFindings(app, at: version, onChange: onConversationStateChange)
+    }
+    return outcome
+  }
+
+  private func execute(_ message: String, answering question: String?, timeLimit: Duration,
+                       responseLength: VoiceAgentResponseLength,
+                       onConversationStateChange: (AssistantConversationState?) -> Void,
+                       onKnowledgeActivity: (AssistantKnowledgeActivity) -> Void,
+                       progress: (_ operation: String, _ text: String?) -> Void) async throws -> Outcome {
     let deadline = ContinuousClock.now + timeLimit
     let sweepModel = model as? any AssistantSweepModel
     initialStateRevision = workspace.evidenceVersion.revision
     var lastKnowledgeActivity: AssistantKnowledgeActivity?
+    var cursor: (method: String?, steps: Set<String>, operation: String)?
     func publishKnowledge(_ phase: AssistantKnowledgeActivity.Phase, ruleIDs: Set<String> = [],
-                          operation: String? = nil) {
+                          operation: String? = nil, progress: String? = nil) {
       let graph = workspace.evidenceVersion.opening == nil ? nil : knowledge.decisionGraph
-      let method = phase == .intake ? nil : route?.method
+      let plan = phase == .intake ? nil : taskPlan
+      let goal = plan.map { plan in
+        let prefix = plan.goals.count > 1 ? "\(plan.completed.count + 1)/\(plan.goals.count)  " : ""
+        return prefix + plan.activeGoal
+      }
+      if let operation {
+        let location = graph?.location(of: operation, preferredMethod: cursor?.method ?? route?.method,
+                                       verifying: phase == .capturingResult || phase == .reviewing)
+        cursor = (location?.method, location?.steps ?? [], operation)
+      } else if phase == .reviewing, let graph, let last = cursor,
+                last.operation == AssistantKnowledge.orientationTool || last.operation == "capture_screenshot" {
+        let location = graph.location(of: last.operation, preferredMethod: last.method, verifying: true)
+        cursor = (location.method, location.steps, last.operation)
+      }
+      let method = phase == .intake ? nil : cursor?.method ?? route?.method
       let path = graph.map { graph in method.flatMap { graph.path(to: $0) } ?? [graph.root] } ?? []
-      let steps: Set<String>
-      if let operation, let graph {
-        if let method, let node = graph.node(method) {
-          steps = Set((node.children ?? []).filter { graph.node($0)?.operations?.contains(operation) == true })
-        } else {
-          let related = Set(graph.guidanceNodes(for: operation, preferredMethod: nil).matching.map(\.id))
-          // Without a selected method, highlight only an unambiguous step.
-          steps = related.count == 1 ? related : []
-        }
-      } else { steps = [] }
-      let activity = AssistantKnowledgeActivity(phase: phase, path: path, stepIDs: steps, ruleIDs: ruleIDs, operation: operation)
+      let activity = AssistantKnowledgeActivity(phase: phase, path: path, stepIDs: cursor?.steps ?? [],
+        ruleIDs: ruleIDs, operation: operation, previousOperation: operation == nil ? cursor?.operation : nil,
+        goal: goal, progress: progress)
       guard activity != lastKnowledgeActivity else { return }
       lastKnowledgeActivity = activity
       onKnowledgeActivity(activity)
-    }
-    func synchronize(_ state: [String: Any], at version: AssistantEvidenceVersion, force: Bool = false) async throws -> Bool {
-      try await synchronizeState(state, at: version, force: force, deadline: deadline,
-        onChange: onConversationStateChange, onUpdate: { publishKnowledge(.updatingState) })
     }
     publishKnowledge(.intake)
     let items = try await retryStructuredPhase { try await model.parseInput(message).validated() }
@@ -932,6 +1057,7 @@ final class BorgVRAssistantCore {
       try await workspace.waitForUser()
       let version = workspace.evidenceVersion
       if let knownVersion, version != knownVersion {
+        cursor = nil
         matchingPreview = nil
         queuedSweepDecision = nil
         let openingChanged = version.opening != knownVersion.opening
@@ -954,7 +1080,13 @@ final class BorgVRAssistantCore {
       }
       knownVersion = version
       let state = try applicationState(at: version)
-      guard try await synchronize(state, at: version, force: needsInitialStateUpdate) else { continue }
+      if queuedSweepDecision != nil {
+        // Selection is already complete. No model decision needs updated notes before this write.
+        deferFindings(state, at: version, onChange: onConversationStateChange)
+      } else {
+        guard try await synchronizeState(state, at: version, force: needsInitialStateUpdate, deadline: deadline,
+          onChange: onConversationStateChange, onUpdate: { publishKnowledge(.updatingState) }) else { continue }
+      }
       needsInitialStateUpdate = false
       if informationOnly {
         let acknowledgement = unmergedUserInformation.isEmpty ? "Noted." : "I could not retain that information for later."
@@ -966,6 +1098,7 @@ final class BorgVRAssistantCore {
       let unseen = remainingPreviews(at: version, excluding: attached)
       let eligible = previewVersion == version ? Set(previewOrder) : []
       let delivered = deliveredPreviews.intersection(eligible)
+      let features = workspace.features
       let nativeDefinitions = workspace.operations()
       // Full TF tables are written locally by the sweep and preview operations, never by the model.
       let excluded = imagesAllowed ? ["set_transfer_function"] :
@@ -975,8 +1108,9 @@ final class BorgVRAssistantCore {
       if imagesAllowed {
         let native = Set(nativeDefinitions.compactMap { $0["name"] as? String })
         let mode = (state["renderMode"] as? String).flatMap(OrientationMode.init(rawValue:))
-        if let mode, native.contains("capture_screenshot"), mode.alternate == nil || native.contains("set_render_mode") {
-          catalog.append(Self.orientationToolDefinition)
+        if let mode, features.modes.contains(mode), native.contains("capture_screenshot"),
+           mode.alternate.map({ features.modes.contains($0) && native.contains("set_render_mode") }) ?? true {
+          catalog.append(Self.orientationToolDefinition(for: mode))
         }
         // A 1D RGBA sweep cannot change the image while a 2D TF is being rendered.
         let workflows = knowledge.workflows.filter { workflow in
@@ -999,9 +1133,14 @@ final class BorgVRAssistantCore {
       let graph = version.opening == nil ? nil : knowledge.decisionGraph
       let catalogNames = Set(catalog.compactMap { $0["name"] as? String })
       let names = catalogNames.subtracting(unavailable)
+      if let graph, let route, graph.mutations(for: route.method).isDisjoint(with: names) {
+        self.route = nil
+        cursor = nil
+      }
       let verifiesVisually = taskPlan.isVisual && names.contains("capture_screenshot")
       if verifiesVisually && !taskPlan.attemptedStartImage {
         self.taskPlan?.attemptedStartImage = true
+        publishKnowledge(.capturingStart, operation: "capture_screenshot")
         if try await captureControlImage(at: version, stage: "start") { continue }
         guard workspace.evidenceVersion == version else { continue }
       }
@@ -1131,11 +1270,13 @@ final class BorgVRAssistantCore {
       }
       try Task.checkCancellation()
       guard ContinuousClock.now < deadline else { throw VoiceAgentError.timedOut }
-      guard workspace.evidenceVersion == version else { trace("stale_decision"); continue }
+      guard workspace.evidenceVersion == version, workspace.features == features else { trace("stale_decision"); continue }
       if let assessment = decision.assessment { recordAssessment(assessment, from: assessableAttempts) }
       deliveredPreviews.formUnion(attached.intersection(eligible))
       if let graph, let choice = decision.route {
+        let previous = route?.method
         updateRoute(choice, in: graph, request: request, available: names)
+        if route?.method != previous && route?.method != cursor?.method { cursor = nil }
         publishKnowledge(decisionPhase, ruleIDs: sentRuleIDs)
       }
       focus = String((decision.focus ?? focus).prefix(300))
@@ -1167,7 +1308,6 @@ final class BorgVRAssistantCore {
             trace("goal_check_continue")
             continue
           }
-          guard try await synchronize(state, at: version) else { continue }
           trace("goal_check_incomplete")
           let reason = blockedReason ?? NSLocalizedString("I could not determine a justified next step.",
                                                             tableName: "VoiceAgent", comment: "")
@@ -1183,6 +1323,7 @@ final class BorgVRAssistantCore {
       let completingGoal = (decision.kind == .finish && taskPlan.isLast) ||
         (decision.kind == .advance && allowsAdvance && decision.subgoalStatus == .complete)
       if verifiesVisually && completingGoal && liveRenderAttempt == nil {
+        publishKnowledge(.capturingResult, operation: "capture_screenshot")
         if try await captureControlImage(at: version, stage: "completion") {
           record("goal_check", "This is the current result. Check it against every part of the request before completing. If something still differs, continue with a justified correction or observation.")
           stalled = 0
@@ -1199,7 +1340,6 @@ final class BorgVRAssistantCore {
           continue
         }
         if status == .blocked {
-          guard try await synchronize(state, at: version) else { continue }
           trace("subgoal_blocked")
           return Outcome(text: String(text.prefix(4000)), applied: applied, awaitingAnswer: false)
         }
@@ -1207,6 +1347,7 @@ final class BorgVRAssistantCore {
         plan.completed.append(String(text.prefix(300)))
         plan.attemptedStartImage = false
         self.taskPlan = plan
+        cursor = nil
         matchingPreview = nil
         Self.log.notice("Assistant subgoal: completed=\(plan.completed.count, privacy: .public) total=\(plan.goals.count, privacy: .public)")
         focus = ""; openQuestion = ""
@@ -1243,7 +1384,7 @@ final class BorgVRAssistantCore {
           let verdict: AssistantReplyVerdict
           do {
             let reviewRequest = activeClarification.map { "\(request)\nBorgVR asked: \($0.question)\nUser answered: \($0.answer)" } ?? request
-            publishKnowledge(.reviewing)
+            publishKnowledge(.reviewingReply)
             verdict = try await model.reviewUnconfirmedReply(request: reviewRequest, kind: decision.kind, draft: draft,
               observations: observations, visualEvidenceShown: !attached.isEmpty || matchingPreview != nil,
               matchingPreviewAlreadyActive: matchingPreviewAlreadyActive)
@@ -1261,7 +1402,6 @@ final class BorgVRAssistantCore {
           if verdict != .accept {
             if rejectedReply != nil {
               if matchingPreviewAlreadyActive && decision.kind == .finish {
-                guard try await synchronize(state, at: version) else { continue }
                 trace("preview_already_active_reply_fallback")
                 let message = NSLocalizedString("The matching view was already active. I left the transfer function unchanged.",
                                                   tableName: "VoiceAgent", comment: "")
@@ -1275,16 +1415,14 @@ final class BorgVRAssistantCore {
             continue
           }
         }
-        guard try await synchronize(state, at: version) else { continue }
         trace(decision.kind == .ask ? "clarification" : "finish")
         return Outcome(text: draft, applied: applied, awaitingAnswer: decision.kind == .ask)
       }
       if finishAsTool {
         trace("finish_as_operation")
-        publishKnowledge(.reviewing)
+        publishKnowledge(.reviewingReply)
         if let outcome = try await completeFromControlImage(request, state: state, at: version, deadline: deadline,
-                                                            responseLength: responseLength),
-           try await synchronize(state, at: version) { return outcome }
+                                                            responseLength: responseLength) { return outcome }
         continue
       }
       guard let name = decision.operation,
@@ -1354,15 +1492,18 @@ final class BorgVRAssistantCore {
           execution = .observed
         } else if let workflow = knowledge.workflows.first(where: { $0.id == name }) {
           reportProgress()
-          try await investigate(workflow, channel: arguments["channel"] as? Int ?? 0, at: version)
+          try await investigate(workflow, channel: arguments["channel"] as? Int ?? 0, at: version) { count, limit in
+            publishKnowledge(.sweeping, ruleIDs: sentRuleIDs, operation: name, progress: "\(count) / \(limit)")
+          }
           if let sweepModel, workflow.steps.contains(where: { $0.kind == .intensityScan }) {
-            publishKnowledge(.reviewing, ruleIDs: sentRuleIDs, operation: name)
             let selectionRequest = activeClarification.map { "\(request)\nBorgVR asked: \($0.question)\nUser answered: \($0.answer)" } ?? request
             let dataset = (state["dataset"] as? [String: Any] ?? [:]).filter {
               ["description", "dimensions", "physicalExtentMeters"].contains($0.key)
             }
             queuedSweepDecision = try await selectFromSweep(using: sweepModel, request: selectionRequest, dataset: dataset,
-                                                            at: version, deadline: deadline)
+                                                            at: version, deadline: deadline) { stage, count in
+              publishKnowledge(stage, operation: name, progress: count)
+            }
           }
           execution = .observed
         } else if name == "inspect.previews" {
@@ -1522,6 +1663,40 @@ final class BorgVRAssistantCore {
     return state
   }
 
+  private func deferFindings(_ app: [String: Any], at version: AssistantEvidenceVersion,
+                             onChange: (AssistantConversationState?) -> Void) {
+    guard !pendingStateUpdates.isEmpty else { return }
+    let datasetID = (app["dataset"] as? [String: Any])?["id"] as? String
+    var pending = AssistantConversationState.Deferred(datasetID: datasetID, opening: version.opening)
+    if let previous = conversationState?.deferred, previous.matches(datasetID: datasetID, opening: version.opening) {
+      pending = previous
+    }
+    for update in pendingStateUpdates {
+      switch update["type"] as? String {
+      case "observation":
+        guard let result = update["result"] as? [String: Any],
+              let transitions = result["transitions"] as? [[String: Any]] else { continue }
+        let channel = (update["arguments"] as? [String: Any])?["channel"] as? Int ?? 0
+        let thresholds = transitions.compactMap { $0["candidate_threshold"] as? Double }
+        if !thresholds.isEmpty { pending.thresholds[channel] = thresholds }
+      case "assessment", "goal_check":
+        let check = update["type"] as? String == "goal_check"
+        guard let attempt = update[check ? "render_attempt_id" : "attempt_id"] as? Int,
+              let status = update[check ? "status" : "outcome"] as? String,
+              let finding = update["finding"] as? String else { continue }
+        // The last check supersedes the earlier view and the assessment of the same image.
+        pending.visual = .init(attempt: attempt, status: status, finding: finding, isGoalCheck: check)
+      default: continue
+      }
+    }
+    pendingStateUpdates.removeAll()
+    guard !pending.thresholds.isEmpty || pending.visual != nil,
+          let updated = AssistantConversationState(conversationState?.notes ?? [], deferred: pending),
+          updated != conversationState else { return }
+    conversationState = updated
+    onChange(updated)
+  }
+
   private func synchronizeState(_ snapshot: [String: Any], at version: AssistantEvidenceVersion, force: Bool = false,
                                 deadline: ContinuousClock.Instant, onChange: (AssistantConversationState?) -> Void,
                                 onUpdate: () -> Void) async throws -> Bool {
@@ -1545,6 +1720,21 @@ final class BorgVRAssistantCore {
     try Task.checkCancellation()
     guard workspace.evidenceVersion == version else { return false }
     guard force || !updates.isEmpty else { return true }
+    // Deferred evidence never triggers a call. Merge it before newer user input on the next regular update.
+    let datasetID = (app["dataset"] as? [String: Any])?["id"] as? String
+    if let pending = conversationState?.deferred, pending.matches(datasetID: datasetID, opening: version.opening) {
+      var earlier: [[String: Any]] = pending.thresholds.keys.sorted().map { channel in
+        ["source": "assistant", "type": "sweep", "historical": true, "channel": channel,
+         "candidate_thresholds": pending.thresholds[channel] ?? []]
+      }
+      if let visual = pending.visual {
+        earlier.append(["source": "assistant", "historical": true, "finding": visual.finding,
+                        "type": visual.isGoalCheck ? "goal_check" : "assessment",
+                        (visual.isGoalCheck ? "render_attempt_id" : "attempt_id"): visual.attempt,
+                        (visual.isGoalCheck ? "status" : "outcome"): visual.status])
+      }
+      updates = earlier + updates
+    }
     onUpdate()
     var input = AssistantStateInput(application: app, notes: conversationState?.notes ?? [],
                                     updates: unmergedUserInformation + updates)
@@ -1553,6 +1743,11 @@ final class BorgVRAssistantCore {
       let feedback: String
       do {
         let notes = try await model.updateState(input)
+        // A snapshot by itself cannot establish a finding, even if the model paraphrases it.
+        if input.notes.isEmpty && input.updates.allSatisfy({ $0["type"] as? String == "app_change" }) {
+          proposed = []
+          break
+        }
         if notes.count > AssistantConversationState.maximumNotes {
           feedback = "You returned \(notes.count) notes; the maximum is \(AssistantConversationState.maximumNotes). Keep only the most useful notes."
         } else if let index = notes.firstIndex(where: {
@@ -1664,23 +1859,21 @@ final class BorgVRAssistantCore {
   }
 
   private func traceState(_ label: String, _ state: [String: Any]) {
-    #if DEBUG
-    if let line = try? VoiceAgentPolicy.encoded(state) {
-      try? FileHandle.standardError.write(contentsOf: Data("Assistant \(label): \(line)\n".utf8))
+    if let onDiagnostic, let line = try? VoiceAgentPolicy.encoded(state) {
+      onDiagnostic(label, line)
     }
-    #endif
   }
 
   private func trace(_ outcome: String, operation: String = "-") {
     let known = VoiceAgentPolicy.allowed.contains(operation) || VoiceAgentPolicy.additionalTools.contains(operation) ||
       AssistantKnowledge.previewWriteTools.contains(operation) || ["-", "inspect.previews", AssistantKnowledge.orientationTool].contains(operation)
     let label = known ? operation : "workflow"
-    Self.log.notice("Assistant step: operation=\(label, privacy: .public) outcome=\(outcome, privacy: .public)")
+    onStep?(label, outcome)
   }
 
   private func record(_ name: String, _ detail: String, confirmedArguments: [String: Any]? = nil,
                       execution: Execution? = nil, trialArguments: [String: Any]? = nil, viewChange: [String: Any]? = nil) {
-    var event: [String: Any] = ["operation": name, "result": String(detail.prefix(3800))]
+    var event: [String: Any] = ["operation": name, "result": String(detail.prefix(VoiceAgentPolicy.observationBytes(for: name)))]
     if confirmedArguments != nil { event["status"] = "confirmed_change" }
     if let arguments = confirmedArguments ?? trialArguments {
       if (try? VoiceAgentPolicy.encoded(arguments, limit: 2048)) != nil {
@@ -1702,10 +1895,11 @@ final class BorgVRAssistantCore {
     if let arguments, (try? VoiceAgentPolicy.encoded(arguments, limit: 2048)) != nil { event["arguments"] = arguments }
     if !imageIDs.isEmpty { event["image_ids"] = imageIDs }
     if let text = try? VoiceAgentPolicy.encoded(result, limit: 64 * 1024) {
-      if text.utf8.count <= VoiceAgentPolicy.observationBytes {
+      let budget = VoiceAgentPolicy.observationBytes(for: name)
+      if text.utf8.count <= budget {
         event["result"] = result
       } else {
-        event["result_excerpt"] = String(text.prefix(VoiceAgentPolicy.observationBytes))
+        event["result_excerpt"] = String(decoding: text.utf8.prefix(budget), as: UTF8.self)
         event["result_truncated"] = true
       }
     } else {
@@ -1717,7 +1911,10 @@ final class BorgVRAssistantCore {
           ![VoiceAgentPolicy.commandHistoryTool, "capture_screenshot", "wait_until_rendered",
             "get_application_state", "get_transfer_function", "inspect.previews"].contains(name) else { return }
     var update: [String: Any] = ["source": "assistant", "type": "observation", "operation": name]
-    if let fields = event["result"] as? [String: Any] {
+    if let transitions = result["transitions"] as? [[String: Any]] {
+      // Take measurements from the full sweep, not a possibly truncated preview report.
+      update["result"] = ["transitions": transitions]
+    } else if let fields = event["result"] as? [String: Any] {
       let findings = fields.filter { $0.key != "ok" && $0.key != "changed" }
       guard !findings.isEmpty else { return }
       update["result"] = findings
@@ -1853,7 +2050,8 @@ final class BorgVRAssistantCore {
   }
 
   private func clearPreviews() {
-    candidates.removeAll(); previewOrder.removeAll(); deliveredPreviews.removeAll()
+    activeSweep = nil
+    deliveredPreviews.removeAll()
     previewVersion = nil
   }
 
@@ -1862,6 +2060,8 @@ final class BorgVRAssistantCore {
     return previewOrder.filter { !deliveredPreviews.contains($0) && !attached.contains($0) }
   }
 
+  private static let sweepBatchSize = 5
+
   private func nextPreviews(preferred: [String] = [], at version: AssistantEvidenceVersion) throws -> Bool {
     let remaining = remainingPreviews(at: version)
     guard !remaining.isEmpty else { return false }
@@ -1869,7 +2069,7 @@ final class BorgVRAssistantCore {
     var chosen: [String] = []
     for id in preferred + remaining where unseen.contains(id) && !chosen.contains(id) {
       chosen.append(id)
-      if chosen.count == 2 { break }
+      if chosen.count == Self.sweepBatchSize { break }
     }
     try stagePreviews(chosen, at: version)
     recordObservation("inspect.previews", result: ["presented_ids": chosen], imageIDs: chosen)
@@ -1970,19 +2170,21 @@ final class BorgVRAssistantCore {
     return try imageForModel(png).data
   }
 
-  private func investigate(_ workflow: AssistantKnowledge.Workflow, channel: Int, at version: AssistantEvidenceVersion) async throws {
+  private func investigate(_ workflow: AssistantKnowledge.Workflow, channel: Int, at version: AssistantEvidenceVersion,
+                           progress: (Int, Int) -> Void) async throws {
     for step in workflow.steps {
       switch step.kind {
         case .screenshot:
           _ = try await perform("capture_screenshot", arguments: ["max_width": step.width ?? 192], at: version, read: true)
         case .intensityScan:
           guard let scan = step.scan else { throw VoiceAgentError.protocolViolation }
-          try await sweep(scan, channel: channel, at: version)
+          try await sweep(scan, channel: channel, at: version, progress: progress)
       }
     }
   }
 
-  private func sweep(_ scan: AssistantKnowledge.Scan, channel: Int, at version: AssistantEvidenceVersion) async throws {
+  private func sweep(_ scan: AssistantKnowledge.Scan, channel: Int, at version: AssistantEvidenceVersion,
+                     progress: (Int, Int) -> Void) async throws {
     try Task.checkCancellation()
     guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
     let view = workspace.sweepView()
@@ -1994,17 +2196,17 @@ final class BorgVRAssistantCore {
 
     let timing = AssistantSweepTiming()
     var completed = false
-    defer { Self.log.notice("Assistant sweep timing: \(timing.summary(channel: channel, completed: completed), privacy: .public)") }
+    defer { onDiagnostic?("sweep timing", timing.summary(channel: channel, completed: completed)) }
     try await AssistantSweepTiming.local.withValue(timing) {
       try await RenderOperationTiming.local.withValue(timing.render) {
-        try await liveSweep(scan, channel: channel, at: version, view: view)
+        try await liveSweep(scan, channel: channel, at: version, view: view, progress: progress)
       }
     }
     completed = true
   }
 
   private func liveSweep(_ scan: AssistantKnowledge.Scan, channel: Int, at version: AssistantEvidenceVersion,
-                         view: AssistantSweepView?) async throws {
+                         view: AssistantSweepView?, progress: (Int, Int) -> Void) async throws {
     func command(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any] {
       try Task.checkCancellation()
       guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
@@ -2026,33 +2228,43 @@ final class BorgVRAssistantCore {
     }
     let evidence: AssistantSweepCache.Evidence
     let timing = AssistantSweepTiming.current
-    let previewWidth = 512
     var useRaw = timing?.prefersRawCapture ?? true
+    func apply(_ opacity: GSCRamp) async throws {
+      let samples = opacity.samples(count: original.count, rainbow: scan.palette == "rainbow")
+        .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
+      effectInFlight = true
+      _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
+    }
+    func capture(_ previewWidth: Int, _ previous: (any AssistantPreviewFrame)?) async throws -> any AssistantPreviewFrame {
+      _ = try await command("wait_until_rendered", ["timeout_seconds": 5])
+      if useRaw {
+        let start = ContinuousClock.now
+        let raw = try await workspace.captureSweepPreview(maxWidth: previewWidth, previous: previous, at: version)
+        timing?.record(.rawCapture, duration: start.duration(to: .now))
+        try Task.checkCancellation()
+        guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+        if let raw {
+          timing?.rawFrames += 1
+          return raw
+        }
+        useRaw = false
+      }
+      let result = try await command("capture_screenshot", ["include_alpha": true, "max_width": previewWidth])
+      guard let content = result["content"] as? [[String: Any]], let raw = content.first?["data"] as? String,
+            raw.utf8.count <= 4_000_000, let png = Data(base64Encoded: raw), let image = workspace.decodeSweepPreview(png) else {
+        throw VoiceAgentError.commandFailed
+      }
+      return image
+    }
     do {
-      evidence = try await collectSweep(scan, channel: channel, at: version) { opacity, previous in
-        let samples = opacity.samples(count: original.count, rainbow: scan.palette == "rainbow")
-          .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
-        effectInFlight = true
-        _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
-        _ = try await command("wait_until_rendered", ["timeout_seconds": 5])
-        if useRaw {
-          let start = ContinuousClock.now
-          let raw = try await workspace.captureSweepPreview(maxWidth: previewWidth, previous: previous, at: version)
-          timing?.record(.rawCapture, duration: start.duration(to: .now))
-          try Task.checkCancellation()
-          guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
-          if let raw {
-            timing?.rawFrames += 1
-            return raw
-          }
-          useRaw = false
+      if let width = scan.transitionWidth {
+        evidence = try await scriptedSweep(scan, width: width, channel: channel, at: version,
+                                           progress: progress, apply: apply, capture: capture)
+      } else {
+        evidence = try await collectBands(scan, channel: channel, at: version, progress: progress) { opacity, previous in
+          try await apply(opacity)
+          return try await capture(512, previous)
         }
-        let result = try await command("capture_screenshot", ["include_alpha": true, "max_width": previewWidth])
-        guard let content = result["content"] as? [[String: Any]], let raw = content.first?["data"] as? String,
-              raw.utf8.count <= 4_000_000, let png = Data(base64Encoded: raw), let image = workspace.decodeSweepPreview(png) else {
-          throw VoiceAgentError.commandFailed
-        }
-        return image
       }
     } catch {
       // Stop and user takeover leave the app at its current settings.
@@ -2070,8 +2282,7 @@ final class BorgVRAssistantCore {
 
   private func presentSweep(_ evidence: AssistantSweepCache.Evidence, channel: Int,
                             at version: AssistantEvidenceVersion, reused: Bool) throws {
-    candidates = evidence.candidates
-    previewOrder = evidence.order
+    activeSweep = evidence
     previewVersion = version
     deliveredPreviews.removeAll()
     let initialIDs = model is any AssistantSweepModel ? [] : evidence.initialIDs
@@ -2085,39 +2296,32 @@ final class BorgVRAssistantCore {
   }
 
   private func selectFromSweep(using model: any AssistantSweepModel, request: String, dataset: [String: Any],
-                               at version: AssistantEvidenceVersion, deadline: ContinuousClock.Instant) async throws -> AssistantDecision? {
+                               at version: AssistantEvidenceVersion, deadline: ContinuousClock.Instant,
+                               progress: (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> AssistantDecision? {
     func checkSweep() throws {
       try Task.checkCancellation()
       guard ContinuousClock.now < deadline else { throw VoiceAgentError.timedOut }
       guard previewVersion == version, workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
     }
-    let series = try previewOrder.map { id in
-      guard let candidate = candidates[id] else { throw VoiceAgentError.contextChanged }
-      return (id: id, candidate: candidate)
-    }.sorted { $0.candidate.opacity.low < $1.candidate.opacity.low }
-    var descriptions: [AssistantSweepDescription] = []
-    for start in stride(from: 0, to: series.count, by: 2) {
-      let images = series.dropFirst(start).prefix(2).map { (id: $0.id, png: $0.candidate.png) }
-      let ids = images.map(\.id)
-      let context = AssistantSweepDescriptionContext(dataset: dataset, previewCount: series.count,
-                                                      firstPreviewIndex: start + 1, previousPreview: descriptions.last)
-      let batch = try await retryStructuredPhase {
-        try checkSweep()
-        let described = try await model.describeSweepPreviews(images, context: context)
-        try checkSweep()
-        guard described.count == ids.count, Set(described.map(\.id)) == Set(ids) else {
-          throw AssistantRunFailure.modelDecisionInvalid
-        }
-        let byID = Dictionary(uniqueKeysWithValues: described.map { ($0.id, $0.description) })
-        return try ids.map { id -> AssistantSweepDescription in
-          guard let description = Self.nonblank(byID[id], limit: 400) else { throw AssistantRunFailure.modelDecisionInvalid }
-          return .init(id: id, description: description)
-        }
-      }
-      descriptions += batch
+    try checkSweep()
+    guard let activeSweep else { throw VoiceAgentError.contextChanged }
+    let descriptions: [AssistantSweepDescription]
+    let reused: Bool
+    if let cached = activeSweep.descriptions, cached.modelID == model.sweepDescriptionModelID,
+       NSDictionary(dictionary: cached.dataset).isEqual(to: dataset) {
+      descriptions = cached.items
+      reused = true
+    } else {
+      descriptions = try await describeSweep(activeSweep, using: model, dataset: dataset,
+                                             checkSweep: checkSweep, progress: progress)
+      try checkSweep()
+      guard !descriptions.isEmpty else { return nil }
+      activeSweep.descriptions = (model.sweepDescriptionModelID, dataset, descriptions)
+      reused = false
     }
-    guard !descriptions.isEmpty else { return nil }
-    traceState("sweep descriptions", ["previews": descriptions.map { ["id": $0.id, "description": $0.description] }])
+    progress(.selectingPreview, nil)
+    traceState(reused ? "sweep descriptions (cached)" : "sweep descriptions",
+               ["previews": descriptions.map { ["id": $0.id, "description": $0.description] }])
     let selection = try await retryStructuredPhase {
       try checkSweep()
       let selection = try await model.selectSweepPreview(request: request, descriptions: descriptions)
@@ -2147,10 +2351,41 @@ final class BorgVRAssistantCore {
                  arguments: encoded, focus: nil, text: nil)
   }
 
-  private func collectSweep(_ scan: AssistantKnowledge.Scan, channel: Int, at version: AssistantEvidenceVersion,
+  private func describeSweep(_ evidence: AssistantSweepCache.Evidence, using model: any AssistantSweepModel,
+                             dataset: [String: Any], checkSweep: () throws -> Void,
+                             progress: (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> [AssistantSweepDescription] {
+    let series = try evidence.order.map { id in
+      guard let candidate = evidence.candidates[id] else { throw VoiceAgentError.contextChanged }
+      return (id: id, candidate: candidate)
+    }.sorted { $0.candidate.opacity.low < $1.candidate.opacity.low }
+    var descriptions: [AssistantSweepDescription] = []
+    for start in stride(from: 0, to: series.count, by: Self.sweepBatchSize) {
+      let images = series.dropFirst(start).prefix(Self.sweepBatchSize).map { (id: $0.id, png: $0.candidate.png) }
+      progress(.describingPreviews, "\(start + images.count) / \(series.count)")
+      let context = AssistantSweepDescriptionContext(dataset: dataset, previewCount: series.count,
+                                                      firstPreviewIndex: start + 1, previousDescription: descriptions.last?.description)
+      let batch = try await retryStructuredPhase {
+        try checkSweep()
+        let described = try await model.describeSweepPreviews(images, context: context)
+        try checkSweep()
+        guard described.count == images.count else { throw AssistantRunFailure.modelDecisionInvalid }
+        return try zip(images, described).map { image, text -> AssistantSweepDescription in
+          guard let description = Self.nonblank(text, limit: 400) else { throw AssistantRunFailure.modelDecisionInvalid }
+          return .init(id: image.id, description: description)
+        }
+      }
+      descriptions += batch
+    }
+    return descriptions
+  }
+
+  private func collectBands(_ scan: AssistantKnowledge.Scan, channel: Int, at version: AssistantEvidenceVersion,
+                            progress: (Int, Int) -> Void,
                             capture: (VoiceAgentPreviewOpacity, (any AssistantPreviewFrame)?) async throws -> any AssistantPreviewFrame) async throws
     -> AssistantSweepCache.Evidence {
     var renders = 0
+    let limit = scan.maxPreviews
+    var nextUpdate = ContinuousClock.now
     let prefix = "scan-" + String(UUID().uuidString.prefix(8))
     func render(_ low: Double, _ high: Double, shape: VoiceAgentPreviewOpacity.Shape,
                 previous: (any AssistantPreviewFrame)? = nil) async throws -> SweepPoint {
@@ -2159,16 +2394,15 @@ final class BorgVRAssistantCore {
       guard let opacity = VoiceAgentPreviewOpacity(shape, low: low, high: high) else {
         throw VoiceAgentError.protocolViolation
       }
+      // Avoid invalidating the editor and chat on every rendered frame.
+      if let limit, ContinuousClock.now >= nextUpdate || renders + 1 == limit {
+        progress(renders + 1, limit)
+        nextUpdate = ContinuousClock.now + .milliseconds(120)
+      }
       let image = try await capture(opacity, previous)
       renders += 1
       AssistantSweepTiming.current?.captures += 1
       return .init(id: "\(prefix)-\(renders)", opacity: opacity, image: image)
-    }
-
-    if let width = scan.transitionWidth {
-      return try await thresholdSweep(scan, channel: channel, at: version) { threshold, previous in
-        try await render(threshold, threshold + width, shape: .smoothstep, previous: previous)
-      }
     }
 
     guard let initialBands = scan.initialBands, let maxPreviews = scan.maxPreviews, let minWidth = scan.minWidth else {
@@ -2207,73 +2441,96 @@ final class BorgVRAssistantCore {
               "coverage": Double(count.1) / Double(entry.image.width * entry.image.height)]
     }
     return .init(candidates: Dictionary(uniqueKeysWithValues: try leaves.map { ($0.id, try $0.candidate(channel: channel, palette: scan.palette)) }), order: ranked.map(\.0),
-      initialIDs: ranked.filter { $0.1 > 0 }.prefix(2).map(\.0), report: ["previews_rendered": renders, "bands": report,
+      initialIDs: ranked.filter { $0.1 > 0 }.prefix(Self.sweepBatchSize).map(\.0), report: ["previews_rendered": renders, "bands": report,
         "note": "The live renderer was used with a temporary opacity band. Coverage is not structure or noise recognition. If offered, inspect.previews advances to unseen images. Choose a preview by its rendered appearance before applying it."])
   }
 
-  private func thresholdSweep(_ scan: AssistantKnowledge.Scan, channel: Int, at version: AssistantEvidenceVersion,
-                              render: (Double, (any AssistantPreviewFrame)?) async throws -> SweepPoint) async throws
+  private func scriptedSweep(_ scan: AssistantKnowledge.Scan, width: Double, channel: Int,
+                             at version: AssistantEvidenceVersion, progress: (Int, Int) -> Void,
+                             apply: @escaping @MainActor (GSCRamp) async throws -> Void,
+                             capture: @escaping @MainActor (Int, (any AssistantPreviewFrame)?) async throws -> any AssistantPreviewFrame) async throws
     -> AssistantSweepCache.Evidence {
-    let steps = 100
-    let delay = 4
-    let maxCandidates = 10
-    let start = try await render(0, nil)
-    var reference = start
-    var referenceStep = 0
-    var firstSignificantStep: Int?
-    var bestFallback: (preview: SweepPoint, step: Int, change: Double)?
+    // The active package supplies the source, never the model. This host
+    // deliberately has no file, network or desktop commands.
+    let script = try scan.program()
+    script.onLine = { [weak self] line in self?.onScriptLine?(line) }
+    defer { onScriptLine?(nil) }
+    script.setVariable("channel", String(channel))
+    script.setVariable("palette", scan.palette)
+    script.setVariable("width", String(width))
+    script.setVariable("cutoff", String(scan.differenceThreshold))
+
+    let imaging = GSCImaging<SweepPoint>()
+    let prefix = "scan-" + String(UUID().uuidString.prefix(8))
+    var renders = 0
+    var writes = 0
+    var current: GSCRamp?
+    var pendingProgress: (Int, Int)?
+    imaging.register(in: script, smoothstep: { target, ramp, palette in
+      guard target == channel, palette == scan.palette, writes < 512 else { throw VoiceAgentError.protocolViolation }
+      writes += 1
+      try await apply(ramp)
+      current = ramp
+    }, capture: { size, previous in
+      guard let opacity = current, renders < 512 else { throw VoiceAgentError.protocolViolation }
+      let image = try await capture(size, previous?.image)
+      renders += 1
+      AssistantSweepTiming.current?.captures += 1
+      return SweepPoint(id: "\(prefix)-\(renders)", opacity: opacity, image: image)
+    }, difference: { before, after in
+      try await AssistantSweepTiming.difference(before.image, after.image, color: true)
+    }, progress: { pendingProgress = ($0, $1) })
+
     var previews: [SweepPoint] = []
-    var candidateSteps: [Int] = []
     var transitions: [[String: Any]] = []
-    var lastStep = 0
-
-    // Keep the reference fixed until a new preview is selected so small changes can accumulate.
-    for index in 1...steps {
-      let frame = try await render(Double(index) / Double(steps), reference.image)
-      lastStep = index
-      let change = try await AssistantSweepTiming.difference(reference.image, frame.image, color: true)
-      guard change >= scan.differenceThreshold else {
-        firstSignificantStep = nil
-        if previews.isEmpty, change > (bestFallback?.change ?? 0) {
-          bestFallback = (frame, index, change)
+    for signature: [ArgType] in [[.string, .string], [.string, .string, .string, .double, .int, .double]] {
+      script.registerCommand("emit", signature) { args in
+        guard case .string("preview") = args[0], case .string(let id) = args[1],
+              let frame = imaging.frame(id), previews.count < 32,
+              !previews.contains(where: { $0.id == frame.id }) else { return .invalidArguments }
+        if args.count > 2 {
+          guard case .string(let ref) = args[2], let reference = imaging.frame(ref),
+                case .double(let crossed) = args[3], (0...1).contains(crossed),
+                case .int(let delay) = args[4], delay >= 0,
+                case .double(let change) = args[5], (0...1).contains(change) else { return .invalidArguments }
+          transitions.append(["reference_threshold": reference.opacity.low, "crossed_threshold": crossed,
+                              "changed_fraction": change, "candidate_id": frame.id,
+                              "candidate_threshold": frame.opacity.low, "delay_steps": delay])
+          Self.log.notice("Assistant sweep transition: crossed=\(crossed, privacy: .public) change=\(change, privacy: .public) candidate=\(frame.opacity.low, privacy: .public)")
         }
-        continue
+        previews.append(frame)
+        return .success
       }
-      let firstStep = firstSignificantStep ?? index
-      firstSignificantStep = firstStep
-      guard index >= firstStep + delay || index == steps else { continue }
+    }
 
-      transitions.append(["reference_threshold": reference.opacity.low, "crossed_threshold": Double(firstStep) / Double(steps),
-                          "changed_fraction": change, "candidate_id": frame.id,
-                          "candidate_threshold": frame.opacity.low, "delay_steps": index - firstStep])
-      Self.log.notice("Assistant sweep transition: reference_step=\(referenceStep, privacy: .public) crossed_step=\(firstStep, privacy: .public) changed_fraction=\(change, privacy: .public) candidate_step=\(index, privacy: .public) selected=true")
-      previews.append(frame)
-      candidateSteps.append(index)
-      reference = frame
-      referenceStep = index
-      firstSignificantStep = nil
-      bestFallback = nil
-      if previews.count == maxCandidates { break }
+    var nextUpdate = ContinuousClock.now
+    while true {
+      try Task.checkCancellation()
+      guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+      let result = try await script.runAsyncBatch()
+      if let (count, limit) = pendingProgress, ContinuousClock.now >= nextUpdate || result == .finished {
+        progress(count, limit)
+        pendingProgress = nil
+        nextUpdate = ContinuousClock.now + .milliseconds(120)
+      }
+      if result == .finished { break }
+      guard result == .success else {
+        Self.log.error("Assistant GSC \(scan.assetName, privacy: .public):\(script.lastErrorLine ?? 0) \(result.description, privacy: .public)")
+        throw VoiceAgentError.commandFailed
+      }
     }
     try Task.checkCancellation()
     guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+    guard !previews.isEmpty else { throw VoiceAgentError.commandFailed }
     Self.log.notice("Assistant sweep: significant_transitions=\(transitions.count, privacy: .public) cutoff=\(scan.differenceThreshold, privacy: .public)")
-    if previews.isEmpty {
-      previews = [bestFallback?.preview ?? start]
-      candidateSteps = [bestFallback?.step ?? 0]
-      if let bestFallback {
-        Self.log.notice("Assistant sweep fallback: reference_step=0 changed_fraction=\(bestFallback.change, privacy: .public) candidate_step=\(bestFallback.step, privacy: .public)")
-      }
-    }
-    Self.log.notice("Assistant sweep previews: collected_through_step=\(lastStep, privacy: .public) candidate_steps=\(candidateSteps.map(String.init).joined(separator: ","), privacy: .public) initial_steps=\(candidateSteps.prefix(2).map(String.init).joined(separator: ","), privacy: .public)")
-    let report: [String: Any] = ["previews_rendered": lastStep + 1, "mode": "smoothstep",
+    let report: [String: Any] = ["previews_rendered": renders, "mode": "smoothstep",
       "significant_change": !transitions.isEmpty, "transitions": transitions, "previews": previews.map { entry in
         ["id": entry.id, "channel": channel, "threshold": entry.opacity.low,
          "opaque_from": entry.opacity.high] as [String: Any]
       },
-      "note": "The live renderer used a temporary smooth RGBA ramp. Each changed_fraction compares the selected frame with the previous selected frame (or the start frame), relative to visible content. The candidate is up to four steps after the change first crossed the cutoff. This is not a material label or a segmentation."]
+      "note": "The live renderer used a temporary smooth RGBA ramp. Each changed_fraction compares the selected frame with the reference frame relative to visible content. This is not a material label or a segmentation."]
     return .init(candidates: Dictionary(uniqueKeysWithValues: try previews.map { ($0.id, try $0.candidate(channel: channel, palette: scan.palette)) }), order: previews.map(\.id),
-                 initialIDs: previews.prefix(2).map(\.id), report: report)
+                 initialIDs: previews.prefix(Self.sweepBatchSize).map(\.id), report: report)
   }
 
   private var workflowLabel: String { lastOperation ?? "intensity scan" }
@@ -2294,16 +2551,18 @@ final class BorgVRAssistantCore {
   }
 
   private static let nextPreviewsTool: [String: Any] = [
-    "name": "inspect.previews", "description": "Attach the next up to two unseen internal previews. Call with {} to advance; optional ids prioritize specific unseen previews. Old or unknown IDs do not change which previews are eligible. The user cannot see these images.",
+    "name": "inspect.previews", "description": "Attach the next up to \(sweepBatchSize) unseen internal previews. Call with {} to advance; optional ids prioritize specific unseen previews. Old or unknown IDs do not change which previews are eligible. The user cannot see these images.",
     "inputSchema": ["type": "object", "additionalProperties": false,
-                    "properties": ["ids": ["type": "array", "minItems": 1, "maxItems": 2, "items": ["type": "string"]]]],
+                    "properties": ["ids": ["type": "array", "minItems": 1, "maxItems": sweepBatchSize, "items": ["type": "string"]]]],
   ]
 
-  private static let orientationToolDefinition: [String: Any] = [
-    "name": AssistantKnowledge.orientationTool,
-    "description": "Inspect the current pose for an orientation goal. Attach lit and unlit live images of the same pose, or one in isovalue mode. Restores the original render mode before returning. Does not rotate or edit the transfer function.",
-    "inputSchema": ["type": "object", "additionalProperties": false, "properties": [:]],
-  ]
+  private static func orientationToolDefinition(for mode: OrientationMode) -> [String: Any] {
+    let capture = mode == .iso ? "Attach one live image." :
+      "Attach lit and unlit images of the same pose and restore the render mode. A clear match in either image confirms the pose."
+    return ["name": AssistantKnowledge.orientationTool,
+            "description": "Use inspect.orientation to check a named pose before a correction and after rotation. " + capture,
+            "inputSchema": ["type": "object", "additionalProperties": false, "properties": [:]] as [String: Any]]
+  }
 
   private static let applyPreviewTool: [String: Any] = [
     "name": "apply_preview", "description": "Copy an inspected sweep preview unchanged when the user wants its existing palette and opacity. Replaces RGB and alpha exactly. For revealing a structure with a chosen color, use apply_colored_preview instead.",

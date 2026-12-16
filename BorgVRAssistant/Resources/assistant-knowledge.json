@@ -6,16 +6,40 @@
       "text": "Use confirmed state or fresh observations to resolve an open question. Distinguish the requested visual effect from the command that produces it. If a concrete command is already specified, no unnecessary visual investigation is needed."
     },
     {
-      "id": "view.visibility", "operations": ["rotate_view", "set_transform", "set_clipping", "set_transfer_function_component", "set_render_mode", "set_lighting", "edit_volume"],
-      "text": "For a visibility goal in a loaded volume, honor an explicitly requested method. Otherwise use current state or a fresh view to determine why the target is not visible before choosing a method. If it is off-screen or the viewing angle is wrong, translate or rotate the volume. If material in front blocks it, consider reversible clipping. If opacity is the issue and intensities can distinguish the target, adjust the transfer function. If the target is present but difficult to read, compare render modes or lighting. Edit voxels only when the user requests a change to the volume data, subject to local approval. If the cause is unclear, choose an available observation that distinguishes plausible causes rather than trying unrelated changes. Apply the smallest justified change and inspect the live result before choosing another method."
+      "id": "view.visibility", "operations": ["rotate_view", "set_transform", "set_clipping", "set_transfer_function_component", "set_transfer_function_2d", "set_render_mode", "set_lighting", "set_iso_value", "edit_volume"],
+      "text": "For a visibility goal in a loaded volume, honor an explicitly requested method if available. Otherwise use current state or a fresh view to determine why the target is not visible before choosing a method. If the cause is unclear, choose an available observation that distinguishes plausible causes rather than trying unrelated changes. Apply the smallest justified change and inspect the live result before choosing another method."
+    },
+    {
+      "id": "view.transform", "operations": ["rotate_view", "set_transform"],
+      "text": "If the target is off-screen or the viewing angle is wrong, translate or rotate the volume."
+    },
+    {
+      "id": "view.clipping", "operations": ["set_clipping"],
+      "text": "If material in front blocks the target, consider reversible clipping."
+    },
+    {
+      "id": "view.transfer", "operations": ["set_transfer_function_component", "set_transfer_function_2d"],
+      "text": "If opacity is the issue and intensities can distinguish the target, adjust the transfer function."
+    },
+    {
+      "id": "view.rendering", "operations": ["set_render_mode", "set_lighting", "set_iso_value"],
+      "text": "If the target is present but difficult to read, consider the available rendering controls."
+    },
+    {
+      "id": "view.editing", "operations": ["edit_volume"],
+      "text": "Edit voxels only when the user requests a change to the volume data, subject to local approval."
     },
     {
       "id": "intensity.component", "operations": ["inspect.intensity_bands", "inspect.previews", "get_transfer_function", "set_transfer_function_component", "apply_colored_preview", "apply_preview"],
       "text": "To reveal a structure with the 1D transfer function, start with the intensity sweep when available. If a sweep preview shows the requested structure, use it with the requested color, or white if no color was requested. Only edit components directly if no preview fits or the sweep is unavailable. Honor explicit requests for partial edits or for copying a preview unchanged. Check the live result."
     },
     {
-      "id": "intensity.distribution", "operations": ["get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d"],
-      "text": "For intensity statistics use the 1D histogram. To separate structures with similar values but different boundary strength use the 2D histogram: X is normalized scalar value, Y is normalized gradient magnitude. Start coarse and refine if needed. These are voxel counts over the whole active volume, not visible pixels or structure labels. Missing data is not zero. Check the render mode: 1D and 2D TFs are independent. For a partial 2D change read all primitive pages, preserve unrelated shapes and IDs and submit the full list. Use transfer_function_2d or transfer_function_2d_lighting to display it and verify the result."
+      "id": "intensity.distribution", "operations": ["get_histogram_1d"],
+      "text": "For intensity statistics use the 1D histogram. These are voxel counts over the whole active volume, not visible pixels or structure labels. Missing data is not zero."
+    },
+    {
+      "id": "intensity.distribution_2d", "operations": ["get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d"],
+      "text": "To separate structures with similar values but different boundary strength use the 2D histogram: X is normalized scalar value, Y is normalized gradient magnitude. Start coarse and refine if needed. These are voxel counts over the whole active volume, not visible pixels or structure labels. Missing data is not zero. For a partial 2D change read all primitive pages, preserve unrelated shapes and IDs and submit the full list. Editing the 2D TF does not change the render mode. Verify the result in an available 2D mode."
     },
     {
       "id": "geometry.pose", "operations": ["rotate_view", "set_transform"],
@@ -23,7 +47,7 @@
     },
     {
       "id": "geometry.pose_lighting", "operations": ["inspect.orientation"],
-      "text": "Use inspect.orientation whenever visual evidence is needed to determine or verify a named orientation. Do not assemble the comparison yourself with set_render_mode or separate screenshots. BorgVR captures the same pose with and without lighting, or only once in isovalue mode, and restores the original render mode and leaves the transfer function unchanged. A clear match in either image confirms the pose. If neither confirms it, seek a better cue or make a justified correction, then run inspect.orientation again. Use an ordinary screenshot only if the workflow is unavailable or the user explicitly disallows changing render mode. Exact rotations or poses established from reliable orientation metadata do not need a visual comparison."
+      "text": "Use inspect.orientation whenever visual evidence is needed to determine or verify a named orientation. Do not assemble the comparison yourself with manual mode changes or separate screenshots. BorgVR captures the same pose and restores the original render mode. A clear match in any supplied image confirms the pose. If none confirms it, seek a better cue or make a justified correction, then run inspect.orientation again. Use an ordinary screenshot if the user explicitly disallows changing render mode. Exact rotations or poses established from reliable orientation metadata do not need a visual comparison."
     },
     {
       "id": "geometry.position", "operations": ["pick_screenshot_positions"],
@@ -38,19 +62,19 @@
     "root": "assistant",
     "nodes": [
       {"id": "assistant", "kind": "root", "description": "What does the user want to do?", "children": ["visibility"],
-       "ruleIDs": ["state.before_guessing", "view.visibility"]},
+       "ruleIDs": ["state.before_guessing", "view.visibility", "view.transform", "view.clipping", "view.transfer", "view.rendering", "view.editing"]},
       {"id": "visibility", "kind": "goal", "description": "Reveal or emphasize a structure in a loaded volume. Use observations to distinguish causes if the user leaves the method open.",
        "children": ["visibility.transform", "visibility.clipping", "visibility.tf", "visibility.rendering", "visibility.editing"]},
-      {"id": "visibility.transform", "kind": "method", "description": "Reframe the target or change the viewing angle. If a named view is uncertain and screenshots are available, show the XYZ bounding box if hidden. Use inspect.orientation to check the pose before a correction and after any rotation. Accept a clear match in either orientation image. Do not infer anatomical front from the box alone.",
+      {"id": "visibility.transform", "kind": "method", "description": "Reframe the target or change the viewing angle. If a named view is uncertain and screenshots are available, show the XYZ bounding box if hidden. Check the pose before a correction and after any rotation. Do not infer anatomical front from the box alone.",
        "methodNames": ["drehe", "rotiere", "verschiebe", "rotate", "translate", "pan"],
        "operations": ["rotate_view", "set_transform"], "children": ["transform.reference_box", "transform.observe_pose", "transform.verify_pose"]},
       {"id": "visibility.clipping", "kind": "method", "description": "Use reversible clipping when material in front blocks the target and spatial separation can reveal it.",
        "methodNames": ["clippe", "clipping", "clip", "querschnitt", "cutaway"],
        "operations": ["set_clipping"], "children": ["visibility.verify"]},
-      {"id": "visibility.tf", "kind": "method", "description": "Inspect histograms or adjust opacity and color by intensity (1D) or intensity and gradient magnitude (2D).",
+      {"id": "visibility.tf", "kind": "method", "description": "Inspect available histograms or adjust opacity and color using the transfer function.",
        "methodNames": ["TF", "Transferfunktion", "transfer function", "Histogramm", "histogram", "2D TF"],
-       "children": ["tf.distribution", "tf.observe_bands", "tf.read_curve", "tf.adjust", "tf.adjust_2d", "visibility.verify"]},
-      {"id": "visibility.rendering", "kind": "method", "description": "Compare render modes or lighting when the structure is present but contrast or shading makes it hard to read.",
+       "children": ["tf.distribution", "tf.distribution_2d", "tf.observe_bands", "tf.read_curve", "tf.adjust", "tf.adjust_2d", "visibility.verify"]},
+      {"id": "visibility.rendering", "kind": "method", "description": "Adjust available rendering controls when the structure is present but contrast or shading makes it hard to read.",
        "methodNames": ["Rendermodus", "Beleuchtung", "render mode", "lighting", "shading", "isovalue"],
        "operations": ["set_render_mode", "set_lighting", "set_iso_value"], "children": ["visibility.verify"]},
       {"id": "visibility.editing", "kind": "method", "description": "Change voxel data only if the user requests editing the volume itself. Local approvals still apply.",
@@ -58,16 +82,18 @@
        "operations": ["edit_volume"], "children": ["edit.locate", "visibility.verify"]},
       {"id": "transform.reference_box", "kind": "apply", "description": "When needed for a visual pose check, temporarily show the dataset XYZ bounding box; preserve the user's original visibility.",
        "operations": ["set_bounding_box"]},
-      {"id": "transform.observe_pose", "kind": "observe", "description": "Use inspect.orientation to observe the XYZ box and visible landmarks. If the box is outside the frame, temporarily zoom out uniformly before comparing. An ordinary screenshot is a fallback if the comparison is unavailable.",
+      {"id": "transform.observe_pose", "kind": "observe", "description": "Observe the XYZ box and visible landmarks. If the box is outside the frame, temporarily zoom out uniformly before comparing. Use an ordinary screenshot if a pose comparison is unavailable.",
        "operations": ["inspect.orientation", "capture_screenshot"], "ruleIDs": ["geometry.pose", "geometry.pose_lighting"]},
-      {"id": "transform.verify_pose", "kind": "verify", "description": "Verify the resulting pose with inspect.orientation. One clear match confirms the orientation.",
+      {"id": "transform.verify_pose", "kind": "verify", "description": "Verify the resulting pose. One clear match confirms the orientation.",
        "operations": ["inspect.orientation", "capture_screenshot"], "ruleIDs": ["geometry.pose", "geometry.pose_lighting", "render.verify"]},
       {"id": "edit.locate", "kind": "observe", "description": "For a visible target, establish its position reliably from a screenshot before proposing a volume edit.",
        "operations": ["pick_screenshot_positions"], "ruleIDs": ["geometry.position"]},
-      {"id": "tf.distribution", "kind": "observe", "description": "Read the scalar or joint histogram, or inspect the current 2D primitives.",
-       "operations": ["get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d"], "ruleIDs": ["intensity.distribution"]},
+      {"id": "tf.distribution", "kind": "observe", "description": "Read the scalar histogram.",
+       "operations": ["get_histogram_1d"], "ruleIDs": ["intensity.distribution"]},
+      {"id": "tf.distribution_2d", "kind": "observe", "description": "Read the joint histogram or inspect the current 2D primitives.",
+       "operations": ["get_histogram_2d", "get_transfer_function_2d"], "ruleIDs": ["intensity.distribution_2d"]},
       {"id": "tf.adjust_2d", "kind": "apply", "description": "Set a 2D transfer function using geometric primitives in the value/gradient plane.",
-       "operations": ["set_transfer_function_2d"], "ruleIDs": ["intensity.distribution"]},
+       "operations": ["set_transfer_function_2d"], "ruleIDs": ["intensity.distribution_2d"]},
       {"id": "tf.observe_bands", "kind": "observe", "description": "Inspect intensity transitions in the rendered sweep previews.",
        "operations": ["inspect.intensity_bands", "inspect.previews"], "ruleIDs": ["intensity.component"]},
       {"id": "tf.read_curve", "kind": "observe", "description": "Read the current transfer function.",
@@ -83,7 +109,7 @@
       "id": "inspect.intensity_bands",
       "description": "First 1D transfer-function workflow for revealing a requested structure, before editing components. Sweep a temporary RGBA ramp, restore the original curve, then describe candidate images and select a preview and color for the request if one fits. Otherwise return the sweep evidence. If the user stops the sweep, leave the visible curve in place.",
       "steps": [
-        {"kind": "intensityScan", "scan": {"differenceThreshold": 0.2, "palette": "grayscale", "transitionWidth": 0.06}}
+        {"kind": "intensityScan", "scan": {"script": "intensity-sweep.gsc", "differenceThreshold": 0.2, "palette": "grayscale", "transitionWidth": 0.06}}
       ]
     }
   ]

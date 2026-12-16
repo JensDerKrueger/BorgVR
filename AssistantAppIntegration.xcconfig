@@ -3,7 +3,10 @@
 #include "Assistant.xcconfig"
 // Only the knowledge editor shares a folder between library sources and viewer resources.
 BORGVR_ASSISTANT_FILES_ = */KnowledgeEditor/Sources/KnowledgeEditor/*.swift
-BORGVR_ASSISTANT_FILES_BORGVR_DISABLE_ASSISTANT = */AppSupport/Voice/* */BorgVRAssistant/Resources/* */BORGVR-Render/Preview/RenderPreview.swift */KnowledgeEditor/Sources/KnowledgeEditor/* KnowledgeEditor.strings
+// The desktop GSC runner uses renderer previews even without the assistant.
+BORGVR_UNUSED_PREVIEW = */BORGVR-Render/Preview/RenderPreview.swift
+BORGVR_UNUSED_PREVIEW[sdk=macosx*] =
+BORGVR_ASSISTANT_FILES_BORGVR_DISABLE_ASSISTANT = */AppSupport/Voice/* */BorgVRAssistant/Resources/* $(BORGVR_UNUSED_PREVIEW) */KnowledgeEditor/Sources/KnowledgeEditor/* KnowledgeEditor.strings
 EXCLUDED_SOURCE_FILE_NAMES = $(inherited) $(BORGVR_ASSISTANT_FILES_$(BORGVR_ASSISTANT_FLAG))
 BORGVR_ASSISTANT_LINK_ = -lBorgVRAssistant
 OTHER_LDFLAGS = $(inherited) $(BORGVR_ASSISTANT_LINK_$(BORGVR_ASSISTANT_FLAG))

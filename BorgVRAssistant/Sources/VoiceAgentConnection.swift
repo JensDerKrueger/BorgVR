@@ -69,6 +69,7 @@ final class VoiceAgentSettings: ObservableObject {
   @Published private(set) var profiles: [VoiceAgentProfile]
   @Published private(set) var selectedProfileID: UUID?
   @Published var speaks: Bool { didSet { defaults.set(speaks, forKey: "voiceAgent.speaks") } }
+  @Published var speaksProgress: Bool { didSet { defaults.set(speaksProgress, forKey: "voiceAgent.speaksProgress") } }
   @Published var responseLength: VoiceAgentResponseLength {
     didSet { defaults.set(responseLength.rawValue, forKey: "voiceAgent.responseLength") }
   }
@@ -115,6 +116,7 @@ final class VoiceAgentSettings: ObservableObject {
     profiles = stored.profiles
     selectedProfileID = stored.selected
     speaks = defaults.object(forKey: "voiceAgent.speaks") as? Bool ?? true
+    speaksProgress = defaults.bool(forKey: "voiceAgent.speaksProgress")
     responseLength = defaults.string(forKey: "voiceAgent.responseLength").flatMap(VoiceAgentResponseLength.init(rawValue:)) ?? .standard
     speechRateMultiplier = VoiceAgentSpeechRate.normalized(
       defaults.object(forKey: "voiceAgent.speechRateMultiplier") as? Double ?? VoiceAgentSpeechRate.defaultMultiplier)

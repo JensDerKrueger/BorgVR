@@ -25,7 +25,7 @@ struct VoiceAgentWindowHarness: App {
                                             appSettings: AppSettings())
     let agent = VoiceAgentController(settings:
       VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: "voice-window-harness"))
-    agent.configure(service: BorgVRScreenCommandService(session: session)) {
+    agent.configure(service: BorgVRScreenCommandService(session: session), visibility: { .init() }) {
       guard case .rendering(let dataset, let id) = appModel.datasetSessionState else { return nil }
       return VoiceAgentContext(datasetID: dataset.uniqueId, openingID: id, editStateID: nil)
     }

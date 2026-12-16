@@ -5,7 +5,7 @@ public enum VoiceAgentAnnotationPolicy {
   public static let maximumPoints = 256
   static let guidance = " Read application state and list existing annotations before changes. Coordinates are dataset-local [x,y,z] in [0,1], not pixels, world positions or patient axes. Omit id when creating; use a listed UUID when editing. Upsert replaces the complete item: preserve unmodified fields and measurement point IDs. Colors are normalized RGBA in [0,1], not bytes. Lists are paginated; check totalCount and truncated. Never invent anatomical orientation or precise 3D points from an ambiguous 2D view."
 
-  static func schema(for name: String) -> [String: Any]? {
+  static func schema(for name: String, features: VoiceAgentFeatures = .init()) -> [String: Any]? {
     let position: [String: Any] = ["type": "array", "items": ["type": "number", "minimum": 0, "maximum": 1], "minItems": 3, "maxItems": 3]
     let color: [String: Any] = ["type": "array", "items": ["type": "number", "minimum": 0, "maximum": 1], "minItems": 4, "maxItems": 4]
     let id: [String: Any] = ["type": "string", "maxLength": 36]
@@ -16,14 +16,18 @@ public enum VoiceAgentAnnotationPolicy {
         properties = ["offset": ["type": "integer", "minimum": 0, "maximum": 1_000_000],
                       "limit": ["type": "integer", "minimum": 1, "maximum": 64]]
       case "set_annotation_visibility":
-        properties = ["objects": ["type": "boolean"], "measurements": ["type": "boolean"]]
+        properties = [:]
+        if features.objects { properties["objects"] = ["type": "boolean"] }
+        if features.measurements { properties["measurements"] = ["type": "boolean"] }
       case "remove_object", "remove_measurement":
         properties = ["id": id]
         required = ["id"]
       case "clear_annotations":
-        properties = ["scope": ["type": "string", "enum": ["all", "markers", "measurements"]],
+        let scopes = features.objects && features.measurements ? ["all", "markers", "measurements"]
+          : [features.objects ? "markers" : "measurements"]
+        properties = ["scope": ["type": "string", "enum": scopes],
                       "confirm": ["type": "boolean"]]
-        required = ["confirm"]
+        required = scopes.contains("all") ? ["confirm"] : ["confirm", "scope"]
       case "upsert_sphere_marker":
         properties.merge(["position": position, "color": color,
           "radius": ["type": "number", "minimum": 0.005, "maximum": 1],

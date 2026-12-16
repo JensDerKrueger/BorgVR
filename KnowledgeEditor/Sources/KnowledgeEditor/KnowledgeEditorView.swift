@@ -52,7 +52,8 @@ public struct KnowledgeStatus {
 
 public struct KnowledgeActivity: Equatable {
   public enum Phase: String {
-    case intake, updatingState, deciding, executing, reviewing
+    case intake, updatingState, deciding, executing, reviewing, reviewingReply
+    case capturingStart, capturingResult, sweeping, describingPreviews, selectingPreview
 
     var title: String {
       switch self {
@@ -61,6 +62,12 @@ public struct KnowledgeActivity: Equatable {
         case .deciding: ke("Choosing next step")
         case .executing: ke("Running operation")
         case .reviewing: ke("Checking result")
+        case .reviewingReply: ke("Checking reply")
+        case .capturingStart: ke("Capturing initial view")
+        case .capturingResult: ke("Capturing result")
+        case .sweeping: ke("Scanning intensities")
+        case .describingPreviews: ke("Analyzing previews")
+        case .selectingPreview: ke("Selecting preview")
       }
     }
   }
@@ -72,9 +79,13 @@ public struct KnowledgeActivity: Equatable {
   public let operation: String?
   public let isRunning: Bool
   public let phase: Phase
+  public let goal: String?
+  public let previousOperation: String?
+  public let progress: String?
 
   public init(package: Data, path: [String], stepIDs: Set<String> = [], ruleIDs: Set<String> = [],
-              operation: String? = nil, isRunning: Bool = true, phase: Phase = .executing) {
+              operation: String? = nil, isRunning: Bool = true, phase: Phase = .executing,
+              goal: String? = nil, previousOperation: String? = nil, progress: String? = nil) {
     self.package = package
     self.path = path
     self.stepIDs = stepIDs
@@ -82,7 +93,12 @@ public struct KnowledgeActivity: Equatable {
     self.operation = operation
     self.isRunning = isRunning
     self.phase = phase
+    self.goal = goal
+    self.previousOperation = previousOperation
+    self.progress = progress
   }
+
+  var location: [String] { stepIDs.count == 1 ? path + stepIDs : path }
 
   func contains(_ id: String) -> Bool { path.contains(id) || stepIDs.contains(id) }
 
@@ -96,6 +112,12 @@ public struct KnowledgeActivity: Equatable {
   }
 }
 
+// Only the code view observes instruction changes, not the graph or chat.
+@MainActor @Observable
+final class KnowledgeScriptCursor {
+  var line: Int?
+}
+
 /// An editing session can be shared by several presentations without losing an unsaved draft.
 @MainActor
 public final class KnowledgeEditorSession: ObservableObject {
@@ -104,7 +126,16 @@ public final class KnowledgeEditorSession: ObservableObject {
   @Published private(set) var loadError: String?
   private(set) var baseline: Data?
 
-  public init() {}
+  let cursor = KnowledgeScriptCursor()
+  private let bundledScripts: [String]
+  private let loadScript: (String) -> String?
+
+  public init(bundledScripts: [String] = [], loadScript: @escaping (String) -> String? = { _ in nil }) {
+    self.bundledScripts = bundledScripts
+    self.loadScript = loadScript
+  }
+
+  public func executingLine(_ line: Int?) { cursor.line = line }
 
   func observe(_ active: Data?) {
     guard !hasDraft, baseline != active else { return }
@@ -115,7 +146,7 @@ public final class KnowledgeEditorSession: ObservableObject {
     baseline = active
     hasDraft = false
     do {
-      document = try active.map(KnowledgeDocument.init)
+      document = try active.map { try KnowledgeDocument(data: $0, bundledScripts: bundledScripts, loadScript: loadScript) }
       loadError = nil
     } catch {
       document = nil
@@ -124,7 +155,7 @@ public final class KnowledgeEditorSession: ObservableObject {
   }
 
   func openDraft(_ data: Data) throws {
-    document = try KnowledgeDocument(data: data)
+    document = try KnowledgeDocument(data: data, bundledScripts: bundledScripts, loadScript: loadScript)
     hasDraft = true
   }
 
@@ -148,7 +179,7 @@ private struct PackageFile: FileDocument {
   func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { .init(regularFileWithContents: data) }
 }
 
-private enum WorkspaceTab: Hashable { case graph, rules }
+private enum WorkspaceTab: Hashable { case graph, rules, scripts }
 enum EditorSelection: Equatable { case node(String), rule(String) }
 
 @MainActor
@@ -161,10 +192,13 @@ public struct KnowledgeEditorView: View {
   private let operations: KnowledgeOperations?
   private let activity: KnowledgeActivity?
   private let status: KnowledgeStatus?
+  private let communication: KnowledgeCommunication?
   private let validate: (Data) throws -> Void
   private let apply: ((Data) throws -> Void)?
   @State private var workspace: WorkspaceTab = .graph
+  @State private var selectedScript: String?
   @State private var selection: EditorSelection?
+  @State private var followedNode: String?
   @State private var detailPresented = false
   @State private var listPreference: Bool?
   @State private var query = ""
@@ -181,6 +215,7 @@ public struct KnowledgeEditorView: View {
 
   public init(session: KnowledgeEditorSession, activePackage: Data?, bundledPackage: Data? = nil,
               operations: KnowledgeOperations? = nil, activity: KnowledgeActivity? = nil, status: KnowledgeStatus? = nil,
+              communication: KnowledgeCommunication? = nil,
               validate: @escaping (Data) throws -> Void = { _ in }, apply: ((Data) throws -> Void)? = nil) {
     self.session = session
     self.activePackage = activePackage
@@ -188,6 +223,7 @@ public struct KnowledgeEditorView: View {
     self.operations = operations
     self.activity = activity
     self.status = status
+    self.communication = communication
     self.validate = validate
     self.apply = apply
   }
@@ -199,6 +235,19 @@ public struct KnowledgeEditorView: View {
 
   private var live: KnowledgeActivity? {
     visibleActivity?.highlighting(for: status?.request)
+  }
+
+  private var runningScript: String? {
+    guard let live, live.phase == .executing || live.phase == .sweeping,
+          let operation = live.operation
+    else { return nil }
+    return session.document?.scriptReferences[operation]
+  }
+
+  private func openScript(_ id: String) {
+    detailPresented = false
+    selectedScript = id
+    workspace = .scripts
   }
 
   public var body: some View {
@@ -215,16 +264,21 @@ public struct KnowledgeEditorView: View {
         if let document = session.document {
           HStack(spacing: 0) {
             VStack(spacing: 0) {
-              navigationBar(asList: list, inline: inlineInspector)
-              Divider()
-              if workspace == .graph {
+              if workspace != .scripts {
+                navigationBar(asList: list, inline: inlineInspector)
+                Divider()
+              }
+              if workspace == .scripts {
+                KnowledgeScriptView(session: session, scripts: document.scripts, selected: $selectedScript,
+                                    running: runningScript)
+              } else if workspace == .graph {
                 graph(document, asList: list, inline: inlineInspector)
               } else {
                 ruleList(document, inline: inlineInspector)
               }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if inlineInspector {
+            if inlineInspector && workspace != .scripts {
               Divider()
               inspector.frame(width: 340)
             }
@@ -236,10 +290,21 @@ public struct KnowledgeEditorView: View {
                                  description: session.loadError.map { Text(verbatim: $0) })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        if let communication {
+          Divider()
+          KnowledgeCommunicationPanel(log: communication, height: min(320, geometry.size.height * 0.32))
+        }
       }
       .onChange(of: inlineInspector) { _, wide in if wide { detailPresented = false } }
     }
     .onChange(of: activePackage, initial: true) { _, value in session.observe(value) }
+    .onChange(of: runningScript) { _, id in
+      if let id, !session.hasDraft { selectedScript = id }
+    }
+    .onChange(of: live?.location.last, initial: true) { _, id in
+      // Starting a draft stops live highlighting without replacing the inspector being edited.
+      if !session.hasDraft { followedNode = id }
+    }
     .sheet(isPresented: $detailPresented) {
       NavigationStack {
         inspector
@@ -282,10 +347,11 @@ public struct KnowledgeEditorView: View {
       Picker(ke("Workspace"), selection: $workspace) {
         Text(ke("Graph")).tag(WorkspaceTab.graph)
         Text(ke("Rules")).tag(WorkspaceTab.rules)
+        Text(verbatim: "GSC").tag(WorkspaceTab.scripts)
       }
       .pickerStyle(.segmented)
       .labelsHidden()
-      .frame(maxWidth: 260)
+      .frame(maxWidth: 320)
       Spacer(minLength: 0)
       Menu {
         Button(ke("Open JSON"), systemImage: "folder") { request(.importFile) }
@@ -372,19 +438,25 @@ public struct KnowledgeEditorView: View {
       } else if asList && visible.isEmpty {
         ContentUnavailableView(ke("No results"), systemImage: "magnifyingglass")
       } else if asList {
-        List {
-          ForEach(NodeKind.allCases, id: \.self) { kind in
-            let nodes = visible.filter { $0.kind == kind }
-            if !nodes.isEmpty {
-              Section(kind.title) {
-                ForEach(nodes) { node in
-                  itemRow(node.id, summary: node.description, icon: node.kind.icon, active: live?.contains(node.id) == true,
-                          selection: .node(node.id), inline: inline)
+        ScrollViewReader { reader in
+          List {
+            ForEach(NodeKind.allCases, id: \.self) { kind in
+              let nodes = visible.filter { $0.kind == kind }
+              if !nodes.isEmpty {
+                Section(kind.title) {
+                  ForEach(nodes) { node in
+                    itemRow(node.id, summary: node.description, icon: node.kind.icon, active: live?.contains(node.id) == true,
+                            selection: .node(node.id), inline: inline)
+                      .id(node.id)
+                  }
                 }
               }
             }
+          }.listStyle(.plain)
+          .onChange(of: live?.location.last, initial: true) { _, id in
+            if let id, query.isEmpty { reader.scrollTo(id) }
           }
-        }.listStyle(.plain)
+        }
       } else {
         let visibleSelection = inline ? inspectorSelection : selection
         let selectedID = if case .node(let id) = visibleSelection { id } else { Optional<String>.none }
@@ -439,7 +511,8 @@ public struct KnowledgeEditorView: View {
       case .node(let id) where document.node(id) != nil: return selection
       case .rule(let id) where document.rule(id) != nil: return selection
       default:
-        return workspace == .graph ? document.rootID.map(EditorSelection.node) : document.rules.first.map { .rule($0.id) }
+        return workspace == .graph ? (followedNode.flatMap { document.node($0)?.id } ?? document.rootID).map(EditorSelection.node) :
+          document.rules.first.map { .rule($0.id) }
     }
   }
 
@@ -447,7 +520,8 @@ public struct KnowledgeEditorView: View {
     GeometryReader { _ in
       if let selection = inspectorSelection, let document = session.document {
         KnowledgeInspector(session: session, document: document, selection: selection, operations: operations, activity: live,
-                           select: { self.selection = $0 }, remove: { self.selection = nil; detailPresented = false })
+                           openScript: openScript, select: { self.selection = $0 },
+                           remove: { self.selection = nil; detailPresented = false })
           .id(selectionID(selection))
       } else {
         ContentUnavailableView(ke("No selection"), systemImage: "sidebar.right")
@@ -458,22 +532,36 @@ public struct KnowledgeEditorView: View {
 
   private func activityBar(_ status: KnowledgeStatus, inline: Bool) -> some View {
     let trace = visibleActivity
-    let path = trace?.path ?? []
+    let path = trace?.location ?? []
     let running = status.request == .running
     return VStack(alignment: .leading, spacing: 5) {
-      Label(status.workspace.label, systemImage: "cube").font(.caption)
-        .foregroundStyle(.secondary).lineLimit(1)
-      HStack(spacing: 8) {
-        Label(running ? activity?.phase.title ?? status.request.title : status.request.title,
-              systemImage: running ? "record.circle" : "circle")
-          .font(.callout.weight(.semibold)).foregroundStyle(status.request.tint).lineLimit(1)
-        if running, let operation = activity?.operation {
-          Text(verbatim: operation).font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+      HStack {
+        Label(status.workspace.label, systemImage: "cube").font(.caption)
+          .foregroundStyle(.secondary).lineLimit(1)
+        if inline, let goal = activity?.goal {
+          Spacer()
+          Text(verbatim: goal).font(.callout).lineLimit(1).help(goal)
         }
       }
+      if !inline, let goal = activity?.goal {
+        Text(verbatim: goal).font(.callout).lineLimit(2).help(goal)
+      }
+      HStack(spacing: 8) {
+        if running { ProgressView().controlSize(.small) }
+        Text(running ? activity?.phase.title ?? status.request.title : status.request.title)
+          .font(.callout.weight(.semibold)).foregroundStyle(status.request.tint).lineLimit(1).layoutPriority(1)
+        if running, let progress = activity?.progress {
+          Text(verbatim: progress).font(.callout.monospacedDigit()).fixedSize()
+        }
+        if let id = runningScript, workspace != .scripts {
+          iconButton("chevron.left.forwardslash.chevron.right", "Show GSC script") { openScript(id) }
+        }
+        if inline { operationLabel }
+      }
+      if !inline { operationLabel }
       if !path.isEmpty {
         Button {
-          if let id = live?.stepIDs.sorted().first ?? path.last {
+          if let id = path.last {
             if workspace != .graph { workspace = .graph }
             pick(.node(id), inline: inline)
           }
@@ -490,6 +578,16 @@ public struct KnowledgeEditorView: View {
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private var operationLabel: some View {
+    if let operation = activity?.operation ?? activity?.previousOperation {
+      HStack(spacing: 5) {
+        if activity?.operation == nil || activity?.isRunning == false { Text(ke("Last operation")).foregroundStyle(.secondary) }
+        Text(verbatim: operation).fontDesign(.monospaced).truncationMode(.middle)
+      }
+      .font(.caption).lineLimit(1).help(operation)
+    }
   }
 
   private func statusBar(_ document: KnowledgeDocument) -> some View {

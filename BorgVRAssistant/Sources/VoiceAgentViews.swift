@@ -475,6 +475,7 @@ public struct VoiceAgentSettingsView: View {
         }
         Toggle(voiceAgentText("Confirm volume edits"), isOn: $settings.confirmsVolumeEdits)
         Toggle(voiceAgentText("Speak responses"), isOn: $settings.speaks)
+        Toggle(voiceAgentText("Speak progress updates"), isOn: $settings.speaksProgress)
         VStack(alignment: .leading, spacing: 4) {
           Text(voiceAgentText("Response length"))
           Picker(voiceAgentText("Response length"), selection: $settings.responseLength) {
@@ -511,7 +512,7 @@ public struct VoiceAgentSettingsView: View {
           Slider(value: $settings.speechRateMultiplier, in: VoiceAgentSpeechRate.range, step: 0.05)
             .accessibilityLabel(voiceAgentText("Speech rate"))
         }
-        .disabled(!settings.speaks)
+        .disabled(!settings.speaks && !settings.speaksProgress)
         Toggle(voiceAgentText("On-device speech recognition only"), isOn: $settings.onDeviceOnly)
         HStack {
           Button(voiceAgentText("Import knowledge package"), systemImage: "doc.badge.plus") {

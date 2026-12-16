@@ -2,6 +2,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 SOURCES="$ROOT/BorgVRAssistant/Sources"
+GSC="$ROOT/AppSupport/GSC"
 TEMP=$(mktemp -d)
 cleanup() {
   rm -rf "$TEMP"
@@ -12,7 +13,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
   "$ROOT/Tests/VoiceAgentAudioSessionTests.swift" -o "$TEMP/audio-session-tests"
 "$TEMP/audio-session-tests"
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
-  "$SOURCES/VoiceAgentProtocol.swift" "$SOURCES/VoiceAgentMarkdown.swift" \
+  "$GSC/GSCRamp.swift" "$SOURCES/VoiceAgentProtocol.swift" "$SOURCES/VoiceAgentMarkdown.swift" \
   "$SOURCES/VoiceAgentAnnotationPolicy.swift" \
   "$ROOT/Tests/VoiceAgentPolicyTests.swift" -o "$TEMP/policy-tests"
 "$TEMP/policy-tests"
@@ -28,10 +29,11 @@ xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
 "$TEMP/render-preview-tests"
 xcrun swiftc -parse-as-library -module-cache-path "$TEMP/policy-modules" \
   "$SOURCES/VoiceAgentProtocol.swift" "$SOURCES/VoiceAgentAnnotationPolicy.swift" \
-  "$SOURCES/BorgVRAssistantCore.swift" "$ROOT/AppSupport/Voice/BorgVRVoicePreview.swift" \
+  "$GSC"/*.swift "$SOURCES/BorgVRAssistantCore.swift" "$ROOT/AppSupport/Voice/BorgVRVoicePreview.swift" \
   "$PREVIEW/RenderPreview.swift" -I "$TEMP" -L "$TEMP" -lBorgVRRenderTiming \
   "$SOURCES/VoiceAgentModelClient.swift" \
   "$ROOT/Tests/AssistantCoreTests.swift" -o "$TEMP/assistant-core-tests"
+cp "$ROOT/BorgVRAssistant/Resources/"*.gsc "$TEMP/"
 "$TEMP/assistant-core-tests" "$ROOT/BorgVRAssistant/Resources/assistant-knowledge.json"
 if [ "$#" -eq 0 ]; then
   printf 'For native command, TLS and GSC integration, pass <macOS Debug products directory>.\n'

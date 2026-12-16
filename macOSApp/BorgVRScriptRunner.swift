@@ -82,6 +82,7 @@ final class BorgVRScriptRunner: ObservableObject {
   @Published private(set) var scriptLogWindowRequest = 0
 
   private let interpreter = CommandInterpreter()
+  private let imaging = GSCImaging<RenderPreviewImage>()
   private var executionTask: Task<Void, Never>?
   private var commandsRegistered = false
 
@@ -231,6 +232,7 @@ final class BorgVRScriptRunner: ObservableObject {
   }
 
   func stopScript() {
+    imaging.clear()
     windowCommandTask?.cancel()
     windowCommandTask = nil
     pendingWindowCommandKey = nil
@@ -276,13 +278,22 @@ final class BorgVRScriptRunner: ObservableObject {
 
   private func runLoop() async {
     while !Task.isCancelled, isRunning {
-      let result = interpreter.runBatch()
+      let result: CommandResultCode
+      do {
+        result = try await interpreter.runAsyncBatch()
+      } catch {
+        guard !Task.isCancelled else { return }
+        logError(error.localizedDescription)
+        result = .callbackError
+      }
+      guard !Task.isCancelled else { return }
       switch result {
         case .success, .triggerLoop:
           await Task.yield()
         case .waitingNoop:
           try? await Task.sleep(nanoseconds: 16_000_000)
         case .finished:
+          imaging.clear()
           logInfo("Script finished")
           releaseOutputDirectoryAccess()
           restoreRenderDisplaySync()
@@ -290,6 +301,7 @@ final class BorgVRScriptRunner: ObservableObject {
           statusText = String(localized: "No script active")
           return
         default:
+          imaging.clear()
           let lineText = interpreter.lastErrorLine.map { " in Zeile \($0)" } ?? ""
           logError("Script error\(lineText): \(result)")
           releaseOutputDirectoryAccess()
@@ -302,6 +314,38 @@ final class BorgVRScriptRunner: ObservableObject {
   }
 
   private func registerCommands() {
+    imaging.register(in: interpreter, smoothstep: { [weak self] channel, ramp, palette in
+      guard let session = self?.session, let service = self?.commandService else { throw BorgVRMCPCommandError.noDataset }
+      let count = try service.transferFunction(channel: channel).samples.count
+      let samples = ramp.samples(count: count, rainbow: palette == "rainbow")
+      try session.perform(.setTransferFunction(.init(channel: channel, samples: samples)), source: .gsc)
+    }, capture: { [weak self] size, previous in
+      guard let service = self?.commandService, let model = self?.appModel, model.rendererHasActiveDataset
+      else { throw BorgVRMCPCommandError.noDataset }
+      try await service.waitUntilRendered(after: model.completedRenderFrameCount, timeout: 5)
+      if let frame = try await service.captureRenderPreview(maxWidth: size, previous: previous?.frame) {
+        return .raw(frame)
+      }
+      let screenshot = try await service.captureScreenshot(includeAlpha: true, maxWidth: size)
+      guard let image = RenderPreviewImage.decodePNG(screenshot.pngData) else { throw RenderPreviewCapture.Failure.encoding }
+      return image
+    }, difference: { before, after in
+      try await before.compare(to: after, color: true, useGPU: true, verify: false).fraction
+    }, progress: { [weak self] current, total in
+      self?.scriptProgressValue = Double(current) / Double(total)
+      self?.scriptProgressText = "\(current) / \(total)"
+    })
+    register("savecapture", [.string, .string]) { [weak self] args in
+      guard let self, let image = self.imaging.frame(args.string(0)) else { return .invalidArguments }
+      do {
+        try image.png().write(to: self.screenshotURL(filename: args.string(1), extension: "png"), options: .atomic)
+        return .success
+      } catch {
+        self.logError(error.localizedDescription)
+        return .callbackError
+      }
+    }
+
     register("sessioncommand", [.string]) { [weak self] args in
       guard let self, let service = self.commandService else { return .callbackError }
       let command: BorgVRCommand

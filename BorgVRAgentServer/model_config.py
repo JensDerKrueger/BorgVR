@@ -134,7 +134,7 @@ class ModelConfig:
         if self.disable_custom_all_reduce:
             result += ["--disable-custom-all-reduce"]
         if self.vision:
-            result += ["--limit-mm-per-prompt", '{"image":2,"video":0}']
+            result += ["--limit-mm-per-prompt", '{"video":0}']
         if self.quantization != "auto":
             result += ["--quantization", self.quantization]
         if self.eager:

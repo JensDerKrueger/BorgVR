@@ -111,7 +111,8 @@ struct VoiceAgentTests {
     var commandEvents: [BorgVRCommandEvent] = []
     let commandObservation = session.commandEvents.sink { commandEvents.append($0) }
     defer { commandObservation.cancel() }
-    let bridge = BorgVRVoiceAgentBridge(service: service) {
+    var visibility = InterfaceVisibility()
+    let bridge = BorgVRVoiceAgentBridge(service: service, visibility: { visibility }) {
       .init(datasetID: entry.uniqueId, openingID: openingID, editStateID: nil)
     }
     var manualChanges: [VoiceAgentApplicationChange] = []
@@ -177,6 +178,23 @@ struct VoiceAgentTests {
       throw Failure.failed("Stale agent context was dispatched")
     } catch is VoiceAgentError {}
     try expect(session.currentSnapshot().transform == before, "Context check happened after mutation")
+    func offered() throws -> String {
+      let tools = VoiceAgentPolicy.catalog(bridge.toolDefinitions, vision: false, transferFunctions: true,
+                                           images: true, features: bridge.features)
+      return try VoiceAgentPolicy.encoded(["tools": tools])
+    }
+    let standard = try offered()
+    try expect(!standard.contains("transfer_function_2d") && !standard.contains("get_histogram_2d") &&
+               standard.contains("get_histogram_1d"), "Default UI exposed 2D modes or hid 1D")
+    visibility.setRenderMode(RenderMode.transferFunction2D.rawValue, enabled: true)
+    let unlit = try offered()
+    try expect(unlit.contains("set_transfer_function_2d") && unlit.contains("get_histogram_2d") &&
+               !unlit.contains("transfer_function_2d_lighting"), "UI change did not update the agent catalog")
+    visibility.setPanel(.transfer, enabled: false)
+    let hiddenEditor = try offered()
+    try expect(!hiddenEditor.contains("get_histogram_") && !hiddenEditor.contains("set_transfer_function"),
+               "Hidden TF editor still offered editing")
+    visibility = InterfaceVisibility()
     let definitions = router.toolDefinitions + VoiceAgentPolicy.importCatalog
     let catalog = VoiceAgentPolicy.catalog(definitions, vision: false, transferFunctions: true, images: true)
     let applicationCatalog = VoiceAgentPolicy.catalog(definitions, vision: false,
@@ -339,8 +357,14 @@ struct VoiceAgentTests {
     try expect(settings.speechRateMultiplier == 1, "Invalid persisted speech rate")
     try expect(VoiceAgentSpeech.utterance("text", rateMultiplier: 1).rate == AVSpeechUtteranceDefaultSpeechRate,
                "Existing utterance rate changed")
-    settings.enabled = true
+    try expect(!settings.speaksProgress, "Step narration must be opt-in")
     settings.speaks = false
+    settings.speaksProgress = true
+    let narration = VoiceAgentSettings(secrets: KeychainSecretStore.self, defaults: defaults, tokenAccount: account)
+    try expect(narration.speaksProgress && !narration.speaks && settings.identity == initialIdentity,
+               "Progress narration should persist independently without reconnecting")
+    settings.speaksProgress = false
+    settings.enabled = true
     let store = isolatedConversationStore("core")
     defer { try? store.remove() }
     var archive = VoiceAgentCommandHistory<VoiceAgentContext?>()
@@ -356,6 +380,12 @@ struct VoiceAgentTests {
     defer { try? lifecycleStore.remove() }
     let agent = VoiceAgentController(settings: settings, conversationStore: lifecycleStore)
     agent.configure(bridge: bridge)
+    agent.speech.speakProgress("", rateMultiplier: 1)
+    try expect(!agent.speech.hasProgressSpeech, "An empty step scheduled speech")
+    agent.speech.speakProgress("Preparing the next step.", rateMultiplier: 1)
+    try expect(agent.speech.hasProgressSpeech, "Step speech was not scheduled")
+    agent.cancelSpeech()
+    try expect(!agent.speech.hasProgressSpeech, "Stopping speech left a pending step")
     func savedMessages() throws -> [String]? {
       try lifecycleStore.load(owner: settings.archiveOwnerID)?.transcript.map(\.text)
     }

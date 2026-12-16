@@ -133,6 +133,7 @@ public protocol VoiceAgentApplicationBridge: AnyObject {
   var rendererReady: Bool { get }
   var datasetID: String? { get }
   var hasTransferFunctions: Bool { get }
+  var features: VoiceAgentFeatures { get }
   var toolDefinitions: [[String: Any]] { get }
   var importUpdates: AnyPublisher<VoiceAgentImportStatus?, Never> { get }
   func cancelImport(id: UUID)

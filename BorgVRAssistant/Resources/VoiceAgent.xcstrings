@@ -865,6 +865,14 @@
         "es": { "stringUnit": { "state": "translated", "value": "Leer las respuestas en voz alta" } }
       }
     },
+    "Speak progress updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Zwischenmeldungen vorlesen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Lire les messages de progression à voix haute" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Leer los mensajes de progreso en voz alta" } }
+      }
+    },
     "On-device speech recognition only": {
       "extractionState": "manual",
       "localizations": {

@@ -93,7 +93,7 @@ struct KnowledgeRule: Identifiable {
 }
 
 enum KnowledgeDocumentError: LocalizedError {
-  case invalidFile, tooLarge, invalidID, duplicateID, invalidLink, conflictedDraft
+  case invalidFile, tooLarge, invalidID, duplicateID, invalidLink, conflictedDraft, invalidScriptName
 
   var errorDescription: String? {
     switch self {
@@ -101,10 +101,19 @@ enum KnowledgeDocumentError: LocalizedError {
       case .tooLarge: ke("The knowledge package exceeds 128 KB.")
       case .invalidID: ke("Use a lowercase letter, then up to 63 lowercase letters, digits, dots or underscores.")
       case .duplicateID: ke("This identifier is already in use.")
+      case .invalidScriptName: ke("Use 1 to 80 letters (A-Z), digits, underscores or hyphens and the .gsc extension.")
       case .invalidLink: ke("This connection is not valid for these node types.")
       case .conflictedDraft: ke("The active package changed while this draft was open. Export the draft or reload the active package.")
     }
   }
+}
+
+struct KnowledgeScript: Identifiable {
+  var id: String { name }
+  let name: String
+  let original: String?
+  var source: String?
+  var text: String { source ?? original ?? "" }
 }
 
 struct KnowledgeDocument {
@@ -112,16 +121,51 @@ struct KnowledgeDocument {
   var rootID: String?
   var nodes: [KnowledgeNode]
   var rules: [KnowledgeRule]
+  var scripts: [KnowledgeScript] = []
+  private(set) var scriptReferences: [String: String] = [:]
   private var package: [String: Any]
   private var graphFields: [String: Any]
 
-  init(data: Data) throws {
+  init(data: Data, bundledScripts: [String] = [], loadScript: (String) -> String? = { _ in nil }) throws {
     guard data.count <= Self.maximumBytes else { throw KnowledgeDocumentError.tooLarge }
     guard let package = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           package["version"] as? Int == 1,
           let ruleFields = package["rules"] as? [[String: Any]],
-          package["workflows"] is [[String: Any]] else { throw KnowledgeDocumentError.invalidFile }
+          let workflows = package["workflows"] as? [[String: Any]] else { throw KnowledgeDocumentError.invalidFile }
     self.package = package
+    guard package["scripts"] == nil || package["scripts"] is [String: String] else {
+      throw KnowledgeDocumentError.invalidFile
+    }
+    var sources = package["scripts"] as? [String: String] ?? [:]
+    var names = Set(bundledScripts).union(sources.keys)
+    var legacy: [(id: String, name: String, source: String)] = []
+    for workflow in workflows {
+      guard let id = workflow["id"] as? String, let steps = workflow["steps"] as? [[String: Any]],
+            let scan = steps.first(where: { $0["kind"] as? String == "intensityScan" })?["scan"] as? [String: Any],
+            scan["transitionWidth"] is NSNumber else { continue }
+      let name = scan["script"] as? String ?? "intensity-sweep.gsc"
+      guard scriptReferences[id] == nil else { throw KnowledgeDocumentError.duplicateID }
+      names.insert(name)
+      scriptReferences[id] = name
+      if let source = scan["source"] as? String {
+        guard sources[name] == nil else { throw KnowledgeDocumentError.invalidFile }
+        legacy.append((id, name, source))
+      }
+    }
+    // Older drafts stored the code on the step. Never overwrite another step's asset.
+    for entry in legacy {
+      var name = entry.name
+      if scriptReferences.values.filter({ $0 == name }).count > 1 {
+        var index = 1
+        repeat {
+          name = "imported-\(index).gsc"
+          index += 1
+        } while !names.insert(name).inserted
+        scriptReferences[entry.id] = name
+      }
+      sources[name] = entry.source
+    }
+    scripts = names.sorted().map { .init(name: $0, original: loadScript($0), source: sources[$0]) }
     rules = try ruleFields.map { fields in
       guard let id = fields["id"] as? String, let text = fields["text"] as? String,
             let operations = fields["operations"] as? [String] else { throw KnowledgeDocumentError.invalidFile }
@@ -158,6 +202,28 @@ struct KnowledgeDocument {
     Set((package["workflows"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
   }
 
+  mutating func addScript(_ filename: String, source: String) throws -> String {
+    let name = filename.hasSuffix(".gsc") ? filename : filename + ".gsc"
+    guard name.range(of: #"\A[a-zA-Z0-9_-]{1,80}\.gsc\z"#, options: .regularExpression) != nil else {
+      throw KnowledgeDocumentError.invalidScriptName
+    }
+    guard !scripts.contains(where: { $0.name == name }) else { throw KnowledgeDocumentError.duplicateID }
+    scripts.append(.init(name: name, original: nil, source: source))
+    return name
+  }
+
+  mutating func assignScript(_ name: String, to id: String) throws {
+    guard scriptReferences[id] != nil, scripts.contains(where: { $0.name == name }) else {
+      throw KnowledgeDocumentError.invalidLink
+    }
+    scriptReferences[id] = name
+  }
+
+  mutating func removeScript(_ name: String) {
+    guard !scriptReferences.values.contains(name) else { return }
+    scripts.removeAll { $0.name == name && $0.original == nil }
+  }
+
   func node(_ id: String) -> KnowledgeNode? { nodes.first { $0.id == id } }
   func rule(_ id: String) -> KnowledgeRule? { rules.first { $0.id == id } }
   func parents(of id: String) -> [KnowledgeNode] { nodes.filter { $0.children.contains(id) } }
@@ -165,6 +231,22 @@ struct KnowledgeDocument {
 
   func data() throws -> Data {
     var result = package
+    var sources: [String: String] = [:]
+    for script in scripts { sources[script.name] = script.source }
+    result["scripts"] = sources.isEmpty ? nil : sources
+    if !scriptReferences.isEmpty, var workflows = package["workflows"] as? [[String: Any]] {
+      for i in workflows.indices {
+        guard let id = workflows[i]["id"] as? String, let name = scriptReferences[id],
+              var steps = workflows[i]["steps"] as? [[String: Any]],
+              let index = steps.firstIndex(where: { $0["kind"] as? String == "intensityScan" }),
+              var scan = steps[index]["scan"] as? [String: Any] else { continue }
+        scan["source"] = nil
+        scan["script"] = name
+        steps[index]["scan"] = scan
+        workflows[i]["steps"] = steps
+      }
+      result["workflows"] = workflows
+    }
     result["rules"] = rules.map(\.json)
     if let rootID {
       var graph = graphFields

@@ -66,6 +66,7 @@ enum CommandValueResult {
     case status(CommandResultCode)
 }
 
+@MainActor
 final class CommandInterpreter {
     typealias CommandCallback = ([CommandArg]) -> CommandResultCode
     typealias ValueCommandCallback = ([CommandArg]) -> CommandValueResult
@@ -121,6 +122,62 @@ final class CommandInterpreter {
 
     private var loopStack: [LoopFrame] = []
     private var variables: [String: String] = [:]
+    private var pendingWork: (@MainActor () async throws -> String)?
+    private var pendingTarget: String?
+    var remainingInstructions: Int?
+    var onLine: ((Int) -> Void)?
+
+    // Check an embedded program without evaluating expressions or invoking host commands.
+    func validateInstructions(_ accepts: ([String]) -> Bool) -> CommandResultCode {
+        var blocks: [String] = []
+        for instruction in instructions where instruction.kind != .separator {
+            let tokens = instruction.tokens
+            lastErrorLine = instruction.lineNumber
+            guard !tokens.isEmpty, tokens.count <= 64, tokens.allSatisfy({ $0.utf8.count <= 512 }) else {
+                return .invalidArguments
+            }
+            switch tokens[0] {
+            case "repeat":
+                guard tokens.count == 2 || (tokens.count == 4 && tokens[2] == "as") else { return .invalidArguments }
+                blocks.append("repeat")
+            case "if":
+                guard tokens.count == 2 || (tokens.count == 4 && isIfOp(tokens[2])) else { return .invalidArguments }
+                blocks.append("if")
+            case "else": guard blocks.last == "if", tokens.count == 1 else { return .unmatchedElse }
+            case "endif": guard blocks.popLast() == "if", tokens.count == 1 else { return .unmatchedEndif }
+            case "endrepeat": guard blocks.popLast() == "repeat", tokens.count == 1 else { return .unmatchedEndrepeat }
+            case "break": guard blocks.contains("repeat"), tokens.count == 1 else { return .invalidArguments }
+            case "unset": guard tokens.count == 2 else { return .invalidArguments }
+            default: guard accepts(tokens) else { return .invalidArguments }
+            }
+        }
+        lastErrorLine = nil
+        return .success
+    }
+
+    func references(_ handle: String) -> Bool { variables.values.contains(handle) }
+
+    // Suspend one instruction, not the renderer. Unlike polling callbacks, this
+    // work runs exactly once, then execution resumes at the next instruction.
+    func suspend(_ work: @escaping @MainActor () async throws -> String) -> CommandResultCode {
+        pendingWork = work
+        return .waitingNoop
+    }
+
+    func runAsyncBatch() async throws -> CommandResultCode {
+        let result = runBatch()
+        guard result == .waitingNoop, let work = pendingWork else { return result }
+        pendingWork = nil
+        let target = pendingTarget
+        pendingTarget = nil
+        lastErrorLine = instructions[instructionIndex].lineNumber
+        let value = try await work()
+        try Task.checkCancellation()
+        if let target { setVariable(target, value) }
+        instructionIndex += 1
+        lastErrorLine = nil
+        return .success
+    }
 
     private(set) var lastErrorLine: Int?
 
@@ -178,6 +235,13 @@ final class CommandInterpreter {
 
         while instructionIndex < instructions.count {
             let instruction = instructions[instructionIndex]
+            if let remainingInstructions {
+                guard remainingInstructions > 0 else {
+                    lastErrorLine = instruction.lineNumber
+                    return .callbackError
+                }
+                self.remainingInstructions = remainingInstructions - 1
+            }
 
             if instruction.kind == .separator {
                 instructionIndex += 1
@@ -196,6 +260,7 @@ final class CommandInterpreter {
                 return hasMoreCommands ? .success : .finished
             }
 
+            onLine?(instruction.lineNumber)
             if instruction.kind == .ifStart {
                 var condValue = false
                 let ev = evalIfCondition(instruction, outValue: &condValue)
@@ -349,6 +414,16 @@ final class CommandInterpreter {
             let command = instruction.tokens[0]
             var args = Array(instruction.tokens.dropFirst())
 
+            if command == "break" {
+                guard args.isEmpty, let frame = loopStack.last else {
+                    lastErrorLine = instruction.lineNumber
+                    return .invalidArguments
+                }
+                loopStack[loopStack.count - 1].remaining = 1
+                instructionIndex = frame.endIndex
+                continue
+            }
+
             let substArgs = substituteVariablesInPlace(&args)
             if substArgs != .success {
                 lastErrorLine = instruction.lineNumber
@@ -397,6 +472,7 @@ final class CommandInterpreter {
                     case let .value(value):
                         setVariable(name, value)
                     case let .status(result):
+                        if pendingWork != nil { pendingTarget = name }
                         guard result != .success else {
                             lastErrorLine = instruction.lineNumber
                             return .callbackError
@@ -409,13 +485,13 @@ final class CommandInterpreter {
                 } else if rhs.count == 1 {
                     setVariable(name, rhs[0])
                 } else {
-                    var value: Int64 = 0
-                    let ev = evalIntegerExpression(rhs, outValue: &value)
+                    var value = ""
+                    let ev = evalExpression(rhs, outValue: &value)
                     if ev != .success {
                         lastErrorLine = instruction.lineNumber
                         return ev
                     }
-                    setVariable(name, String(value))
+                    setVariable(name, value)
                 }
 
                 instructionIndex += 1
@@ -583,6 +659,7 @@ final class CommandInterpreter {
         var index = token.startIndex
 
         while index < token.endIndex {
+            if remainingInstructions != nil && result.utf8.count > 1024 { return nil }
             if token[index] != "$" {
                 result.append(token[index])
                 index = token.index(after: index)
@@ -633,10 +710,13 @@ final class CommandInterpreter {
             index = endIndex
         }
 
+        if remainingInstructions != nil && result.utf8.count > 1024 { return nil }
         return result
     }
 
     private func parseFromLines(_ lines: [String]) -> CommandResultCode {
+        pendingWork = nil
+        pendingTarget = nil
         instructions.removeAll()
         instructionIndex = 0
         noopActive = false
@@ -873,6 +953,17 @@ final class CommandInterpreter {
                 return .success
             }
 
+            if let a = Double(lhs), let b = Double(rhs), a.isFinite, b.isFinite {
+                switch op {
+                case "==": outValue = a == b
+                case "!=": outValue = a != b
+                case "<": outValue = a < b
+                case "<=": outValue = a <= b
+                case ">": outValue = a > b
+                default: outValue = a >= b
+                }
+                return .success
+            }
             if op == "==" {
                 outValue = (lhs == rhs)
                 return .success
@@ -892,7 +983,7 @@ final class CommandInterpreter {
         parseIntStrict(token)
     }
 
-    private func evalIntegerExpression(_ exprTokens: [String], outValue: inout Int64) -> CommandResultCode {
+    private func evalExpression(_ exprTokens: [String], outValue: inout String) -> CommandResultCode {
         if exprTokens.isEmpty { return .invalidArguments }
 
         var output: [String] = []
@@ -911,7 +1002,7 @@ final class CommandInterpreter {
                 flushOps(p)
                 ops.append(t)
             } else {
-                if parseIntStrict(t) == nil {
+                if Double(t)?.isFinite != true {
                     return .invalidArguments
                 }
                 output.append(t)
@@ -923,11 +1014,10 @@ final class CommandInterpreter {
             ops.removeLast()
         }
 
-        var stack: [Int64] = []
+        var stack: [String] = []
         for t in output {
             if !isOpToken(t) {
-                guard let v = parseIntStrict(t) else { return .invalidArguments }
-                stack.append(v)
+                stack.append(t)
                 continue
             }
 
@@ -935,8 +1025,21 @@ final class CommandInterpreter {
             let b = stack.removeLast()
             let a = stack.removeLast()
 
-            guard let r = applyOp(a, b, t) else { return .invalidArguments }
-            stack.append(r)
+            if let lhs = Int64(a), let rhs = Int64(b) {
+                guard let r = applyOp(lhs, rhs, t) else { return .invalidArguments }
+                stack.append(String(r))
+            } else {
+                guard let lhs = Double(a), let rhs = Double(b) else { return .invalidArguments }
+                let result: Double
+                switch t {
+                case "+": result = lhs + rhs
+                case "-": result = lhs - rhs
+                case "*": result = lhs * rhs
+                default: result = lhs / rhs
+                }
+                guard result.isFinite else { return .invalidArguments }
+                stack.append(String(result))
+            }
         }
 
         if stack.count != 1 { return .invalidArguments }
@@ -1003,16 +1106,16 @@ final class CommandInterpreter {
     }
 
     private func applyOp(_ a: Int64, _ b: Int64, _ op: String) -> Int64? {
+        let result: (partialValue: Int64, overflow: Bool)
         switch op {
-        case "+": return a + b
-        case "-": return a - b
-        case "*": return a * b
-        case "/":
-            if b == 0 { return nil }
-            return a / b
+        case "+": result = a.addingReportingOverflow(b)
+        case "-": result = a.subtractingReportingOverflow(b)
+        case "*": result = a.multipliedReportingOverflow(by: b)
+        case "/": result = a.dividedReportingOverflow(by: b)
         default:
             return nil
         }
+        return result.overflow ? nil : result.partialValue
     }
 
     private func extractVarName(_ token: String) -> String? {

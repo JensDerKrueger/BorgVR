@@ -65,6 +65,13 @@ exportediteddataset(string,string,string)
 opendataset(string)
 
 # Capture and synchronization
+# capture returns an in-memory image handle. Optional previous handle for GPU comparison.
+capture(int) -> string
+capture(int,string) -> string
+difference(string,string) -> double
+savecapture(string,string)
+progress(int,int)
+break()
 # macOS main window, not detached panels. Defaults: logical points, content area.
 resize(int,int)
 # Units: points|pixels. Area: content|frame (includes decoration).
@@ -128,6 +135,9 @@ isovalue(float)
 isovalueNormalized(float)
 
 # Transfer function
+# Smooth RGBA ramp: channel, normalized threshold, width, optional grayscale|rainbow.
+smoothstep(int,double,double)
+smoothstep(int,double,double,string)
 # With a .tf2d extension load/save the 2D primitives, otherwise the 1D curve.
 settffile(string)
 loadtf(string)

@@ -479,7 +479,7 @@ struct VisionApp: App {
     )
     mcpController.configure(commandService: service, logger: runtimeAppModel.logger)
 #if !BORGVR_DISABLE_ASSISTANT
-    voiceAgent.configure(service: service, isReady: {
+    voiceAgent.configure(service: service, visibility: { storedAppModel.interfaceVisibility }, isReady: {
       !runtimeAppModel.volumeBrush.isOpeningState && !runtimeAppModel.volumeBrush.isRestoringPersonalState &&
         !runtimeAppModel.volumeBrush.isWaitingForSharedState
     }, beginImport: {

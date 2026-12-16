@@ -1,5 +1,6 @@
 import argparse
 from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -22,6 +23,7 @@ def test_profiles_pin_independent_model_revisions_and_keep_vision(profile):
     args = config.arguments()
     assert "--trust-remote-code" not in args and "--enable-auto-tool-choice" in args
     assert args[args.index("--revision") + 1] == config.revision
+    assert json.loads(args[args.index("--limit-mm-per-prompt") + 1]) == {"video": 0}
 
 
 @pytest.mark.parametrize("override,expected", [(None, 131072), ("16384", 16384)])

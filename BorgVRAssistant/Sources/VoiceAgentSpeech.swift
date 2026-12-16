@@ -14,6 +14,8 @@ final class VoiceAgentSpeech: ObservableObject {
   var onFailure: ((Error) -> Void)?
   private let engine = AVAudioEngine()
   private let synthesizer = AVSpeechSynthesizer()
+  private var progressTask: Task<Void, Never>?
+  var hasProgressSpeech: Bool { progressTask != nil }
   #if !os(macOS)
   private let audioSession = VoiceAgentAudioSession()
   #endif
@@ -38,6 +40,7 @@ final class VoiceAgentSpeech: ObservableObject {
   }
 
   deinit {
+    progressTask?.cancel()
     if let interruption { NotificationCenter.default.removeObserver(interruption) }
     silence?.cancel()
     finalDeadline?.cancel()
@@ -157,6 +160,15 @@ final class VoiceAgentSpeech: ObservableObject {
     return utterance
   }
 
+  func speakProgress(_ text: String, rateMultiplier: Double) {
+    guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled else { return }
+    // Audio setup must not delay dispatching the tool or outlive the current request.
+    progressTask?.cancel()
+    progressTask = Task { @MainActor [weak self] in
+      await self?.speak(text, rateMultiplier: rateMultiplier)
+    }
+  }
+
   func speak(_ text: String, rateMultiplier: Double = VoiceAgentSpeechRate.defaultMultiplier) async {
     guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled else { return }
     #if !os(macOS)
@@ -167,6 +179,8 @@ final class VoiceAgentSpeech: ObservableObject {
   }
 
   func stopSpeaking() {
+    progressTask?.cancel()
+    progressTask = nil
     synthesizer.stopSpeaking(at: .immediate)
     #if !os(macOS)
     audioSession.end(.playback)

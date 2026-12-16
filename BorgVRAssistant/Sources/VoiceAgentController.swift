@@ -16,7 +16,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   enum KnowledgeRunState { case idle, running, awaitingReply, completed, stopping, cancelled, failed }
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
   let settings: VoiceAgentSettings
-  let knowledgeEditorSession = KnowledgeEditorSession()
+  let knowledgeEditorSession = KnowledgeEditorSession(bundledScripts: AssistantKnowledge.Scan.bundledNames,
+                                                      loadScript: AssistantKnowledge.Scan.bundledSource)
+  let communication = KnowledgeCommunication()
   let speech = VoiceAgentSpeech()
   @Published private(set) var connectionState: ConnectionState = .disconnected
   @Published private(set) var busy = false
@@ -179,6 +181,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
 
   func decodeSweepPreview(_ png: Data) -> (any AssistantPreviewFrame)? { bridge?.decodeSweepPreview(png) }
 
+  var features: VoiceAgentFeatures { bridge?.features ?? .init() }
+
   func operations() -> [[String: Any]] {
     guard let bridge else { return [] }
     #if os(visionOS)
@@ -187,7 +191,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     let vision = false
     #endif
     return VoiceAgentPolicy.catalog(bridge.toolDefinitions, vision: vision, transferFunctions: bridge.hasTransferFunctions,
-      images: settings.sharesProviderImages, datasetReady: bridge.rendererReady && bridge.context != nil)
+      images: settings.sharesProviderImages, datasetReady: bridge.rendererReady && bridge.context != nil,
+      features: features)
   }
 
   func connect() async {
@@ -223,6 +228,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     }
     // A provider switch must discard the old transcript before building any network request.
     reconcileArchiveOwner()
+    speech.stopSpeaking()
     let id = UUID()
     generation = id
     runningID = id
@@ -236,13 +242,22 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     stepText = nil
     knowledgeActivity = nil
     knowledgeRunState = .running
+    communication.begin(id: id, prompt: prompt)
     errorText = nil
     status = voiceAgentText("Working…")
     running = Task { @MainActor [weak self] in
       guard let self else { return }
+      defer {
+        self.communication.finish(id: id)
+        if self.generation == id && self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
+      }
       var core: BorgVRAssistantCore?
       do {
         let client = try self.settings.modelClient()
+        client.onRequest = { [weak communication = self.communication] phase, model, bytes, instructions, input in
+          communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
+                                 context: input.context, images: input.images) ?? { _, _, _ in }
+        }
         guard let package = previous?.package ?? self.settings.knowledgeData else { throw AssistantRunFailure.knowledgeMissing }
         let assistant: BorgVRAssistantCore
         if let previous {
@@ -254,6 +269,18 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
             conversationState: self.history.assistantState)
         }
         core = assistant
+        self.knowledgeEditorSession.executingLine(nil)
+        assistant.onScriptLine = { [weak self] line in
+          guard let self, self.generation == id else { return }
+          self.knowledgeEditorSession.executingLine(line)
+        }
+        assistant.onDiagnostic = { [weak communication = self.communication] title, detail in
+          communication?.note(title, detail: detail)
+        }
+        assistant.onStep = { [weak communication = self.communication] name, outcome in
+          guard let communication, !communication.endOperation(outcome) else { return }
+          communication.note(outcome, detail: name == "-" ? "" : name)
+        }
         let result = try await assistant.run(prompt, answering: previous?.question,
           timeLimit: .seconds(self.settings.workMinutes * 60), responseLength: responseLength,
           onConversationStateChange: { state in
@@ -263,9 +290,18 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           }, onKnowledgeActivity: { state in
             guard self.generation == id, !Task.isCancelled else { return }
             self.knowledgeActivity = (package, self.evidenceVersion.opening, state)
+            switch state.phase {
+            case .capturingStart, .capturingResult, .executing:
+              self.communication.operation(state.operation ?? state.phase.rawValue)
+            case .sweeping: break
+            default: self.communication.endOperation()
+            }
           }) { operation, text in
           guard self.generation == id, !Task.isCancelled else { return }
           self.stepText = text
+          if self.settings.speaksProgress, let text {
+            self.speech.speakProgress(text, rateMultiplier: self.settings.speechRateMultiplier)
+          }
           if operation.hasPrefix("inspect.") { self.status = voiceAgentText("Comparing volume previews…") }
         }
         guard self.generation == id, !Task.isCancelled else { return }
@@ -276,7 +312,10 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         }
         self.knowledgeRunState = result.awaitingAnswer ? .awaitingReply : .completed
         self.append(result.text, user: false, confirmedChanges: result.applied)
+        self.communication.note("assistant", detail: result.text)
+        self.communication.finish(id: id)
         if self.settings.speaks {
+          if self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
           await self.speech.speak(result.text, rateMultiplier: self.settings.speechRateMultiplier)
         }
       } catch is CancellationError { }
@@ -523,6 +562,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
 
   func newConversation() {
     cancel()
+    communication.clear()
     knowledgeActivity = nil
     knowledgeRunState = .idle
     sweepCache.last = nil
@@ -560,7 +600,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
 
   private func settingsChanged() {
     if let identity = settingsIdentity, identity != settings.identity { disconnect() }
-    if !settings.speaks { speech.stopSpeaking() }
+    let speechEnabled = speech.hasProgressSpeech ? settings.speaksProgress : settings.speaks
+    if !speechEnabled { speech.stopSpeaking() }
     reconcileArchiveOwner()
     if !settings.savesConversation {
       saveAfterRun = nil
@@ -574,6 +615,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   private func reconcileArchiveOwner() {
     guard storeOwner != settings.archiveOwnerID else { return }
     storeOwner = settings.archiveOwnerID
+    communication.clear()
+    knowledgeActivity = nil
+    knowledgeRunState = .idle
     messages.removeAll(); history.clear(); removeConversation()
     conversationDirty = false
     saveAfterRun = nil

@@ -35,6 +35,10 @@ private final class ModelAPIFixture: URLProtocol, @unchecked Sendable {
       case ("vllm.example", "GET", "/v1/models", "Bearer local-key"):
         status = 200
         body = #"{"data":[{"id":"Qwen/local"},{"id":"adapter"}]}"#
+      case ("vllm.example", "POST", "/v1/chat/completions", "Bearer rejected-key"),
+           ("api.openai.com", "POST", "/v1/responses", "Bearer rejected-key"):
+        status = 502
+        body = "private gateway details"
       case ("vllm.example", "POST", "/v1/chat/completions", "Bearer local-key"),
            ("api.openai.com", "POST", "/v1/responses", "Bearer phase-key"):
         let payload = requestBody().flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -139,6 +143,8 @@ private final class Workspace: AssistantWorkspace {
   var datasetMetadata: [String: Any]?
   var boundingBoxes: [Bool] = []
   var supportsLitRenderMode = false
+  var features = VoiceAgentFeatures()
+  var transfer2DPage: [String: Any]?
   var initialRenderMode = "transfer_function"
   var renderModes: [String] = []
   var screenshotModes: [String] = []
@@ -199,6 +205,12 @@ private final class Workspace: AssistantWorkspace {
         "properties": ["mode": ["type": "string", "enum": ["transfer_function", "transfer_function_lighting",
           "transfer_function_2d", "transfer_function_2d_lighting"]]]]])
     }
+    if transfer2DPage != nil {
+      for name in ["get_transfer_function_2d", "set_transfer_function_2d"] {
+        catalog.append(["name": name, "inputSchema": ["type": "object", "properties": [:]]])
+      }
+      return VoiceAgentPolicy.catalog(catalog, vision: false, transferFunctions: true, images: true, features: features)
+    }
     return reverseCatalog ? Array(catalog.reversed()) : catalog
   }
 
@@ -207,6 +219,7 @@ private final class Workspace: AssistantWorkspace {
     try check(version == evidenceVersion, "stale workspace access")
     switch operation {
       case "get_transfer_function": return ["structuredContent": ["channel": arguments["channel"] as? Int ?? 0, "samples": transferFunction]]
+      case "get_transfer_function_2d": return ["structuredContent": transfer2DPage!]
       case "wait_until_rendered":
         renderedTF = transferFunction
         return ["structuredContent": ["ok": true]]
@@ -362,6 +375,8 @@ private class Model: AssistantDecisionModel {
 
 @MainActor
 private final class SweepModel: Model, AssistantSweepModel {
+  var sweepDescriptionModelID = "fixture"
+  var omitFirstDescription = false
   var batches: [[String]] = []
   var descriptionContexts: [AssistantSweepDescriptionContext] = []
   var selectionRequests: [String] = []
@@ -373,11 +388,12 @@ private final class SweepModel: Model, AssistantSweepModel {
     super.init(intake: { [.init(kind: .task, text: $0, visual: visual)] }, fillsGoalCheck: false, next)
   }
 
-  func describeSweepPreviews(_ images: [(id: String, png: Data)], context: AssistantSweepDescriptionContext) async throws -> [AssistantSweepDescription] {
-    try check((1...2).contains(images.count) && images.allSatisfy { !$0.png.isEmpty }, "Invalid sweep description batch")
+  func describeSweepPreviews(_ images: [(id: String, png: Data)], context: AssistantSweepDescriptionContext) async throws -> [String] {
+    try check((1...5).contains(images.count) && images.allSatisfy { !$0.png.isEmpty }, "Invalid sweep description batch")
     batches.append(images.map(\.id))
     descriptionContexts.append(context)
-    return images.reversed().map { .init(id: $0.id, description: "Rendered evidence for \($0.id)") }
+    let start = omitFirstDescription && batches.count == 1 ? 1 : 0
+    return images.dropFirst(start).map { "Rendered evidence for \($0.id)" }
   }
 
   func selectSweepPreview(request: String, descriptions: [AssistantSweepDescription]) async throws -> AssistantSweepSelection {
@@ -392,7 +408,13 @@ struct AssistantCoreTests {
   static func main() async throws {
     let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
     let knowledge = try AssistantKnowledge.load(data)
+    try await testGSCImaging()
+    try await testEditedSweep(data)
+    if let folder = ProcessInfo.processInfo.environment["BORGVR_SWEEP_REPLAY"] {
+      try await replaySweep(knowledge, folder: URL(fileURLWithPath: folder))
+    }
     try await testVisibilityGraph(knowledge, data: data)
+    try await testFeatureChanges(knowledge)
     try await testPoseBoxGuidance(knowledge)
     try await testOrientationWorkflow(knowledge)
     try await testOrientationWorkflowInterruption(knowledge)
@@ -422,11 +444,11 @@ struct AssistantCoreTests {
               rgbaRule.contains("Honor explicit requests for partial edits"), "The shared rule did not prioritize sweep selection")
     let viewTools = available.union(["rotate_view", "set_transform", "set_clipping", "set_render_mode", "set_lighting",
                                      "edit_volume", "capture_screenshot"])
-    let viewRules = knowledge.guidance(knowledge.initialRuleIDs, for: viewTools).map(\.text)
-    try check(viewRules.contains { $0.contains("before choosing a method") &&
-                                  $0.contains("translate or rotate") && $0.contains("reversible clipping") &&
-                                  $0.contains("adjust the transfer function") && $0.contains("render modes or lighting") &&
-                                  $0.contains("Edit voxels only when the user requests a change to the volume data") },
+    let viewRules = knowledge.guidance(knowledge.initialRuleIDs, for: viewTools).map(\.text).joined(separator: " ")
+    try check(viewRules.contains("before choosing a method") &&
+              viewRules.contains("translate or rotate") && viewRules.contains("reversible clipping") &&
+              viewRules.contains("adjust the transfer function") && viewRules.contains("available rendering controls") &&
+              viewRules.contains("Edit voxels only when the user requests a change to the volume data"),
               "the visibility goal did not prioritize choosing between the available methods")
     let replaced = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "intensityScan", with: "shell").utf8)
     do { _ = try AssistantKnowledge.load(replaced); throw Failure.unexpected("unknown operation accepted") }
@@ -462,7 +484,7 @@ struct AssistantCoreTests {
           try check(app.scans == expectedCurves &&
                     app.changes == app.scans + [Workspace.originalTF] && app.transferFunction == Workspace.originalTF,
                     "Sweep did not advance in one-percent steps with identical RGBA values or restore the exact original")
-          try check(!input.images.isEmpty && input.images.count <= 2, "preview image not attached")
+          try check(!input.images.isEmpty && input.images.count <= 5, "preview image not attached")
           let context = try VoiceAgentPolicy.decode(input.context)
           let guidance = context["expert_guidance"] as? [[String: String]] ?? []
           let notes = context["decision_notes"] as? [String] ?? []
@@ -621,6 +643,7 @@ struct AssistantCoreTests {
     try await testStateUpdateRepair(knowledge)
     try await testAuxiliaryRequestScopes()
     try await testCachedSweepFollowup(knowledge)
+    try await testCachedSweepDescriptions(knowledge)
     try await testUnconfirmedReply(knowledge)
     try await testReadEvidenceHandoff(knowledge)
     try await testTransferReadHandoff(knowledge)
@@ -779,6 +802,131 @@ struct AssistantCoreTests {
               "The identical opacity curve changed the view or created a second receipt")
   }
 
+  private static func testEditedSweep(_ data: Data) async throws {
+    func package(_ source: String, legacy: Bool = false) throws -> AssistantKnowledge {
+      var root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+      var workflows = root["workflows"] as! [[String: Any]]
+      let index = workflows.firstIndex { $0["id"] as? String == "inspect.intensity_bands" }!
+      var steps = workflows[index]["steps"] as! [[String: Any]]
+      var scan = steps[0]["scan"] as! [String: Any]
+      if legacy {
+        scan["source"] = source
+      } else {
+        root["scripts"] = [scan["script"] as! String: source]
+      }
+      steps[0]["scan"] = scan
+      workflows[index]["steps"] = steps
+      root["workflows"] = workflows
+      return try AssistantKnowledge.load(JSONSerialization.data(withJSONObject: root))
+    }
+    _ = try package("smoothstep $channel 0.1 $width\nset image capture 512\nemit preview $image", legacy: true)
+    for bad in ["repeat 1\nemit preview $image", "quit\nemit preview $image", "set x 1"] {
+      do {
+        _ = try package(bad)
+        throw Failure.unexpected("Invalid script accepted")
+      } catch is AssistantKnowledge.Scan.ScriptError {}
+    }
+    let app = Workspace()
+    app.sweepRenderSignature = Data([1])
+    let cache = AssistantSweepCache()
+    for (index, low) in ["0.25", "0.25", "0.50"].enumerated() {
+      let source = "# custom\n\nsmoothstep $channel \(low) $width\nset image capture 512\nemit preview $image"
+      let model = SweepModel(visual: false, select: { _, descriptions in
+        try check(descriptions.count == 1, "The edited program was ignored")
+        return .init(previewID: nil, rgb: nil)
+      }) { step, _ in
+        if step == 0 { return try Model.decision(.investigate, "inspect.intensity_bands") }
+        return try Model.decision(.finish, text: "Done.")
+      }
+      let core = BorgVRAssistantCore(workspace: app, model: model, knowledge: try package(source),
+                                     imagesAllowed: true, sweepCache: cache)
+      var lines: [Int?] = []
+      core.onScriptLine = { lines.append($0) }
+      _ = try await core.run("Inspect the scan")
+      try check(lines == (index == 1 ? [] : [3, 4, 5, nil]) &&
+                app.scans.count == (index == 2 ? 2 : 1) && app.transferFunction == Workspace.originalTF,
+                "Script execution lines, cache invalidation or restoration failed")
+    }
+  }
+
+  private static func testGSCImaging() async throws {
+    let script = CommandInterpreter()
+    let imaging = GSCImaging<Double>()
+    var low = 0.0
+    var references: [Double?] = []
+    var completed: [Int] = []
+    imaging.register(in: script, smoothstep: { channel, ramp, palette in
+      try check(channel == 0 && palette == "grayscale", "Unexpected ramp arguments")
+      low = ramp.low
+    }, capture: { width, reference in
+      try check(width == 512, "Unexpected capture width")
+      references.append(reference)
+      return low
+    }, difference: { abs($1 - $0) }, progress: { completed.append($0 * 100 / $1) })
+    let source = """
+    set half 5 / 2
+    set initial capture 512
+    set ref $initial
+    unset initial
+    repeat 2 as i
+      repeat 3 as i
+        break
+      endrepeat
+      set low $i / 4.0 + 0.25
+      smoothstep 0 $low 0.06
+      set image capture 512 $ref
+      set change difference $ref $image
+      if $change >= 0.25
+        set ref $image
+      endif
+      set done $i + 1
+      progress $done 2
+    endrepeat
+    """
+    try check(script.loadFromString(source) == .success, "Could not load ordinary GSC")
+    var status = CommandResultCode.success
+    while status == .success { status = try await script.runAsyncBatch() }
+    try check(status == .finished && script.getVariable("half") == "2" &&
+              references == [nil, 0, 0.25] && completed == [50, 100] &&
+              imaging.frame(script.getVariable("ref") ?? "") == 0.5,
+              "GSC lost a frame reference, resumed twice or failed to restore the outer counter")
+    try check(script.loadFromString("emit preview $ref") == .success && script.runBatch() == .unknownCommand,
+              "Ordinary GSC must not publish agent evidence")
+  }
+
+  private static func replaySweep(_ knowledge: AssistantKnowledge, folder: URL) async throws {
+    let frames = try (0...100).map {
+      try Data(contentsOf: folder.appendingPathComponent(String(format: "sweep-%03d.png", $0)))
+    }
+    for pass in 0..<4 {
+      let workspace = Workspace()
+      workspace.sweepImage = { index in
+        try check(frames.indices.contains(index), "Unexpected sweep capture beyond 100%")
+        return frames[index]
+      }
+      var selected: [Int] = []
+      let model = SweepModel(visual: false, select: { _, previews in
+        selected = previews.compactMap { $0.id.split(separator: "-").last.flatMap { Int($0) } }.map { $0 - 1 }
+        return .init(previewID: nil, rgb: nil)
+      }) { step, input in
+        if step == 0 { return try Model.decision(.investigate, "inspect.intensity_bands") }
+        return try Model.decision(.finish, text: "Done.")
+      }
+      let start = ContinuousClock.now
+      _ = try await BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge,
+                                      imagesAllowed: true).run("Compare intensity bands.")
+      let elapsed = start.duration(to: .now)
+      try check(!selected.isEmpty && workspace.transferFunction == Workspace.originalTF, "Replay failed")
+      for (step, samples) in workspace.scans.enumerated() {
+        let low = Double(step) / 100
+        let ramp = VoiceAgentPreviewOpacity(.smoothstep, low: low, high: low + 0.06)!
+        try check(samples == ramp.samples(count: samples.count, rainbow: false).map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] },
+                  "Unexpected replay TF at step \(step)")
+      }
+      print("Sweep replay \(pass): \(workspace.scans.count) frames, steps \(selected), \(elapsed)")
+    }
+  }
+
   private static func testDescribedSweepSelection(_ knowledge: AssistantKnowledge) async throws {
     let request = "Show the bones in yellow."
     let workspace = Workspace()
@@ -832,18 +980,61 @@ struct AssistantCoreTests {
         default: throw Failure.unexpected("Unexpected model decision in dedicated sweep workflow")
       }
     }
+    var activity: [AssistantKnowledgeActivity] = []
+    var carried: AssistantConversationState?
     let result = try await BorgVRAssistantCore(workspace: workspace, model: ordered, knowledge: knowledge,
-                                              imagesAllowed: true).run(request)
-    try check(ordered.batches.flatMap { $0 } == describedIDs && ordered.selectionRequests == [request, request] &&
+      imagesAllowed: true).run(request, onConversationStateChange: { carried = $0 },
+                               onKnowledgeActivity: { activity.append($0) })
+    try check(ordered.stateInputs.count == 1 && activity.filter { $0.phase == .updatingState }.count == 1,
+              "An extra state call delayed the selected preview or the verified reply")
+    let restored = try JSONDecoder().decode(AssistantConversationState.self, from: JSONEncoder().encode(carried))
+    try check(restored.notes.isEmpty && restored.deferred?.visual?.status == "met" &&
+              restored.deferred?.thresholds[0]?.count == 10, "The deferred image check or sweep measurements were lost")
+    let followUp = Model(intake: { [.init(kind: .information, text: "New fact"), .init(kind: .task, text: $0)] },
+                         update: { step, input in
+      if step == 0 {
+        try check(input.updates.count == 3 && input.updates[0]["candidate_thresholds"] as? [Double] == restored.deferred?.thresholds[0] &&
+                  input.updates[1]["finding"] as? String == "The target appears in yellow." &&
+                  input.updates[2]["text"] as? String == "New fact",
+                  "Deferred findings were not combined with newer user input")
+      } else {
+        try check(input.updates.count == 1 && input.updates[0]["text"] as? String == "New fact",
+                  "A previously consumed check was replayed")
+      }
+      return ["Measured intensity transitions."]
+    }) { _, input in
+      try check(input.context.contains("Measured intensity transitions.") && !input.context.contains("The target appears in yellow."),
+                "The executor received historical evidence instead of merged notes")
+      return try Model.decision(.finish, text: "Done.")
+    }
+    let next = BorgVRAssistantCore(workspace: workspace, model: followUp, knowledge: knowledge,
+                                   imagesAllowed: true, conversationState: restored)
+    _ = try await next.run("First follow-up", onConversationStateChange: { carried = $0 })
+    _ = try await next.run("Second follow-up")
+    try check(followUp.stateInputs.count == 2 && carried?.deferred == nil, "The pending findings were not consumed once")
+    let other = Workspace()
+    other.datasetMetadata = ["id": "different"]
+    let unrelated = Model { _, _ in try Model.decision(.finish, text: "Done.") }
+    _ = try await BorgVRAssistantCore(workspace: other, model: unrelated, knowledge: knowledge, imagesAllowed: true,
+                                     conversationState: restored).run("Another dataset")
+    try check(unrelated.stateInputs.first?.updates.isEmpty == true, "Pending evidence leaked to another dataset")
+    let batches = activity.filter { $0.phase == .describingPreviews }
+    try check(batches.compactMap(\.progress) == ["5 / 10", "10 / 10"] &&
+              batches.allSatisfy { $0.path.last == "visibility.tf" && $0.stepIDs == ["tf.observe_bands"] } &&
+              activity.contains { $0.phase == .selectingPreview } &&
+              activity.contains { $0.phase == .capturingStart && $0.path == ["assistant"] && $0.stepIDs.isEmpty } &&
+              activity.contains { $0.phase == .capturingResult && $0.stepIDs == ["visibility.verify"] },
+              "Viewer lost the dedicated sweep phases or inferred an ambiguous start-image branch")
+    try check(ordered.batches.map(\.count) == [5, 5] && Set(describedIDs).count == 10 &&
+              ordered.batches.flatMap { $0 } == describedIDs && ordered.selectionRequests == [request, request] &&
               result.applied == 1 && result.text == "The bones are yellow." && workspace.screenshots.count == 2,
               "Candidates were not described exactly once in batches before the text-only selection")
     try check(ordered.descriptionContexts.count == ordered.batches.count, "Missing a description batch context")
     for (index, context) in ordered.descriptionContexts.enumerated() {
       let expectedPrevious = index == 0 ? nil : ordered.batches[index - 1].last
       try check(NSDictionary(dictionary: context.dataset).isEqual(to: metadata) &&
-                context.previewCount == describedIDs.count && context.firstPreviewIndex == index * 2 + 1 &&
-                context.previousPreview?.id == expectedPrevious &&
-                context.previousPreview?.description == expectedPrevious.map { "Rendered evidence for \($0)" },
+                context.previewCount == describedIDs.count && context.firstPreviewIndex == index * 5 + 1 &&
+                context.previousDescription == expectedPrevious.map { "Rendered evidence for \($0)" },
                 "A description batch lost the dataset, series position, or prior preview context")
     }
 
@@ -854,26 +1045,57 @@ struct AssistantCoreTests {
                 noMatch.transferFunction == Workspace.originalTF, "A no-match selection changed the volume or resent the images")
       return try Model.decision(.finish, text: "No matching preview.")
     }
+    rejected.omitFirstDescription = true
     let unmatched = try await BorgVRAssistantCore(workspace: noMatch, model: rejected, knowledge: knowledge,
                                                  imagesAllowed: true).run(request)
+    try check(rejected.batches.count >= 2 && rejected.batches[0] == rejected.batches[1],
+              "An incomplete description list must retry the same images before selection")
     try check(unmatched.applied == 0 && rejected.selectionRequests.count == 1, "No-match selection wrote a TF")
 
     let picture = [(id: "candidate", png: Data([1, 2, 3]))]
     let earlierFinding = "Previous preview shows the jaw together with the skull."
     let observation = try VoiceAgentModelClient.sweepDescriptionInput(picture, context: .init(
       dataset: metadata, previewCount: 3, firstPreviewIndex: 3,
-      previousPreview: .init(id: "earlier", description: earlierFinding)))
+      previousDescription: earlierFinding))
     let choice = try VoiceAgentModelClient.sweepSelectionInput(request: request,
       descriptions: [.init(id: "candidate", description: "Bone shape visible.")])
     let selectionContext = try VoiceAgentPolicy.decode(choice.context)
     let seriesContext = try VoiceAgentPolicy.decode(observation.context)
     try check(seriesContext["preview_count"] as? Int == 3 && seriesContext["first_preview_index"] as? Int == 3 &&
-              (seriesContext["previous_preview"] as? [String: String])?["description"] == earlierFinding &&
+              seriesContext["previous_preview"] as? String == earlierFinding &&
               observation.system.contains("the same pose, framing, and scale. Only the transfer function varies"),
               "The vision phase did not explain the fixed view or provide the preceding preview")
     try check(Set(selectionContext.keys) == ["request", "previews"] && selectionContext["request"] as? String == request &&
               !observation.context.contains(request), "The observation and selection phases share unintended context")
     for provider in VoiceAgentModelProvider.allCases {
+      for count in [1, 4, 5] {
+        let images = (0..<count).map { (id: "preview-\($0)", png: Data([UInt8($0)])) }
+        let batch = try VoiceAgentModelClient.sweepDescriptionInput(images, context: .init(
+          dataset: metadata, previewCount: 5 + count, firstPreviewIndex: 6, previousDescription: nil))
+        let data = try VoiceAgentModelClient.body(batch, model: "fixture", provider: provider, phase: .sweepDescription)
+        let payload = try VoiceAgentPolicy.decode(String(decoding: data, as: UTF8.self))
+        let messages = payload[provider == .openAI ? "input" : "messages"] as? [[String: Any]]
+        let content = messages?.last?["content"] as? [[String: Any]]
+        let imageType = provider == .openAI ? "input_image" : "image_url"
+        try check(content?.count == count + 1 && content?.filter { $0["type"] as? String == imageType }.count == count &&
+                  (content?.first?["text"] as? String)?.contains(datasetLabel) == true &&
+                  (payload[provider == .openAI ? "max_output_tokens" : "max_tokens"] as? Int ?? 0) >= count * 256,
+                  "Provider lost sweep images, metadata or output capacity")
+        if provider == .vllm {
+          let grammar = (payload["structured_outputs"] as? [String: String])?["grammar"] ?? ""
+          let expected = Array(repeating: "string", count: count).joined(separator: " comma ")
+          try check(grammar.hasPrefix(#"root ::= "{" ws "\"descriptions\"" colon "[" ws \#(expected) ws "]""#),
+                    "Description grammar did not match the batch size")
+        } else {
+          let text = payload["text"] as? [String: Any]
+          let format = text?["format"] as? [String: Any]
+          let schema = format?["schema"] as? [String: Any]
+          let properties = schema?["properties"] as? [String: [String: Any]]
+          let items = properties?["descriptions"]?["items"] as? [String: String]
+          try check(schema?["required"] as? [String] == ["descriptions"] && items?["type"] == "string",
+                    "Description schema must require a list of strings without IDs")
+        }
+      }
       let saw = try VoiceAgentModelClient.body(observation, model: "fixture", provider: provider, phase: .sweepDescription)
       let picked = try VoiceAgentModelClient.body(choice, model: "fixture", provider: provider, phase: .sweepSelection)
       let visionPayload = String(decoding: saw, as: UTF8.self), choicePayload = String(decoding: picked, as: UTF8.self)
@@ -1069,6 +1291,43 @@ struct AssistantCoreTests {
               model.stateInputs.count >= 2 && persisted == [retained], "Receipt cleanup changed the task or was not persisted")
   }
 
+  private static func testFeatureChanges(_ knowledge: AssistantKnowledge) async throws {
+    let app = Workspace()
+    app.supportsLitRenderMode = true
+    app.features.modes = [.unlit, .iso]
+    let rows = Array(repeating: [255, 255, 255, 255], count: 256)
+    let shape: [String: Any] = ["shape": "ellipse", "curve": ["mapping": "local", "samples": rows]]
+    app.transfer2DPage = try VoiceAgentPolicy.observationPage(["primitives": [shape]], tool: "get_transfer_function_2d", offset: 0)
+    let model = Model { step, input in
+      let names = Set(input.catalog.compactMap { $0["name"] as? String })
+      if step == 0 {
+        let body = String(decoding: try VoiceAgentModelClient.body(input, model: "fixture"), as: UTF8.self)
+        try check(!body.contains("transfer_function_2d") && !body.contains("2D TF") &&
+                  !body.contains("2D primitives") && !body.contains("inspect.orientation"),
+                  "Disabled 2D or paired lighting was offered")
+        app.features.modes = [.unlit, .unlit2D]
+        return try Model.decision(.apply, "set_render_mode", ["mode": "isovalue"])
+      }
+      if step == 1 {
+        try check(names.contains("get_transfer_function_2d") && !names.contains("inspect.orientation"),
+                  "Failed to refresh the catalog after a UI change")
+        return try Model.decision(.investigate, "get_transfer_function_2d",
+                                  route: .init(method: "visibility.tf", directive: nil))
+      }
+      let context = try VoiceAgentPolicy.decode(input.context)
+      let event = (context["events"] as? [[String: Any]])?.last
+      let payload = event?["result"] as? [String: Any]
+      let first = (payload?["primitives"] as? [[String: Any]])?.first
+      let curve = first?["curve"] as? [String: Any]
+      try check(curve?["samples"] as? [[Int]] == rows && event?["result_truncated"] == nil &&
+                input.context.contains("intensity.distribution_2d"), "2D guidance or full RGBA curve missing")
+      return try Model.decision(.finish, text: "Read the current transfer function.")
+    }
+    let outcome = try await BorgVRAssistantCore(workspace: app, model: model, knowledge: knowledge,
+                                               imagesAllowed: true).run("Read the transfer function.")
+    try check(outcome.applied == 0 && app.renderModes.isEmpty, "A stale decision changed the render mode")
+  }
+
   private static func testVisibilityGraph(_ knowledge: AssistantKnowledge, data: Data) async throws {
     guard let root = knowledge.decisionGraph?.root else { throw Failure.unexpected("missing visibility graph") }
     let rootPath = [root]
@@ -1225,8 +1484,9 @@ struct AssistantCoreTests {
           let methods = (graph?["goals"] as? [[String: Any]])?.flatMap { $0["methods"] as? [[String: Any]] ?? [] }
           let pose = methods?.first { $0["id"] as? String == method.method }
           let description = pose?["description"] as? String ?? ""
+          let orientation = input.catalog.first { $0["name"] as? String == "inspect.orientation" }
           try check(description.contains("show the XYZ bounding box if hidden") &&
-                    description.contains("Use inspect.orientation") &&
+                    (orientation?["description"] as? String)?.contains("Use inspect.orientation") == true &&
                     rendering?["datasetBoundingBoxVisible"] as? Bool == false,
                     "A named pose did not expose its lighting and bounding-box aids")
           return try Model.decision(.apply, "set_bounding_box", ["visible": true], route: method)
@@ -1269,12 +1529,13 @@ struct AssistantCoreTests {
       imagesAllowed: true).run("Drehe den Datensatz so, dass ich von vorne auf ihn schaue.", onKnowledgeActivity: { activity.append($0) })
     try check(Array(activity.prefix(3).map(\.phase)) == [.intake, .updatingState, .deciding] &&
               activity.first?.path == ["assistant"] &&
-              activity.filter { $0.phase != .executing }.allSatisfy { $0.operation == nil && $0.stepIDs.isEmpty } &&
-              activity.contains(where: { $0.phase == .reviewing }) && activity.contains(where: {
+              activity.filter { $0.phase != .executing }.allSatisfy { $0.operation == nil } &&
+              activity.contains(where: { $0.phase == .reviewing && $0.stepIDs == ["transform.verify_pose"] }) &&
+              activity.contains(where: {
       $0.path == ["assistant", "visibility", "visibility.transform"] && $0.operation == "set_bounding_box" &&
         $0.stepIDs == ["transform.reference_box"]
     }) && activity.contains(where: {
-      $0.operation == "inspect.orientation" && $0.stepIDs.contains("transform.verify_pose") &&
+      $0.operation == "inspect.orientation" && $0.stepIDs == ["transform.observe_pose"] &&
         $0.ruleIDs.isSuperset(of: ["geometry.pose", "geometry.pose_lighting"])
     }), "Viewer activity did not reflect the route, actual operation and rules sent to the model")
     try check(workspace.boundingBoxes == [true, false] && workspace.screenshots.count == 2 && workspace.rotations.isEmpty &&
@@ -1388,6 +1649,54 @@ struct AssistantCoreTests {
       try check(workspace.renderModes == ["transfer_function_lighting", finalMode] && !core.effectInFlight,
                 "Render-mode cleanup failed or overwrote the user's manual mode")
     }
+  }
+
+  private static func testCachedSweepDescriptions(_ knowledge: AssistantKnowledge) async throws {
+    let workspace = Workspace()
+    workspace.sweepRenderSignature = Data([1])
+    workspace.datasetDescription = "CT volume"
+    workspace.sweepImage = { step in try Workspace.image(visible: true, gray: (step / 8).isMultiple(of: 2) ? 0.2 : 0.7) }
+    let cache = AssistantSweepCache()
+    var originalIDs: [String] = []
+
+    func run(_ prompt: String, modelID: String = "fixture", cached: Bool, newImages: Bool = false) async throws {
+      let captures = workspace.scans.count
+      let model = SweepModel(visual: false, select: { request, descriptions in
+        let ids = descriptions.map(\.id)
+        try check(request == prompt && ids.count == 10 &&
+                  descriptions.allSatisfy { $0.description == "Rendered evidence for \($0.id)" },
+                  "Selection lost the current task or received incomplete descriptions")
+        if originalIDs.isEmpty { originalIDs = ids }
+        try check(newImages ? ids != originalIDs : ids == originalIDs, "Description IDs did not match the sweep")
+        return .init(previewID: prompt == "Bones" ? ids.last : ids.first, rgb: nil)
+      }) { step, _ in
+        if step == 0 { return try Model.decision(.investigate, "inspect.intensity_bands") }
+        return try Model.decision(.finish, text: "Done.")
+      }
+      model.sweepDescriptionModelID = modelID
+      let core = BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge,
+                                     imagesAllowed: true, sweepCache: cache)
+      var diagnostics: [String] = []
+      core.onDiagnostic = { title, _ in diagnostics.append(title) }
+      var phases: [AssistantKnowledgeActivity.Phase] = []
+      _ = try await core.run(prompt, onKnowledgeActivity: { phases.append($0.phase) })
+      try check(model.batches.count == (cached ? 0 : 2) && model.selectionRequests == [prompt] &&
+                phases.contains(.describingPreviews) == !cached && phases.contains(.selectingPreview) &&
+                diagnostics.contains("sweep descriptions (cached)") == cached,
+                "The description cache or the live trace confused description reuse with selection reuse")
+      try check((workspace.scans.count > captures) == (captures == 0 || newImages),
+                "Refreshing only the descriptions triggered a new sweep")
+    }
+
+    try await run("Bones", cached: false)
+    let boneCurve = workspace.transferFunction
+    try await run("Skin", cached: true)
+    try check(workspace.transferFunction != boneCurve, "The cached descriptions locked in the previous TF")
+    workspace.datasetDescription = "Revised metadata"
+    try await run("Bones", cached: false)
+    try await run("Skin", modelID: "different", cached: false)
+    workspace.sweepRenderSignature = Data([2])
+    try await run("Bones", modelID: "different", cached: false, newImages: true)
   }
 
   private static func testCachedSweepFollowup(_ knowledge: AssistantKnowledge) async throws {
@@ -1541,17 +1850,13 @@ struct AssistantCoreTests {
                 transitions.compactMap { $0["delay_steps"] as? Int } == [4, 4, 0] &&
                 transitions.compactMap { $0["changed_fraction"] as? Double } == Array(repeating: 1.0 / 3, count: 3),
                 "The reference did not accumulate small changes, reset at selected frames, or handle the sweep endpoint")
-      if step == 1 {
-        try check(input.images.map(\.png) == [try frame(27), try frame(56)],
-                  "the first two images must be the first accepted candidates in sweep order")
-        return try Model.decision(.investigate, "inspect.previews")
-      }
-      try check(input.images.map(\.png) == [try frame(100)], "the final candidate was not delivered")
+      try check(input.images.map(\.png) == [try frame(27), try frame(56), try frame(100)],
+                "The three accepted candidates must be delivered together in sweep order")
       return try Model.decision(.finish, text: "Reviewed the settled frames.")
     }
     let result = try await BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge,
                                               imagesAllowed: true).run("Inspect how the volume changes")
-    try check(result.applied == 0 && model.step == 3, "reading candidate images should not change the restored TF")
+    try check(result.applied == 0 && model.step == 2, "reading candidate images should not change the restored TF")
   }
 
   private static func testNoProgress(_ knowledge: AssistantKnowledge) async throws {
@@ -1568,7 +1873,7 @@ struct AssistantCoreTests {
       let previous = Set(evidence?["previously_provided_ids"] as? [String] ?? [])
       let unseen = evidence?["unseen_ids"] as? [String] ?? []
       let attached = input.images.map(\.id)
-      try check(previous == seen && !attached.isEmpty && attached.count <= 2 && seen.isDisjoint(with: attached) &&
+      try check(previous == seen && !attached.isEmpty && attached.count <= 5 && seen.isDisjoint(with: attached) &&
                 Set(unseen).isDisjoint(with: seen.union(attached)), "the preview cursor resent an image or lost its delivery state")
       seen.formUnion(attached)
       if step == 1 {
@@ -1660,8 +1965,20 @@ struct AssistantCoreTests {
     try check(single.parsedMessages.count == 1 && single.stateInputs.count == 2 && single.step == 2 &&
                 simple.rotations.count == 1, "A direct task did not use intake, state and execution independently")
 
+    var activities: [AssistantKnowledgeActivity] = []
     let result = try await BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge,
-                                               imagesAllowed: true).run(request)
+      imagesAllowed: true).run(request, onKnowledgeActivity: { activities.append($0) })
+    let sweep = activities.filter { $0.phase == .sweeping }
+    try check(sweep.first?.progress == "1 / 101" && sweep.last?.progress == "101 / 101" &&
+              sweep.allSatisfy { $0.path == ["assistant", "visibility", "visibility.tf"] &&
+                $0.stepIDs == ["tf.observe_bands"] && $0.goal == "1/2  " + goals[0] } &&
+              activities.contains { $0.phase == .updatingState && $0.stepIDs == ["tf.observe_bands"] &&
+                $0.operation == nil && $0.previousOperation == "inspect.intensity_bands" } &&
+              activities.contains { $0.phase == .deciding && $0.stepIDs == ["tf.adjust"] &&
+                $0.operation == nil && $0.previousOperation == "apply_preview" } &&
+              activities.contains { $0.goal == "2/2  " + goals[1] && $0.path == ["assistant"] && $0.stepIDs.isEmpty } &&
+              activities.contains { $0.operation == "rotate_view" && $0.path.last == "visibility.transform" },
+              "Route-free live trace lost the operation, progress, or goal transition")
     try check(result.applied == 2 && workspace.scans.count == 101 && workspace.screenshots.count == 1 &&
               workspace.rotations.count == 1 && workspace.changes.count == 103, "The plan did not leave both changes in place")
 
@@ -1682,6 +1999,15 @@ struct AssistantCoreTests {
 
   private static func testSeparateStateUpdates(_ knowledge: AssistantKnowledge) async throws {
     let workspace = Workspace()
+    let snapshotOnly = Model(update: { _, _ in ["The renderer is ready."] }) { _, input in
+      let context = try VoiceAgentPolicy.decode(input.context)
+      try check(context["conversation_state"] as? [String] == [], "App-only notes leaked into execution")
+      return try Model.decision(.finish, text: "Ready.")
+    }
+    var wroteSnapshot = false
+    _ = try await BorgVRAssistantCore(workspace: workspace, model: snapshotOnly, knowledge: knowledge,
+                                     imagesAllowed: false).run("Ready?", onConversationStateChange: { _ in wroteSnapshot = true })
+    try check(!wroteSnapshot, "A snapshot summary became conversation memory")
     let prompt = "Das ist unten. Stelle die Vorderansicht ein."
     let request = "Stelle die Vorderansicht ein."
     let initial = "User described the initial view as bottom."
@@ -1869,8 +2195,34 @@ struct AssistantCoreTests {
       let endpoint = try VoiceAgentEndpoint(provider == .vllm ? "https://vllm.example" : "https://api.openai.com")
       let client = VoiceAgentModelClient(endpoint: endpoint, token: provider == .vllm ? "local-key" : "phase-key",
                                        session: URLSession(configuration: configuration), provider: provider, configuredModel: "fixture")
+      var exchanges: [String] = []
+      var output: [String] = []
+      client.onRequest = { phase, model, bytes, instructions, input in
+        let visible = model + instructions + input.context
+        if bytes > 0 && !instructions.isEmpty && !visible.contains("local-key") && !visible.contains("phase-key") {
+          exchanges.append(phase)
+        }
+        return { text, received, failed in
+          if !failed && received >= text.utf8.count { output.append(text) }
+        }
+      }
       let items = try await client.parseInput("Das ist unten.").validated()
       let notes = try await client.updateState(.init(application: [:], notes: [], updates: []))
+      try check(exchanges == ["intake", "state_update"] && output.count == 2 &&
+                output[0].contains("Das ist unten.") && output[1].contains("A model note."),
+                "The communication log lost or mismatched a provider exchange")
+      let rejected = VoiceAgentModelClient(endpoint: endpoint, token: "rejected-key",
+        session: URLSession(configuration: configuration), provider: provider, configuredModel: "fixture")
+      var failures: [String] = []
+      rejected.onRequest = { _, _, _, _, _ in
+        { text, bytes, failed in if failed && bytes > 0 { failures.append(text) } }
+      }
+      do {
+        _ = try await rejected.parseInput("test")
+        throw Failure.unexpected("A rejected model request succeeded")
+      } catch VoiceAgentError.connection {}
+      try check(failures.count == 1 && failures[0].contains("HTTP 502") && !failures[0].contains("private gateway details"),
+                "HTTP failure was not closed or leaked the error body")
       try check(items.count == 1 && items.first?.kind == .information && items.first?.text == "Das ist unten." &&
                 notes == ["A model note."], "The provider's auxiliary response did not decode")
     }
@@ -2048,7 +2400,7 @@ struct AssistantCoreTests {
 
   private static func testReplyRepairAfterObservation(_ knowledge: AssistantKnowledge) async throws {
     let workspace = Workspace()
-    workspace.sweepImage = { step in try Workspace.image(visible: true, gray: (step / 25).isMultiple(of: 2) ? 0.2 : 0.7) }
+    workspace.sweepImage = { step in try Workspace.image(visible: true, gray: (step / 15).isMultiple(of: 2) ? 0.2 : 0.7) }
     let firstAnnouncement = "Ich suche zuerst das Intensitätsband."
     let secondAnnouncement = "Ich prüfe noch die übrigen Vorschauen."
     let report = "Ich konnte die Zielstruktur nicht sicher erkennen und habe nichts verändert."
@@ -2476,12 +2828,15 @@ struct AssistantCoreTests {
             return try Model.decision(.finish, text: "Vorderansicht eingestellt.", goalCheck: right)
         }
       }
-      let result = try await BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge, imagesAllowed: true).run(request)
+      var finalState: AssistantConversationState?
+      let result = try await BorgVRAssistantCore(workspace: workspace, model: model, knowledge: knowledge, imagesAllowed: true)
+        .run(request, onConversationStateChange: { finalState = $0 })
       let checks = model.stateInputs.flatMap(\.updates).filter { $0["type"] as? String == "goal_check" }
       try check(result.text == "Vorderansicht eingestellt." && result.applied == 2 && model.step == (prematureFinish ? 6 : 5) &&
                   workspace.rotations.compactMap { $0["degrees"] as? Int } == [90, -90] &&
-                  checks.compactMap { $0["status"] as? String } == ["unmet", "met"] &&
-                  checks[0]["render_attempt_id"] as? Int != checks[1]["render_attempt_id"] as? Int,
+                  checks.compactMap { $0["status"] as? String } == ["unmet"] &&
+                  finalState?.deferred?.visual?.status == "met" && finalState?.deferred?.visual?.finding == right.finding &&
+                  checks[0]["render_attempt_id"] as? Int != finalState?.deferred?.visual?.attempt,
                 "The mismatch or confirmation was lost, or the ordinary path added an execution call")
     }
 

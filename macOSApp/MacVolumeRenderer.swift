@@ -101,9 +101,7 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
   func attach(to view: MTKView) {
     self.view = view
     core.attach(to: view)
-#if !BORGVR_DISABLE_ASSISTANT
     appModel.wakeRenderPreview = { [weak view] in view?.draw() }
-#endif
     appModel.renderScreenshotHandler = { [weak self] id, url, accessURL, maxWidth, completion in
       Task { @MainActor in
         guard let self else {

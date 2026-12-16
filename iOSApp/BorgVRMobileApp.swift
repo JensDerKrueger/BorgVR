@@ -225,7 +225,7 @@ struct BorgVRMobileApp: App {
     )
     mcpController.configure(commandService: service, logger: appModel.logger)
 #if !BORGVR_DISABLE_ASSISTANT
-    voiceAgent.configure(service: service, isReady: {
+    voiceAgent.configure(service: service, visibility: { appSettings.interfaceVisibility }, isReady: {
       !appModel.volumeBrush.isOpeningState && !appModel.volumeBrush.isRestoringPersonalState &&
         !appModel.volumeBrush.isWaitingForSharedState
     }, beginImport: {

@@ -128,6 +128,54 @@ struct VoiceAgentEndpoint: Equatable {
   }
 }
 
+/// Host-provided choices, independent of the current render mode and of MCP permissions.
+public struct VoiceAgentFeatures: Equatable, Sendable {
+  public enum Mode: String, CaseIterable, Sendable {
+    case unlit = "transfer_function", lit = "transfer_function_lighting", iso = "isovalue"
+    case unlit2D = "transfer_function_2d", lit2D = "transfer_function_2d_lighting"
+  }
+
+  public var modes = Set(Mode.allCases)
+  public var transform = true
+  public var clipping = true
+  public var transferEditor = true
+  public var lighting = true
+  public var drawing = true
+  public var placement = true
+  public var measurements = true
+  public var volumeEditing = true
+  public var resets = true
+
+  public init() {}
+
+  var objects: Bool { drawing || placement }
+  var transfer1D: Bool { transferEditor && !modes.isDisjoint(with: [.unlit, .lit]) }
+  var transfer2D: Bool { transferEditor && !modes.isDisjoint(with: [.unlit2D, .lit2D]) }
+  var lightControls: Bool { lighting && !modes.isDisjoint(with: [.lit, .lit2D, .iso]) }
+
+  func offers(_ name: String) -> Bool {
+    switch name {
+    case "get_histogram_1d", "get_transfer_function", "set_transfer_function", "set_transfer_function_component": transfer1D
+    case "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d": transfer2D
+    case "set_iso_value": transferEditor && modes.contains(.iso)
+    case "set_render_mode": modes.count > 1
+    case "set_lighting": lightControls
+    case "set_transform", "rotate_view": transform
+    case "set_clipping": clipping
+    case "upsert_sphere_marker": placement
+    case "upsert_stroke_marker": drawing
+    case "list_objects", "remove_object": objects
+    case "list_measurements", "upsert_measurement", "remove_measurement": measurements
+    case "set_annotation_visibility", "clear_annotations": objects || measurements
+    case "get_volume_edit_state", "select_edit_state", "create_edit_state", "rename_edit_state", "delete_edit_state",
+         "configure_volume_brush", "edit_volume", "wait_volume_edits", "export_edited_dataset", "cancel_volume_export":
+      volumeEditing
+    case "reset_state": resets
+    default: true
+    }
+  }
+}
+
 public enum VoiceAgentPolicy {
   static let commandHistoryTool = "get_command_history"
   static func transportFailure(_ error: URLError, changesApplied: Bool) -> VoiceAgentError {
@@ -217,7 +265,9 @@ public enum VoiceAgentPolicy {
   }
 
   static func catalog(_ definitions: [[String: Any]], vision: Bool, transferFunctions: Bool,
-                      images: Bool, datasetReady: Bool = true) -> [[String: Any]] {
+                      images: Bool, datasetReady: Bool = true, features: VoiceAgentFeatures = .init()) -> [[String: Any]] {
+    var features = features
+    if !transferFunctions { features.modes = [] }
     let history: [String: Any] = ["name": commandHistoryTool,
       "description": "Read confirmed historical BorgVR tool executions in this conversation and current app/dataset/edit context. Use source 'chat' for the user's earlier messages and final assistant text. Filter command receipts by tool or kind, then pass nextCursor as cursor for older matches. Larger fields can be read by id, field and nextOffset (byte offset). History is not current state, permission, or a replay command.",
       "inputSchema": ["type": "object", "additionalProperties": false, "properties": [
@@ -235,14 +285,16 @@ public enum VoiceAgentPolicy {
       if !datasetReady && !applicationTools.contains(name) { return nil }
       if datasetReady && conversionTools.contains(name) { return nil }
       if vision && ["set_background", "set_screen_projection", "get_background"].contains(name) { return nil }
-      if !transferFunctions && ["get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d",
-                                "get_transfer_function", "set_transfer_function", "set_transfer_function_component", "set_render_mode",
-                                "set_iso_value", "set_lighting"].contains(name) { return nil }
+      guard features.offers(name) else { return nil }
       if !images && ["capture_screenshot", "pick_screenshot_positions"].contains(name) { return nil }
       var value = original
-      if let schema = VoiceAgentAnnotationPolicy.schema(for: name) {
+      if let schema = VoiceAgentAnnotationPolicy.schema(for: name, features: features) {
         value["inputSchema"] = schema
-        if name == "remove_object" {
+        if name == "set_annotation_visibility" {
+          value["description"] = "Set visibility for the specified annotation groups."
+        } else if name == "clear_annotations" && !(features.objects && features.measurements) {
+          value["description"] = "Clear the specified annotation group only on explicit request. Local approval is required."
+        } else if name == "remove_object" {
           value["description"] = "Remove one listed sphere, directional or stroke marker by UUID, never a mesh. Read application state and list_objects first. The app confirms deleting the last marker. Only delete on explicit user request."
         } else if name == "remove_measurement" || name == "clear_annotations" {
           value["description"] = (original["description"] as? String ?? "") + " Read state and the relevant annotation lists first. Bulk deletion and deletion of the last item require local human approval; a model-supplied confirm flag cannot grant permission. Never bypass a declined deletion with individual calls."
@@ -277,10 +329,23 @@ public enum VoiceAgentPolicy {
         }
         value["inputSchema"] = ["type": "object", "properties": properties, "additionalProperties": false]
       }
+      if name == "set_render_mode" {
+        let modes = VoiceAgentFeatures.Mode.allCases.filter(features.modes.contains).map(\.rawValue)
+        value["description"] = "Select a render mode: " + modes.joined(separator: ", ") + "."
+        value["inputSchema"] = ["type": "object", "properties": ["mode": ["type": "string", "enum": modes]],
+                                "required": ["mode"], "additionalProperties": false] as [String: Any]
+      }
       if name == "reset_state" {
-        var scopes = ["transform", "clipping"]
-        if transferFunctions { scopes += ["transfer_function", "lighting", "all"] }
-        value["description"] = "Reset the specified visualization group to its defaults. 'all' resets the rendering parameters, not voxel edits or annotations. Use the smallest applicable scope."
+        var scopes: [String] = []
+        if features.transform { scopes.append("transform") }
+        if features.clipping { scopes.append("clipping") }
+        if features.transfer1D || features.transfer2D { scopes.append("transfer_function") }
+        if features.lightControls { scopes.append("lighting") }
+        // A full reset also clears inactive TFs, resets the isovalue and switches to unlit 1D.
+        if features.transform && features.clipping && features.transfer1D && features.transfer2D &&
+            features.lightControls && features.modes.isSuperset(of: [.iso, .unlit]) { scopes.append("all") }
+        guard !scopes.isEmpty else { return nil }
+        value["description"] = "Reset the specified visualization group to its defaults. Use the smallest applicable scope."
         value["inputSchema"] = ["type": "object", "properties": ["scope": ["type": "string", "enum": scopes]],
                                 "required": ["scope"], "additionalProperties": false] as [String: Any]
       }
@@ -416,11 +481,18 @@ public enum VoiceAgentPolicy {
   public static let histogramOverviewBins = 16
   public static let pagedReads = ["get_histogram_1d": "counts", "get_histogram_2d": "counts",
                            "get_transfer_function_2d": "primitives"]
-  static let observationBytes = 3800
+  // Use the same budget when constructing a page and when embedding it in the next decision.
+  static func observationBytes(for tool: String) -> Int {
+    switch tool {
+    case "get_transfer_function_2d": 16 * 1024 // A primitive can include 256 RGBA8 rows and polygon vertices.
+    case "get_histogram_1d", "get_histogram_2d": 8 * 1024
+    default: 3800
+    }
+  }
 
   /// Never let the model see an arbitrary prefix of JSON as if it were the entire histogram or TF.
-  public static func observationPage(_ input: [String: Any], field: String, offset: Int) throws -> [String: Any] {
-    guard let items = input[field] as? [Any], (0...items.count).contains(offset) else {
+  public static func observationPage(_ input: [String: Any], tool: String, offset: Int) throws -> [String: Any] {
+    guard let field = pagedReads[tool], let items = input[field] as? [Any], (0...items.count).contains(offset) else {
       throw VoiceAgentError.protocolViolation
     }
     var page = input
@@ -431,7 +503,7 @@ public enum VoiceAgentPolicy {
       let end = offset + length
       page[field] = Array(items[offset..<end])
       if end < items.count { page["nextOffset"] = end }
-      if (try? encoded(page, limit: observationBytes)) != nil { return page }
+      if (try? encoded(page, limit: observationBytes(for: tool))) != nil { return page }
       length /= 2
     } while length > 0
     throw VoiceAgentError.protocolViolation
@@ -460,69 +532,34 @@ public enum VoiceAgentPolicy {
   }
 }
 
-struct VoiceAgentPreviewOpacity: Sendable {
-  enum Shape: String, Sendable { case band, smoothstep }
-
-  let shape: Shape
-  let low: Double
-  let high: Double
-  private let lower: Float
-  private let upper: Float
-
-  init?(_ shape: Shape, low: Double, high: Double) {
-    guard (0...1).contains(low), high > low, Float(high) > Float(low),
-          high <= (shape == .band ? 1 : 1.25) else { return nil }
-    self.shape = shape
-    self.low = low
-    self.high = high
-    lower = Float(low)
-    upper = Float(high)
-  }
-
-  func alpha(at value: Float) -> Float {
-    switch shape {
-      case .band: return value >= lower && (value < upper || upper == 1 && value == 1) ? 1 : 0
-      case .smoothstep:
-        guard value > lower else { return 0 }
-        if value >= upper { return 1 }
-        let t = (value - lower) / (upper - lower)
-        return t * t * (3 - 2 * t)
-    }
-  }
-
-  func samples(count: Int, rainbow: Bool, tint: SIMD3<UInt8>? = nil) -> [SIMD4<UInt8>] {
-    guard count >= 2 else { return [] }
-    return (0..<count).map { index in
-      let x = Double(index) / Double(count - 1)
-      let opacity = UInt8((alpha(at: Float(x)) * 255).rounded())
-      func ramp(_ value: UInt8) -> UInt8 { UInt8((UInt16(value) * UInt16(opacity) + 127) / 255) }
-      if let tint { return SIMD4(ramp(tint.x), ramp(tint.y), ramp(tint.z), opacity) }
-      var sample = SIMD4<UInt8>(repeating: opacity)
-      if rainbow {
-        let hue = 4 * (1 - x), sector = Int(hue)
-        let f = UInt8((255 * (hue - Double(sector))).rounded())
-        switch sector {
-          case 0: (sample.x, sample.y, sample.z) = (255, f, 0)
-          case 1: (sample.x, sample.y, sample.z) = (255 - f, 255, 0)
-          case 2: (sample.x, sample.y, sample.z) = (0, 255, f)
-          case 3: (sample.x, sample.y, sample.z) = (0, 255 - f, 255)
-          default: (sample.x, sample.y, sample.z) = (0, 0, 255)
-        }
-        if shape == .smoothstep {
-          (sample.x, sample.y, sample.z) = (ramp(sample.x), ramp(sample.y), ramp(sample.z))
-        }
-      }
-      return sample
-    }
-  }
-}
+typealias VoiceAgentPreviewOpacity = GSCRamp
 
 struct AssistantConversationState: Codable, Equatable {
   static let maximumNotes = 8
   static let maximumNoteBytes = 640
   let notes: [String]
+  // Kept separately from notes: pending evidence is for the updater, never the executor.
+  struct Deferred: Codable, Equatable {
+    let datasetID: String?
+    let opening: UUID?
+    var thresholds: [Int: [Double]] = [:]
+    var visual: Visual?
 
-  init?(_ proposed: [String]) {
+    struct Visual: Codable, Equatable {
+      let attempt: Int
+      let status: String
+      let finding: String
+      let isGoalCheck: Bool
+    }
+
+    func matches(datasetID: String?, opening: UUID?) -> Bool {
+      if let id = self.datasetID { return id == datasetID }
+      return self.opening == opening
+    }
+  }
+  let deferred: Deferred?
+
+  init?(_ proposed: [String], deferred: Deferred? = nil) {
     var seen: Set<String> = []
     var notes: [String] = []
     for entry in proposed {
@@ -531,8 +568,9 @@ struct AssistantConversationState: Codable, Equatable {
       notes.append(text)
       if notes.count == Self.maximumNotes { break }
     }
-    guard !notes.isEmpty else { return nil }
+    guard !notes.isEmpty || deferred != nil else { return nil }
     self.notes = notes
+    self.deferred = deferred
   }
 
   private static let standaloneToolReceipt = try? NSRegularExpression(
@@ -546,7 +584,7 @@ struct AssistantConversationState: Codable, Equatable {
       guard let match = receipt.firstMatch(in: note, range: NSRange(note.startIndex..., in: note)),
             let operation = Range(match.range(at: 1), in: note) else { return true }
       return !operations.contains(note[operation].lowercased())
-    })
+    }, deferred: deferred)
   }
 }
 

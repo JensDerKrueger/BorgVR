@@ -7,6 +7,7 @@ struct KnowledgeInspector: View {
   let selection: EditorSelection
   let operations: KnowledgeOperations?
   let activity: KnowledgeActivity?
+  let openScript: (String) -> Void
   let select: (EditorSelection) -> Void
   let remove: () -> Void
   @State private var confirmsRemoval = false
@@ -51,6 +52,28 @@ struct KnowledgeInspector: View {
         select(.node(id))
       }
       multiline("Description", text: nodeValue(node, \.description))
+      ForEach(node.operations.filter { document.scriptReferences[$0] != nil }, id: \.self) { operation in
+        if let name = document.scriptReferences[operation] {
+          section(operation) {
+            HStack {
+              linkRow(name, icon: "chevron.left.forwardslash.chevron.right") { openScript(name) }
+              Spacer()
+              Menu {
+                ForEach(document.scripts) { item in
+                  Button {
+                    try? session.edit { try $0.assignScript(item.name, to: operation) }
+                  } label: {
+                    if name == item.name { Label(item.name, systemImage: "checkmark") }
+                    else { Text(verbatim: item.name) }
+                  }
+                }
+              } label: { Image(systemName: "arrow.triangle.2.circlepath") }
+              .help(ke("Choose script"))
+              .accessibilityLabel(ke("Choose script"))
+            }
+          }
+        }
+      }
       if !parents.isEmpty {
         section("Parent nodes") {
           ForEach(parents) { parent in linkRow(parent.id, icon: parent.kind.icon) { select(.node(parent.id)) } }

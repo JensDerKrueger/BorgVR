@@ -21,7 +21,7 @@ struct ScreenVolumeEncodedFrame {
   let drawable: CAMetalDrawable
   let interactionDepthTexture: MTLTexture
   let textureToClip: simd_float4x4
-#if !BORGVR_DISABLE_ASSISTANT
+#if os(macOS) || !BORGVR_DISABLE_ASSISTANT
   var renderPreview: RenderPreviewCapture.Encoded?
 #endif
 }
@@ -236,7 +236,7 @@ final class ScreenVolumeRendererCore {
 
   func detach() {
     detached = true
-#if !BORGVR_DISABLE_ASSISTANT
+#if os(macOS) || !BORGVR_DISABLE_ASSISTANT
     appModel.renderPreviewCapture.invalidate()
 #endif
     // An in-progress worker retains its source and sandbox access until it returns.
@@ -411,7 +411,7 @@ final class ScreenVolumeRendererCore {
       interactionDepthTexture: interactionDepthTexture,
       textureToClip: currentTextureToClip
     )
-#if !BORGVR_DISABLE_ASSISTANT
+#if os(macOS) || !BORGVR_DISABLE_ASSISTANT
     var previewFrame = encodedFrame
     previewFrame.renderPreview = appModel.renderPreviewCapture.encode(from: drawable.texture, on: commandBuffer,
       pagingComplete: screenshotPagingComplete && renderedVolume)
@@ -423,7 +423,7 @@ final class ScreenVolumeRendererCore {
 
   func completeFrame(_ frame: ScreenVolumeEncodedFrame) -> Int {
     screenshotPagingComplete = false
-#if !BORGVR_DISABLE_ASSISTANT
+#if os(macOS) || !BORGVR_DISABLE_ASSISTANT
     defer {
       appModel.renderPreviewCapture.complete(frame.renderPreview,
         succeeded: frame.commandBuffer.status == .completed, pagingComplete: screenshotPagingComplete)

@@ -244,7 +244,7 @@ final class AppModel: ObservableObject {
   let atlasPagingModel = AtlasPagingGraphModel()
   let logger = GUILogger()
   var renderScreenshotHandler: RenderScreenshotHandler?
-#if !BORGVR_DISABLE_ASSISTANT
+#if os(macOS) || !BORGVR_DISABLE_ASSISTANT
   let renderPreviewCapture = RenderPreviewCapture()
   var wakeRenderPreview: (() -> Void)?
 #endif

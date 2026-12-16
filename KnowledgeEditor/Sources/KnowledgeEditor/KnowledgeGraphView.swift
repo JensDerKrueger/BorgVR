@@ -80,68 +80,73 @@ struct KnowledgeGraphView: View {
     GeometryReader { geometry in
       let zoom = self.zoom ?? max(0.26, min(1, min(geometry.size.width / layout.size.width, geometry.size.height / layout.size.height)))
       let width = layout.size.width * zoom, height = layout.size.height * zoom
-      ScrollView([.horizontal, .vertical]) {
-        ZStack(alignment: .topLeading) {
-          Canvas { context, size in
-            var grid = Path()
-            for x in stride(from: CGFloat(0), to: size.width, by: 28) {
-              grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height))
+      ScrollViewReader { reader in
+        ScrollView([.horizontal, .vertical]) {
+          ZStack(alignment: .topLeading) {
+            Canvas { context, size in
+              var grid = Path()
+              for x in stride(from: CGFloat(0), to: size.width, by: 28) {
+                grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height))
+              }
+              for y in stride(from: CGFloat(0), to: size.height, by: 28) {
+                grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y))
+              }
+              context.stroke(grid, with: .color(.secondary.opacity(0.10)), lineWidth: 0.5)
+              for parent in document.nodes {
+                for child in parent.children {
+                  guard let begin = layout.centers[parent.id], let end = layout.centers[child] else { continue }
+                  let x1 = begin.x + GraphLayout.nodeSize.width / 2, x2 = end.x - GraphLayout.nodeSize.width / 2
+                  let active = followsRoute(from: parent.id, to: child)
+                  let picked = selected == parent.id || selected == child
+                  let color = active ? Color.teal : (picked ? .accentColor : .secondary)
+                  var path = Path()
+                  path.move(to: CGPoint(x: x1, y: begin.y))
+                  let mid = (x1 + x2) / 2
+                  path.addCurve(to: CGPoint(x: x2 - 4, y: end.y), control1: CGPoint(x: mid, y: begin.y),
+                                control2: CGPoint(x: mid, y: end.y))
+                  path.move(to: CGPoint(x: x2 - 9, y: end.y - 4))
+                  path.addLine(to: CGPoint(x: x2 - 3, y: end.y))
+                  path.addLine(to: CGPoint(x: x2 - 9, y: end.y + 4))
+                  context.stroke(path, with: .color(color.opacity(active || picked ? 0.9 : 0.47)),
+                                 style: StrokeStyle(lineWidth: active ? 2.7 : 1.2, lineCap: .round, lineJoin: .round))
+                }
+              }
             }
-            for y in stride(from: CGFloat(0), to: size.height, by: 28) {
-              grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y))
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+
+            #if os(macOS)
+            GraphPanSurface(nodeFrames: layout.centers.values.map { point in
+              CGRect(x: point.x - GraphLayout.nodeSize.width / 2, y: point.y - GraphLayout.nodeSize.height / 2,
+                     width: GraphLayout.nodeSize.width, height: GraphLayout.nodeSize.height)
+            }).accessibilityHidden(true)
+            #endif
+
+            ForEach(Array(zip(["Root", "Goal", "Method", "Steps"], layout.headers).enumerated()), id: \.offset) { _, entry in
+              Text(ke(entry.0))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .position(entry.1)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
             }
-            context.stroke(grid, with: .color(.secondary.opacity(0.10)), lineWidth: 0.5)
-            for parent in document.nodes {
-              for child in parent.children {
-                guard let begin = layout.centers[parent.id], let end = layout.centers[child] else { continue }
-                let x1 = begin.x + GraphLayout.nodeSize.width / 2, x2 = end.x - GraphLayout.nodeSize.width / 2
-                let active = followsRoute(from: parent.id, to: child)
-                let picked = selected == parent.id || selected == child
-                let color = active ? Color.teal : (picked ? .accentColor : .secondary)
-                var path = Path()
-                path.move(to: CGPoint(x: x1, y: begin.y))
-                let mid = (x1 + x2) / 2
-                path.addCurve(to: CGPoint(x: x2 - 4, y: end.y), control1: CGPoint(x: mid, y: begin.y),
-                              control2: CGPoint(x: mid, y: end.y))
-                path.move(to: CGPoint(x: x2 - 9, y: end.y - 4))
-                path.addLine(to: CGPoint(x: x2 - 3, y: end.y))
-                path.addLine(to: CGPoint(x: x2 - 9, y: end.y + 4))
-                context.stroke(path, with: .color(color.opacity(active || picked ? 0.9 : 0.47)),
-                               style: StrokeStyle(lineWidth: active ? 2.7 : 1.2, lineCap: .round, lineJoin: .round))
+            ForEach(document.nodes) { node in
+              if let point = layout.centers[node.id] {
+                tile(node).id(node.id).position(point)
               }
             }
           }
-          .accessibilityHidden(true)
-          .allowsHitTesting(false)
-
-          #if os(macOS)
-          GraphPanSurface(nodeFrames: layout.centers.values.map { point in
-            CGRect(x: point.x - GraphLayout.nodeSize.width / 2, y: point.y - GraphLayout.nodeSize.height / 2,
-                   width: GraphLayout.nodeSize.width, height: GraphLayout.nodeSize.height)
-          }).accessibilityHidden(true)
-          #endif
-
-          ForEach(Array(zip(["Root", "Goal", "Method", "Steps"], layout.headers).enumerated()), id: \.offset) { _, entry in
-            Text(ke(entry.0))
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .position(entry.1)
-              .accessibilityHidden(true)
-              .allowsHitTesting(false)
-          }
-          ForEach(document.nodes) { node in
-            if let point = layout.centers[node.id] {
-              tile(node).position(point)
-            }
-          }
+          .frame(width: layout.size.width, height: layout.size.height)
+          .scaleEffect(zoom, anchor: .topLeading)
+          .frame(width: width, height: height, alignment: .topLeading)
+          .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .center)
         }
-        .frame(width: layout.size.width, height: layout.size.height)
-        .scaleEffect(zoom, anchor: .topLeading)
-        .frame(width: width, height: height, alignment: .topLeading)
-        .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .center)
+        .accessibilityLabel(ke("Decision graph"))
+        .onChange(of: zoom, initial: true) { _, value in scaleChanged(value) }
+        .onChange(of: activity?.location.last, initial: true) { _, id in
+          if let id, matching == nil { reader.scrollTo(id) }
+        }
       }
-      .accessibilityLabel(ke("Decision graph"))
-      .onChange(of: zoom, initial: true) { _, value in scaleChanged(value) }
     }
   }
 
@@ -153,11 +158,12 @@ struct KnowledgeGraphView: View {
 
   private func tile(_ node: KnowledgeNode) -> some View {
     let active = activity?.contains(node.id) == true
+    let current = activity?.location.last == node.id
     let focused = selected == node.id
-    let border: Color = focused ? .accentColor : active ? .teal : .secondary.opacity(0.33)
+    let border: Color = current ? .teal : focused ? .accentColor : active ? .teal : .secondary.opacity(0.33)
     return Button { select(node.id) } label: {
       HStack(spacing: 9) {
-        Image(systemName: active ? "record.circle" : node.kind.icon)
+        Image(systemName: current ? "record.circle.fill" : node.kind.icon)
           .foregroundStyle(active ? Color.teal : node.kind.tint)
           .frame(width: 20)
         VStack(alignment: .leading, spacing: 4) {
@@ -170,12 +176,13 @@ struct KnowledgeGraphView: View {
       }
       .padding(.horizontal, 11)
       .frame(width: GraphLayout.nodeSize.width, height: GraphLayout.nodeSize.height, alignment: .leading)
+      .background(.teal.opacity(current ? 0.2 : 0), in: RoundedRectangle(cornerRadius: 7))
       .background(.background, in: RoundedRectangle(cornerRadius: 7))
       .background {
         if active { RoundedRectangle(cornerRadius: 7).fill(.teal.opacity(0.15)).padding(-3) }
       }
       .overlay {
-        RoundedRectangle(cornerRadius: 7).strokeBorder(border, lineWidth: focused || active ? 2 : 1)
+        RoundedRectangle(cornerRadius: 7).strokeBorder(border, lineWidth: current ? 3 : focused || active ? 2 : 1)
       }
       .contentShape(Rectangle())
     }

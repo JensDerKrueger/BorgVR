@@ -647,6 +647,11 @@
 			path = AppSupport/Voice;
 			sourceTree = SOURCE_ROOT;
 		};
+		57A620261216000000000001 /* AppSupport/GSC */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AppSupport/GSC;
+			sourceTree = SOURCE_ROOT;
+		};
 		57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = KnowledgeEditor/Sources/KnowledgeEditor;
@@ -777,6 +782,7 @@
 				57A010052EF0000100000001 /* SharePlay */,
 				57A010082EF0000100000001 /* UI */,
 				57A010072EF0000100000001 /* Web */,
+				57A620261216000000000001 /* AppSupport/GSC */,
 				57A620261117000000000001 /* AppSupport/Voice */,
 				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
@@ -1017,6 +1023,7 @@
 				565582772D4E5EAF008E7CE6 /* BORGVR-IO */,
 				57A351710000000000000014 /* Resources */,
 				57A620261117000000000001 /* AppSupport/Voice */,
+				57A620261216000000000001 /* AppSupport/GSC */,
 				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
 			name = macOSApp;
@@ -1124,6 +1131,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				57A351710000000000000013 /* Sources */,
+				57A620261216000000000001 /* AppSupport/GSC */,
 				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
 			name = BorgVRAssistant;

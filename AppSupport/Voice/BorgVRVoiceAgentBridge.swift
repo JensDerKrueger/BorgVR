@@ -1,4 +1,5 @@
 import BorgVRAssistant
+import BorgVRTF2D
 import Foundation
 import Combine
 import CryptoKit
@@ -51,6 +52,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   private let service: any BorgVRMCPCommandService
   private let router: BorgVRMCPToolRouter
   private let contextProvider: () -> VoiceAgentContext?
+  private let visibility: () -> InterfaceVisibility
   private let readinessProvider: () -> Bool
   private let beginImport: (() throws -> VoiceAgentImportLease)?
   @Published private var importStatus: VoiceAgentImportStatus?
@@ -71,10 +73,12 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   }
   private var volumeEditPreview: ApprovedVolumeEdit?
 
-  init(service: any BorgVRMCPCommandService, isReady: @escaping () -> Bool = { true },
+  init(service: any BorgVRMCPCommandService, visibility: @escaping () -> InterfaceVisibility = { .init() },
+       isReady: @escaping () -> Bool = { true },
        beginImport: (() throws -> VoiceAgentImportLease)? = nil,
        context: @escaping () -> VoiceAgentContext?) {
     self.service = service
+    self.visibility = visibility
     self.router = BorgVRMCPToolRouter(commandService: service)
     self.contextProvider = context
     self.readinessProvider = isReady
@@ -86,8 +90,43 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   var rendererReady: Bool { service.applicationState().rendererReady && readinessProvider() }
   var datasetID: String? { service.applicationState().dataset?.id }
   var hasTransferFunctions: Bool { service.transferFunctionCount > 0 }
+  var features: VoiceAgentFeatures {
+    let ui = visibility()
+    #if os(visionOS)
+    let panel = ui.showsPanel
+    #else
+    let panel = ui.showsScreenPanel
+    #endif
+    let interactions = ui.interactionModes
+    var result = VoiceAgentFeatures()
+    result.modes = Set(ui.renderModeIDs.compactMap(RenderMode.init(rawValue:)).map { mode in
+      switch mode {
+      case .transferFunction1D: .unlit
+      case .transferFunction1DLighting: .lit
+      case .isoValue: .iso
+      case .transferFunction2D: .unlit2D
+      case .transferFunction2DLighting: .lit2D
+      }
+    })
+    result.transform = interactions.contains(.model)
+    result.clipping = interactions.contains(.clipping)
+    result.transferEditor = panel(.transfer)
+    result.lighting = panel(.lighting)
+    result.drawing = panel(.objects) && interactions.contains(.drawing)
+    result.placement = panel(.objects) && interactions.contains(.objectPlacement)
+    result.measurements = panel(.measurements) && interactions.contains(.measurement)
+    result.volumeEditing = panel(.brush) && interactions.contains(.volumeEditing)
+    result.resets = ui.showsResets
+    return result
+  }
+
   var toolDefinitions: [[String: Any]] {
-    router.toolDefinitions + (beginImport == nil ? [] : VoiceAgentPolicy.importCatalog)
+    var tools = router.toolDefinitions
+    // The MCP description names both display modes, even when only one is enabled locally.
+    if let index = tools.firstIndex(where: { $0["name"] as? String == "set_transfer_function_2d" }) {
+      tools[index]["description"] = TransferFunction2D.primitiveListDescription + " Does not switch render mode."
+    }
+    return tools + (beginImport == nil ? [] : VoiceAgentPolicy.importCatalog)
   }
   var importUpdates: AnyPublisher<VoiceAgentImportStatus?, Never> { $importStatus.eraseToAnyPublisher() }
 
@@ -175,7 +214,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
 
   func executeTool(name: String, arguments: [String: Any], validateContext: @escaping () throws -> Void) async throws -> [String: Any] {
     try validateContext()
-    if let field = VoiceAgentPolicy.pagedReads[name] {
+    if VoiceAgentPolicy.pagedReads[name] != nil {
       var query = arguments
       let offset = query.removeValue(forKey: "offset") as? Int ?? 0
       if name == "get_histogram_2d", query["bins"] == nil {
@@ -183,7 +222,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
       }
       let result = try await callMCP(name, query, validateContext: validateContext)
       guard let content = result["structuredContent"] as? [String: Any] else { throw VoiceAgentError.protocolViolation }
-      return ["structuredContent": try VoiceAgentPolicy.observationPage(content, field: field, offset: offset)]
+      return ["structuredContent": try VoiceAgentPolicy.observationPage(content, tool: name, offset: offset)]
     }
     switch name {
       case "get_import_status":
@@ -991,10 +1030,12 @@ extension KeychainSecretStore: AssistantSecretStore {}
 extension VoiceAgentController {
   convenience init() { self.init(secrets: KeychainSecretStore.self) }
 
-  func configure(service: any BorgVRMCPCommandService, isReady: @escaping () -> Bool = { true },
+  func configure(service: any BorgVRMCPCommandService, visibility: @escaping () -> InterfaceVisibility,
+                 isReady: @escaping () -> Bool = { true },
                  beginImport: (() throws -> VoiceAgentImportLease)? = nil,
                  context: @escaping () -> VoiceAgentContext?) {
-    configure(bridge: BorgVRVoiceAgentBridge(service: service, isReady: isReady, beginImport: beginImport, context: context))
+    configure(bridge: BorgVRVoiceAgentBridge(service: service, visibility: visibility, isReady: isReady,
+                                             beginImport: beginImport, context: context))
   }
 }
 

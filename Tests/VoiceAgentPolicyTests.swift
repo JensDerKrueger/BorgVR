@@ -11,7 +11,78 @@ private func rejects(_ operation: () throws -> Void) throws {
 
 @main
 struct VoiceAgentPolicyTests {
+  private static func checkObservationPages() throws {
+    let rows = Array(repeating: [255, 255, 255, 255], count: 256)
+    let tool = "get_transfer_function_2d"
+    let shapes: [[String: Any]] = (0..<7).map { id in
+      ["shape": "ellipse", "id": id, "curve": ["mapping": "local", "samples": rows]]
+    }
+    let input: [String: Any] = ["channel": 0, "primitives": shapes]
+    var recovered: [[String: Any]] = []
+    repeat {
+      let page = try VoiceAgentPolicy.observationPage(input, tool: tool, offset: recovered.count)
+      let bytes = try VoiceAgentPolicy.encoded(page).utf8.count
+      try check(bytes > 3800 && bytes <= VoiceAgentPolicy.observationBytes(for: tool), "Wrong 2D TF page budget")
+      guard let entries = page["primitives"] as? [[String: Any]], !entries.isEmpty else {
+        throw Failure.failed("Missing 2D TF primitive")
+      }
+      recovered += entries
+      guard let next = page["nextOffset"] as? Int else { break }
+      try check(next == recovered.count, "Incorrect primitive offset")
+    } while true
+    try check(NSArray(array: recovered).isEqual(to: shapes), "Paging lost or split an RGBA curve")
+    let counts = Array(repeating: UInt64.max, count: 256)
+    for name in ["get_histogram_1d", "get_histogram_2d"] {
+      let page = try VoiceAgentPolicy.observationPage(["counts": counts], tool: name, offset: 0)
+      try check(page["nextOffset"] == nil && page["counts"] as? [UInt64] == counts, "Split histogram overview")
+    }
+    try check(VoiceAgentPolicy.observationBytes(for: "get_background") == 3800, "Unrelated tool budget changed")
+  }
+
+  private static func checkFeatureCatalog() throws {
+    let definitions: [[String: Any]] = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).map {
+      ["name": $0, "inputSchema": ["type": "object", "properties": [:]]]
+    }
+    var features = VoiceAgentFeatures()
+    features.modes = [.unlit, .iso]
+    features.lighting = false
+    features.clipping = false
+    features.measurements = false
+    features.drawing = false
+    features.volumeEditing = false
+    func catalog() -> [[String: Any]] {
+      VoiceAgentPolicy.catalog(definitions, vision: false, transferFunctions: true, images: true, features: features)
+    }
+    let tools = catalog()
+    let names = Set(tools.compactMap { $0["name"] as? String })
+    try check(names.isDisjoint(with: ["get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d",
+                                      "set_lighting", "set_clipping", "list_measurements", "upsert_stroke_marker",
+                                      "edit_volume", "get_volume_edit_state", "configure_volume_brush"]) &&
+              names.isSuperset(of: ["get_histogram_1d", "set_iso_value", "upsert_sphere_marker"]), "Wrong UI tool subset")
+    func validate(_ name: String, _ arguments: [String: Any]) throws {
+      guard let schema = tools.first(where: { $0["name"] as? String == name })?["inputSchema"] as? [String: Any]
+      else { throw Failure.failed("Missing schema for \(name)") }
+      try VoiceAgentPolicy.validate(arguments, schema: schema)
+    }
+    try validate("set_render_mode", ["mode": "isovalue"])
+    try validate("clear_annotations", ["confirm": true, "scope": "markers"])
+    try rejects { try validate("clear_annotations", ["confirm": true]) }
+    try rejects { try validate("clear_annotations", ["confirm": true, "scope": "all"]) }
+    try rejects { try validate("set_annotation_visibility", ["measurements": true]) }
+    try rejects { try validate("set_render_mode", ["mode": "transfer_function_2d"]) }
+    try rejects { try validate("reset_state", ["scope": "clipping"]) }
+    try rejects { try validate("reset_state", ["scope": "all"]) }
+    features.modes = [.lit2D]
+    features.lighting = true
+    features.resets = false
+    let only2D = Set(catalog().compactMap { $0["name"] as? String })
+    try check(only2D.isDisjoint(with: ["set_render_mode", "set_iso_value", "get_transfer_function", "reset_state"]) &&
+              only2D.isSuperset(of: ["get_histogram_2d", "set_transfer_function_2d", "set_lighting"]), "2D-only UI")
+  }
+
   static func main() throws {
+    try checkObservationPages()
+    try checkFeatureCatalog()
     let endpoint = try VoiceAgentEndpoint("https://ai1:8766/")
     try check(endpoint.origin.absoluteString == "https://ai1:8766", "Wrong HTTPS origin")
     try check(try VoiceAgentEndpoint("https://[::1]:8766").host == "::1", "IPv6 host normalization")
