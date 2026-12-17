@@ -206,6 +206,30 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
     try session.focus(on: point, zoom: zoom, source: .mcp)
   }
 
+  func zoomToFit() throws -> Bool {
+    guard let metadata = session.runtimeState.activeDatasetMetadata else { return false }
+    let settings = session.settingsState
+    let projection = ScreenProjection(fieldOfView: Float(settings.screenFieldOfView), parallel: settings.parallelProjection)
+    let view = matrixTranslation(SIMD3<Float>(0, 0, -BorgVRScreenViewState.cameraDistance))
+    let aspect = session.visualizationState.viewportAspectRatio
+    guard let transform = session.currentSnapshot().transform.fittingVolume(
+      extent: VolumeRenderResources.normalizedVolumeExtent(for: metadata), center: .zero,
+      projections: [projection.matrix(aspect: aspect) * view]
+    ) else { return false }
+    try session.perform(.setTransform(transform), source: .mcp)
+    return true
+  }
+
+  func rotate(around point: SIMD3<Float>, degrees: Float) throws -> Bool {
+    guard let metadata = session.runtimeState.activeDatasetMetadata else { return false }
+    var transform = session.currentSnapshot().transform
+    transform.rotate(around: point, extent: VolumeRenderResources.normalizedVolumeExtent(for: metadata),
+                     forward: SIMD3(0, 0, -1), degrees: degrees)
+    transform.translation.z = 0 // Screen pan is XY-only, even with floating-point roundoff.
+    try session.perform(.setTransform(transform), source: .mcp)
+    return true
+  }
+
   func setTransform(
     rotation: SIMD4<Float>?,
     translation: SIMD3<Float>?,

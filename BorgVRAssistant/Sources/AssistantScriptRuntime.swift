@@ -52,6 +52,9 @@ extension AssistantKnowledge {
           }
           switch tokens[0] {
           case "storetf", "restoretf", "apply_preview", "apply_colored_preview": return tokens.count == 1
+          case "rendermode":
+            usesImaging = true
+            return tokens.count == 2 && VoiceAgentFeatures.Mode(rawValue: tokens[1]) != nil
           case "publish":
             publishes = true
             return tokens.count == 2
@@ -242,11 +245,12 @@ final class AssistantScriptRuntime {
     let opacity: GSCRamp
     let image: any AssistantPreviewFrame
     let palette: String
+    let mode: VoiceAgentFeatures.Mode?
 
     @MainActor func candidate(channel: Int) throws -> AssistantPreviewTools.Candidate {
       let png = try image.png()
       if image.isRaw { AssistantScriptTiming.current?.encodedPreviews += 1 }
-      return .init(id: id, opacity: opacity, channel: channel, palette: palette, png: png)
+      return .init(id: id, opacity: opacity, channel: channel, palette: palette, png: png, mode: mode)
     }
   }
 
@@ -282,6 +286,7 @@ final class AssistantScriptRuntime {
     return try await AssistantScriptTiming.local.withValue(timing) {
       try await RenderOperationTiming.local.withValue(timing.render) {
         try await runImaging(script, asset: asset, channel: channel, at: version, request: request,
+                             initialMode: (state["renderMode"] as? String).flatMap(VoiceAgentFeatures.Mode.init(rawValue:)),
                              dataset: dataset, deadline: deadline, timing: timing, progress: progress)
       }
     }
@@ -311,6 +316,7 @@ final class AssistantScriptRuntime {
 
   private func runImaging(_ script: CommandInterpreter, asset: AssistantKnowledge.Script,
                           channel: Int, at version: AssistantEvidenceVersion, request: String,
+                          initialMode: VoiceAgentFeatures.Mode?,
                           dataset: [String: Any], deadline: ContinuousClock.Instant, timing: AssistantScriptTiming,
                           progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
     var output = Output()
@@ -318,6 +324,13 @@ final class AssistantScriptRuntime {
     let vision = model as? any AssistantPreviewModel
     script.setVariable("channel", String(channel))
     script.setVariable("model", vision == nil ? "0" : "1")
+    let enabledModes = workspace.features.modes
+    let canSwitch = initialMode.map(enabledModes.contains) == true &&
+      workspace.operations().contains { $0["name"] as? String == "set_render_mode" }
+    for mode in VoiceAgentFeatures.Mode.allCases {
+      let available = enabledModes.contains(mode) && (mode == initialMode || canSwitch)
+      script.setVariable("can_" + mode.rawValue, available ? "1" : "0")
+    }
 
     func check() throws { try self.check(version, deadline: deadline) }
     func command(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any] {
@@ -330,11 +343,15 @@ final class AssistantScriptRuntime {
       return result
     }
     var original: [[Int]]?
+    var previewMode: VoiceAgentFeatures.Mode?
     var stored = false
     var useRaw = timing.prefersRawCapture
     func restore() async throws {
       guard let samples = original else { throw VoiceAgentError.protocolViolation }
       _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
+      if let initialMode, let previewMode, previewMode != initialMode {
+        _ = try await command("set_render_mode", ["mode": initialMode.rawValue])
+      }
       effectInFlight = false
       original = nil
     }
@@ -347,6 +364,19 @@ final class AssistantScriptRuntime {
         guard let samples = table?["samples"] as? [[Int]], (2...65536).contains(samples.count),
               table?["samplesArePreview"] as? Bool != true else { throw VoiceAgentError.commandFailed }
         original = samples
+        return ""
+      }
+    }
+    // Keep one rendering setup for the series, scoped to the stored TF.
+    script.registerCommand("rendermode", [.string]) { [weak script, self] args in
+      guard let script, original != nil, !effectInFlight, previewMode == nil,
+            case .string(let value) = args[0], let mode = VoiceAgentFeatures.Mode(rawValue: value),
+            enabledModes.contains(mode), mode == initialMode || canSwitch else { return .invalidArguments }
+      previewMode = mode
+      guard mode != initialMode else { return .success }
+      return script.suspend { [self] in
+        effectInFlight = true
+        _ = try await command("set_render_mode", ["mode": mode.rawValue])
         return ""
       }
     }
@@ -397,7 +427,7 @@ final class AssistantScriptRuntime {
       let image = try await capture(size, previous?.image)
       renders += 1
       timing.captures += 1
-      return Frame(id: "\(prefix)-\(renders)", opacity: current.ramp, image: image, palette: current.palette)
+      return Frame(id: "\(prefix)-\(renders)", opacity: current.ramp, image: image, palette: current.palette, mode: previewMode)
     }, difference: { before, after in
       try await AssistantScriptTiming.difference(before.image, after.image, color: true)
     }, progress: { pendingProgress = ($0, $1) })
@@ -460,7 +490,7 @@ final class AssistantScriptRuntime {
         if name == AssistantKnowledge.coloredPreviewTool { arguments["rgb"] = selection.rgb }
         guard let encoded = try? VoiceAgentPolicy.encoded(arguments) else { return .invalidArguments }
         traceState("preview selection", arguments)
-        output.decision = .init(kind: .apply, operation: name, arguments: encoded, focus: nil, text: nil)
+        output.decision = .init(kind: .tool, operation: name, arguments: encoded, focus: nil, text: nil)
         return .success
       }
     }

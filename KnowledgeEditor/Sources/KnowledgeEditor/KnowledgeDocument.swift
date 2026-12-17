@@ -58,7 +58,7 @@ enum NodeKind: String, CaseIterable {
   }
 
   var isStep: Bool { self == .observe || self == .apply || self == .verify }
-  var acceptsRules: Bool { self == .root || isWorkspace || isStep }
+  var acceptsRules: Bool { self == .root || isWorkspace || self == .method || isStep }
   var acceptsOperations: Bool { self == .method || isStep }
 }
 

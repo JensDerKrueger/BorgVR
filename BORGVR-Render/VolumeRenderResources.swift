@@ -70,6 +70,40 @@ enum VolumeRenderResources {
   }
 }
 
+/// Only focus may borrow depth. The viewing ray always belongs to the original pixel.
+struct VolumeFocusRegion {
+  let region: MTLRegion
+  private let center: SIMD2<Int>
+  private let radius: Int
+
+  init(center: SIMD2<Int>, width: Int, height: Int) {
+    self.center = center
+    radius = max(1, min(width, height) / 10)
+    let left = max(0, center.x - radius), top = max(0, center.y - radius)
+    region = MTLRegionMake2D(left, top, min(width, center.x + radius + 1) - left,
+                            min(height, center.y + radius + 1) - top)
+  }
+
+  func nearestDepth(_ read: (Int, Int) -> Float) -> Float? {
+    var closest = radius * radius + 1
+    var depth: Float?
+    for y in region.origin.y..<(region.origin.y + region.size.height) {
+      let dy = y - center.y
+      if dy * dy >= closest { continue }
+      for x in region.origin.x..<(region.origin.x + region.size.width) {
+        let dx = x - center.x
+        let distance = dx * dx + dy * dy
+        guard distance > 0, distance < closest else { continue }
+        let sample = read(x, y)
+        guard (0...1).contains(sample) else { continue }
+        closest = distance
+        depth = sample
+      }
+    }
+    return depth
+  }
+}
+
 /// CPU-readable interaction data produced by the most recently completed volume pass.
 /// The texture stores Metal clip-space depth; the matching matrices reconstruct a
 /// normalized volume position without rerunning the raycaster on the CPU.
@@ -133,7 +167,8 @@ final class VolumeInteractionDepthSnapshot {
   func normalizedVolumePosition(
     at normalizedScreenPosition: SIMD2<Float>,
     smoothingDepthFrom previousPosition: SIMD3<Float>? = nil,
-    depthSmoothingNewSampleWeight: Float = 0.35
+    depthSmoothingNewSampleWeight: Float = 0.35,
+    forFocus: Bool = false
   ) -> SIMD3<Float>? {
     guard let matrix = textureToClip.first else { return nil }
     let clamped = simd_clamp(
@@ -145,7 +180,7 @@ final class VolumeInteractionDepthSnapshot {
       min(texture.width - 1, max(0, Int(clamped.x * Float(texture.width)))),
       min(texture.height - 1, max(0, Int((1 - clamped.y) * Float(texture.height))))
     )
-    guard let depth = depth(at: pixel, slice: 0) else { return nil }
+    guard let depth = depth(at: pixel, slice: 0) ?? (forFocus ? nearbyDepth(at: pixel, slice: 0) : nil) else { return nil }
     return position(
       atNDC: SIMD2<Float>(clamped.x * 2 - 1, clamped.y * 2 - 1),
       depth: depth,
@@ -159,7 +194,8 @@ final class VolumeInteractionDepthSnapshot {
     projectingToward worldTarget: SIMD3<Float>,
     smoothingDepthFrom previousPosition: SIMD3<Float>? = nil,
     maximumWorldDepthDifference: Float? = nil,
-    depthSmoothingNewSampleWeight: Float = 0.35
+    depthSmoothingNewSampleWeight: Float = 0.35,
+    forFocus: Bool = false
   ) -> SIMD3<Float>? {
     guard let headPosition,
           let worldFromVolume,
@@ -172,6 +208,7 @@ final class VolumeInteractionDepthSnapshot {
 
     var best: (
       position: SIMD3<Float>,
+      estimated: Bool,
       distanceSquared: Float,
       ndc: SIMD2<Float>,
       depth: Float,
@@ -184,7 +221,9 @@ final class VolumeInteractionDepthSnapshot {
       guard abs(ndc.x) <= 1, abs(ndc.y) <= 1 else { continue }
 
       let pixel = physicalPixel(forNDC: SIMD2<Float>(ndc.x, ndc.y), layer: layer)
-      guard let depth = depth(at: pixel, slice: layer),
+      let direct = depth(at: pixel, slice: layer)
+      if direct == nil && (!forFocus || best?.estimated == false) { continue }
+      guard let depth = direct ?? nearbyDepth(at: pixel, slice: layer),
             let normalizedPosition = unproject(
               clip: SIMD4<Float>(ndc.x, ndc.y, depth, 1),
               textureToClip: textureToClip[layer]
@@ -202,9 +241,11 @@ final class VolumeInteractionDepthSnapshot {
       }
       let closestPoint = headPosition + rayDirection * alongRay
       let distanceSquared = simd_distance_squared(worldPosition, closestPoint)
-      if best == nil || distanceSquared < best!.distanceSquared {
+      // An exact hit in either eye takes precedence over an estimated depth.
+      if best == nil || (best!.estimated && direct != nil) || distanceSquared < best!.distanceSquared {
         best = (
           normalizedPosition,
+          direct == nil,
           distanceSquared,
           SIMD2<Float>(ndc.x, ndc.y),
           depth,
@@ -270,6 +311,28 @@ final class VolumeInteractionDepthSnapshot {
       min(texture.width - 1, max(0, Int(physical.x))),
       min(texture.height - 1, max(0, Int(physical.y)))
     )
+  }
+
+  private func nearbyDepth(at pixel: SIMD2<Int>, slice: Int) -> Float? {
+    guard slice >= 0, slice < max(texture.arrayLength, 1) else { return nil }
+    let search = VolumeFocusRegion(center: pixel, width: texture.width, height: texture.height)
+    if let frozenDepthValues {
+      return search.nearestDepth { x, y in
+        let index = (slice * texture.height + y) * texture.width + x
+        return frozenDepthValues.indices.contains(index) ? frozenDepthValues[index] : -1
+      }
+    }
+    // Read the small patch once, not once per candidate pixel.
+    let region = search.region
+    let width = region.size.width
+    var values = [Float](repeating: -1, count: width * region.size.height)
+    values.withUnsafeMutableBytes { bytes in
+      texture.getBytes(bytes.baseAddress!, bytesPerRow: width * MemoryLayout<Float>.stride,
+                       bytesPerImage: bytes.count, from: region, mipmapLevel: 0, slice: slice)
+    }
+    return search.nearestDepth { x, y in
+      values[(y - region.origin.y) * width + x - region.origin.x]
+    }
   }
 
   private func depth(at pixel: SIMD2<Int>, slice: Int) -> Float? {

@@ -190,22 +190,38 @@ struct BorgVRScreenshotPositions: Sendable {
   var width: Int { columns.count }
   var height: Int { rows.count }
 
-  func position(x: Double, y: Double) -> SIMD3<Float>? {
+  func position(x: Double, y: Double, forFocus: Bool = false) -> SIMD3<Float>? {
     guard (0...1).contains(x), (0...1).contains(y), width > 0, height > 0 else { return nil }
-    return depth.withUnsafeBytes {
-      position(column: min(width - 1, Int(x * Double(width))),
-               row: min(height - 1, Int(y * Double(height))), depths: $0)
+    let column = min(width - 1, Int(x * Double(width)))
+    let row = min(height - 1, Int(y * Double(height)))
+    return depth.withUnsafeBytes { depths in
+      let hit = position(column: column, row: row, depths: depths)
+      guard forFocus, hit == nil, abs(columns[column]) <= 1, abs(rows[row]) <= 1 else { return hit }
+      let search = VolumeFocusRegion(center: SIMD2(column, row), width: width, height: height)
+      guard let depth = search.nearestDepth({ x, y in
+        guard abs(columns[x]) <= 1, abs(rows[y]) <= 1 else { return -1 }
+        return depths.loadUnaligned(fromByteOffset: y * depthBytesPerRow + x * 4, as: Float.self)
+      }) else { return nil }
+      // The requested ray at the borrowed depth may lie just outside the volume.
+      // Clamping it to a voxel would move the zoom center.
+      return unproject(column: column, row: row, depth: depth)
     }
   }
 
   private func position(column: Int, row: Int, depths: UnsafeRawBufferPointer) -> SIMD3<Float>? {
     let value = depths.loadUnaligned(fromByteOffset: row * depthBytesPerRow + column * 4, as: Float.self)
     guard (0...1).contains(value), abs(columns[column]) <= 1, abs(rows[row]) <= 1 else { return nil }
-    let p = clipToVolume * SIMD4(columns[column], rows[row], value, 1)
+    guard let point = unproject(column: column, row: row, depth: value),
+          (0..<3).allSatisfy({ (-0.0001...1.0001).contains(point[$0]) }) else { return nil }
+    return simd_clamp(point, .zero, SIMD3(repeating: 1))
+  }
+
+  private func unproject(column: Int, row: Int, depth: Float) -> SIMD3<Float>? {
+    let p = clipToVolume * SIMD4(columns[column], rows[row], depth, 1)
     guard abs(p.w) > 0.000_001 else { return nil }
     let point = SIMD3(p.x, p.y, p.z) / p.w
-    guard (0..<3).allSatisfy({ (-0.0001...1.0001).contains(point[$0]) }) else { return nil }
-    return simd_clamp(point, .zero, SIMD3(repeating: 1))
+    guard point.x.isFinite, point.y.isFinite, point.z.isFinite else { return nil }
+    return point
   }
 
   func archive(png: Data, maximumBytes: Int? = nil) throws -> Data {

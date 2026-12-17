@@ -732,7 +732,7 @@ struct RenderView: View {
   private func handleDoubleClick(_ update: RenderDragUpdate) -> Bool {
     if appModel.interactionMode == .model {
       if let screen = normalizedPosition(for: update),
-         let hit = appModel.projectedVolumePositionHandler?(screen, nil) {
+         let hit = appModel.focusPositionHandler?(screen) {
         _ = try? session.focus(on: hit, source: .mouse)
         sharePlay.flushSynchronization()
       }

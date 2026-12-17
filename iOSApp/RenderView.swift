@@ -996,7 +996,7 @@ struct RenderView: View {
       .onEnded { value in
         if appModel.interactionMode == .model {
           if let screen = renderSurface.normalizedScreenPosition(forGlobalPoint: value.location),
-             let hit = appModel.projectedVolumePositionHandler?(screen, nil) {
+             let hit = appModel.focusPositionHandler?(screen) {
             _ = try? session.focus(on: hit, source: .touch)
             sharePlay.flushSynchronization()
           }

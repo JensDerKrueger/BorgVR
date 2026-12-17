@@ -255,6 +255,7 @@ final class AppModel: ObservableObject {
   var isoSurfaceExtractionHandler: IsoSurfaceExtractionHandler?
   var markerPositionHandler: MarkerPositionHandler?
   var projectedVolumePositionHandler: MarkerPositionHandler?
+  var focusPositionHandler: ((SIMD2<Float>) -> SIMD3<Float>?)?
   var beginProjectedStrokeHandler: (() -> Void)?
   var endProjectedStrokeHandler: (() -> Void)?
   var markerHitTestHandler: MarkerHitTestHandler?

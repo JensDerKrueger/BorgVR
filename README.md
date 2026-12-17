@@ -413,10 +413,20 @@ Older v5-only clients and servers need updating before they can open v6 files.
   BorgVR keeps only the most recent map in RAM and drops it when another capture
   starts or the dataset is closed. Picking uses the render interaction depth, not
   semantic object detection or segmentation.
+  For a whole-volume overview, call `zoom_to_fit` with no arguments. It centers the
+  dataset and fits the rotated bounding box without changing rotation, clipping,
+  lighting or the transfer function. No screenshot is needed.
   To center a visible point without rotating the volume, call `focus_at` with the same
   `screenshot_id`, normalized `x`, `y`, and optional relative `zoom` (1–8, default 2).
   Capture a new image before repeating. In Model mode, double-click (macOS), double-tap
   (iOS), or pinch twice with one hand (visionOS) for the same 2× focus.
+  In a gap, focus keeps the selected pixel centered and borrows only the depth of
+  the nearest hit within 10% of the shorter image dimension. With no nearby hit,
+  the view stays unchanged. Picking and pivot rotation still require a direct hit.
+  To roll the volume without moving a visible landmark, use `rotate_around_point`
+  with `screenshot_id`, normalized `x`, `y`, and `degrees` (positive clockwise,
+  negative counterclockwise). The axis through the selected point is parallel to
+  the viewing direction. Zoom stays unchanged. Capture a fresh screenshot after rotating.
 
   The `.borgvrcapture` file starts with the 8 ASCII bytes `BVRPOS1\n`, then
   three little-endian uint32 values: width, height and PNG length. The PNG

@@ -164,7 +164,7 @@ public struct VoiceAgentFeatures: Equatable, Sendable {
     case "set_iso_value": transferEditor && modes.contains(.iso)
     case "set_render_mode": modes.count > 1
     case "set_lighting": lightControls
-    case "set_transform", "rotate_view", "focus_at": transform
+    case "set_transform", "rotate_view", "zoom_to_fit", "focus_at", "rotate_around_point": transform
     case "set_clipping": clipping
     case "upsert_sphere_marker": placement
     case "upsert_stroke_marker": drawing
@@ -213,10 +213,12 @@ public enum VoiceAgentPolicy {
           }) else { return nil }
     return name + "." + suffix
   }
+  static let screenshotTransforms: Set<String> = ["focus_at", "rotate_around_point"]
+  static let imageTools = screenshotTransforms.union(["capture_screenshot", "pick_screenshot_positions"])
   static let allowed: Set<String> = [
     "search_datasets", "open_dataset", "close_dataset", "get_command_history",
     "get_application_state", "get_transfer_function", "get_background", "set_render_mode",
-    "set_transform", "rotate_view", "focus_at", "set_iso_value", "set_clipping", "set_lighting",
+    "set_transform", "rotate_view", "zoom_to_fit", "focus_at", "rotate_around_point", "set_iso_value", "set_clipping", "set_lighting",
     "set_background", "set_transfer_function", "set_bounding_box", "set_screen_projection", "reset_state",
     "get_volume_edit_state", "select_edit_state", "create_edit_state", "rename_edit_state", "delete_edit_state",
     "configure_volume_brush", "edit_volume", "wait_volume_edits",
@@ -290,7 +292,7 @@ public enum VoiceAgentPolicy {
       if datasetReady && conversionTools.contains(name) { return nil }
       if vision && ["set_background", "set_screen_projection", "get_background"].contains(name) { return nil }
       guard features.offers(name) else { return nil }
-      if !images && ["capture_screenshot", "pick_screenshot_positions", "focus_at"].contains(name) { return nil }
+      if !images && imageTools.contains(name) { return nil }
       var value = original
       if name == "set_transform", !vision {
         value["description"] = "Set absolute screen transform fields. Translation must be [x,y,0], scale must be [s,s,s] with s positive. Omitted fields stay unchanged."

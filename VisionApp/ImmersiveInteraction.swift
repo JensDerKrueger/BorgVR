@@ -344,7 +344,7 @@ class ImmersiveInteraction {
       }
       previousFocusTap = nil
       let depth = volumeInteractionDepthLock.withLock { volumeInteractionDepthSnapshot }
-      guard let hit = depth?.normalizedVolumePosition(projectingToward: pinch.target) else { return }
+      guard let hit = depth?.normalizedVolumePosition(projectingToward: pinch.target, forFocus: true) else { return }
       Task { @MainActor [weak session] in
         _ = try? session?.focus(on: hit, source: .hand)
       }

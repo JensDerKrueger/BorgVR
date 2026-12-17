@@ -196,6 +196,17 @@ final class KnowledgeDocumentTests: XCTestCase {
        {"id":"check","kind":"verify","description":"Check","operations":["inspect.example"],"ruleIDs":["r"],"tag":42}]}}
     """.utf8)
 
+  func testMethodRuleRoundTrip() throws {
+    var document = try KnowledgeDocument(data: fixture)
+    try document.addRule(id: "method.hint", to: "left")
+    document.rules[document.rules.count - 1].text = "Use this method."
+    let restored = try KnowledgeDocument(data: document.data())
+    XCTAssertEqual(restored.node("left")?.ruleIDs, ["method.hint"])
+    XCTAssertEqual(restored.node("right")?.ruleIDs, [])
+    XCTAssertEqual(restored.node("check")?.ruleIDs, ["r"])
+    XCTAssertTrue(restored.issues(operations: KnowledgeOperations(observations: [], changes: ["rotate"])).isEmpty)
+  }
+
   func testSharedNodeAndRuleEditsPreserveReferencesAndOtherData() throws {
     var document = try KnowledgeDocument(data: fixture)
     let catalog = KnowledgeOperations(observations: [], changes: ["rotate"])

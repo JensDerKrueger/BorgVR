@@ -5,7 +5,20 @@ import OSLog
 
 // The model proposes a next step. It never receives an execution handle.
 struct AssistantDecision: Decodable {
-  enum Kind: String, Decodable { case investigate, apply, finish, ask, advance }
+  enum Kind: String, Decodable {
+    case tool, finish, ask, advance
+
+    init(from decoder: Decoder) throws {
+      let container = try decoder.singleValueContainer()
+      let value = try container.decode(String.self)
+      // Older responses may label a tool call. Never trust that label for execution.
+      if value == "apply" || value == "investigate" { self = .tool; return }
+      guard let kind = Self(rawValue: value) else {
+        throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown decision kind")
+      }
+      self = kind
+    }
+  }
   enum SubgoalStatus: String, Decodable { case complete, blocked }
   struct Route: Decodable {
     let method: String
@@ -72,7 +85,7 @@ struct AssistantDecision: Decodable {
 
   static let schema: [String: Any] = [
     "type": "object", "additionalProperties": false, "required": ["kind"],
-    "properties": ["kind": ["type": "string", "enum": ["investigate", "apply", "finish", "ask"]],
+    "properties": ["kind": ["type": "string", "enum": ["tool", "finish", "ask"]],
                    "operation": ["type": "string", "maxLength": 80],
                    "arguments": ["type": "string", "description": "JSON object matching the chosen operation's inputSchema. Omit for no arguments."],
                    "focus": ["type": "string", "maxLength": 300, "description": "Open question or target for the chosen step."],
@@ -123,7 +136,7 @@ struct AssistantDecision: Decodable {
     route ::= "\"route\"" colon "{" ws "\"directive\"" colon ("null" | string) comma "\"method\"" colon string ws "}"
     """#
     let action = #"""
-    action ::= "{" ws \#(goalPrefix)"\"kind\"" colon ("\"apply\"" | "\"investigate\"") comma "\"operation\"" colon operation (comma "\"arguments\"" colon object)? (comma "\"focus\"" colon string)? (comma "\"text\"" colon string)? (comma route)?\#(assessmentSuffix) ws "}"
+    action ::= "{" ws \#(goalPrefix)"\"kind\"" colon "\"tool\"" comma "\"operation\"" colon operation (comma "\"arguments\"" colon object)? (comma "\"focus\"" colon string)? (comma "\"text\"" colon string)? (comma route)?\#(assessmentSuffix) ws "}"
     """#
     // GBNF literals must contain the JSON quotation marks around the operation name.
     let encoder = JSONEncoder()
@@ -350,7 +363,7 @@ struct AssistantKnowledge: Decodable {
               Set(operations).count == operations.count, operations.count <= 16,
               (names.isEmpty || value.kind == .method), names.count <= 32,
               names.allSatisfy({ $0.utf8.count <= 96 && !Self.words($0).isEmpty }),
-              references.isEmpty || value.kind == .root || value.kind.isWorkspace || leafKinds.contains(value.kind),
+              references.isEmpty || value.kind == .root || value.kind.isWorkspace || value.kind == .method || leafKinds.contains(value.kind),
               Set(references).count == references.count, Set(references).isSubset(of: rules),
               links.allSatisfy({ node($0) != nil }) else { return false }
         switch value.kind {
@@ -408,34 +421,27 @@ struct AssistantKnowledge: Decodable {
       return Set((method.operations ?? []) + children(of: method).flatMap { $0.operations ?? [] })
     }
 
-    // Display evidence only. A tool can identify a branch even when the model omitted route.
-    func location(of operation: String, preferredMethod: String?, verifying: Bool) -> (method: String?, steps: Set<String>) {
+    // Shared observations can verify a method, but cannot select one on their own.
+    func method(for operation: String, preferredMethod: String?) -> Node? {
       let candidates = nodes.filter { $0.kind == .method && operations(for: $0.id).contains(operation) }
-      guard let method = candidates.first(where: { $0.id == preferredMethod }) ??
-              (candidates.count == 1 ? candidates.first : nil) else { return (nil, []) }
-      let leaves = children(of: method).filter { $0.operations?.contains(operation) == true }
-      let matching = leaves.filter { $0.kind == (verifying ? .verify : .observe) }
-      return (method.id, Set((matching.isEmpty ? leaves : matching).map(\.id)))
+      return candidates.first(where: { $0.id == preferredMethod }) ?? (candidates.count == 1 ? candidates.first : nil)
     }
 
-    func guidanceNodes(for operation: String, preferredMethod: String?) -> (matching: [Node], next: [Node]) {
-      let matches = nodes.filter { method in
-        method.kind == .method && ((method.operations ?? []).contains(operation) ||
-          children(of: method).contains { $0.operations?.contains(operation) == true })
-      }
-      let methods = matches.first { $0.id == preferredMethod }.map { [$0] } ?? matches
-      var matching: [Node] = [], next: [Node] = []
-      for method in methods {
-        let leaves = children(of: method)
-        let operated = leaves.filter { $0.operations?.contains(operation) == true }
-        matching += operated
-        if operated.contains(where: { $0.kind == .observe }) {
-          next += leaves.filter { $0.kind == .apply }
-        } else if (method.operations ?? []).contains(operation) || operated.contains(where: { $0.kind == .apply }) {
-          next += leaves.filter { $0.kind == .verify }
-        }
-      }
-      return (matching, next)
+    func steps(for operation: String, method: String?, verifying: Bool) -> [Node] {
+      guard let method = method.flatMap(node) else { return [] }
+      let leaves = children(of: method).filter { $0.operations?.contains(operation) == true }
+      let matching = leaves.filter { $0.kind == (verifying ? .verify : .observe) }
+      return matching.isEmpty ? leaves : matching
+    }
+
+    func verificationIDs(for operation: String, method: String?) -> Set<String> {
+      let checks = method.flatMap(node).map { children(of: $0) } ?? nodes
+      let sets = checks.filter { $0.kind == .verify && $0.operations?.contains(operation) == true }
+        .map { Set($0.ruleIDs ?? []) }
+      guard let first = sets.first else { return [] }
+      // With no method, only use rules common to every applicable check.
+      return method == nil ? sets.dropFirst().reduce(first) { $0.intersection($1) }
+                           : sets.dropFirst().reduce(first) { $0.union($1) }
     }
 
     func namesMethod(_ method: String, in quote: String) -> Bool {
@@ -459,8 +465,9 @@ struct AssistantKnowledge: Decodable {
 
     func context(for route: Selection?, available: Set<String>) -> [String: Any] {
       func describe(_ value: Node) -> [String: Any] {
-        ["id": value.id, "kind": value.kind.rawValue, "description": value.description,
-         "operations": (value.operations ?? []).filter(available.contains)]
+        let names = value.kind == .method ? operations(for: value.id).sorted() : (value.operations ?? [])
+        return ["id": value.id, "kind": value.kind.rawValue, "description": value.description,
+                "operations": names.filter(available.contains)]
       }
       let selected = route.flatMap { node($0.method) }
       let options: [[String: Any]] = goals.compactMap { goal in
@@ -487,6 +494,7 @@ struct AssistantKnowledge: Decodable {
   let decisionGraph: DecisionGraph?
 
   struct GuidancePlan {
+    let method: String?
     let before: Set<String>
     let after: Set<String>
   }
@@ -531,11 +539,22 @@ struct AssistantKnowledge: Decodable {
   }
 
   func guidancePlan(for operation: String, preferredMethod: String? = nil, in graph: DecisionGraph? = nil) -> GuidancePlan {
-    let links = (graph ?? decisionGraph)?.guidanceNodes(for: operation, preferredMethod: preferredMethod)
+    let graph = graph ?? decisionGraph
+    let method = graph?.method(for: operation, preferredMethod: preferredMethod)
+    let steps = graph?.steps(for: operation, method: method?.id, verifying: false) ?? []
     let linked = linkedRuleIDs
     let unlinked = rules.filter { $0.operations.contains(operation) && !linked.contains($0.id) }
-    let before = Set(links?.matching.flatMap { $0.ruleIDs ?? [] } ?? []).union(unlinked.map(\.id))
-    return GuidancePlan(before: before, after: before.union(links?.next.flatMap { $0.ruleIDs ?? [] } ?? []))
+    let before = Set(steps.flatMap { $0.ruleIDs ?? [] }).union(unlinked.map(\.id))
+    var review = graph?.verificationIDs(for: operation, method: method?.id) ?? []
+    // A preparation step can lead to a dedicated comparison workflow. Generic
+    // screenshot checks are attached later, when the image actually arrives.
+    if steps.contains(where: { $0.kind == .apply }), let graph, let method {
+      for check in (method.children ?? []).compactMap(graph.node)
+          where check.kind == .verify && check.operations?.contains("capture_screenshot") == false {
+        review.formUnion(check.ruleIDs ?? [])
+      }
+    }
+    return GuidancePlan(method: method?.id, before: before, after: before.union(review))
   }
 
   private func guidanceFitsBudget() -> Bool {
@@ -546,7 +565,16 @@ struct AssistantKnowledge: Decodable {
     return [false, true].allSatisfy { open in
       let graph = decisionGraph?.scoped(datasetOpen: open)
       let initial = initialRuleIDs(in: graph)
-      return fits(initial) && operations.allSatisfy { fits(initial.union(guidancePlan(for: $0, in: graph).after)) }
+      guard fits(initial) else { return false }
+      let methods = graph?.nodes.filter { $0.kind == .method } ?? []
+      return ([nil] + methods.map(Optional.some)).allSatisfy { method in
+        let base = initial.union(method?.ruleIDs ?? [])
+        let checks = graph?.verificationIDs(for: "capture_screenshot", method: method?.id) ?? []
+        let tools = method.flatMap { graph?.operations(for: $0.id) } ?? operations
+        return fits(base.union(checks)) && tools.allSatisfy {
+          fits(base.union(checks).union(guidancePlan(for: $0, preferredMethod: method?.id, in: graph).after))
+        }
+      }
     }
   }
 }
@@ -702,7 +730,7 @@ final class BorgVRAssistantCore {
     let menuGraph = knowledge.decisionGraph?.scoped(datasetOpen: false)
     let datasetGraph = knowledge.decisionGraph?.scoped(datasetOpen: true)
     var lastKnowledgeActivity: AssistantKnowledgeActivity?
-    var cursor: (method: String?, steps: Set<String>, operation: String)?
+    var lastOperation: String?
     func publishKnowledge(_ phase: AssistantKnowledgeActivity.Phase, ruleIDs: Set<String> = [],
                           operation: String? = nil, progress: String? = nil) {
       let graph = workspace.evidenceVersion.opening == nil ? menuGraph : datasetGraph
@@ -711,19 +739,14 @@ final class BorgVRAssistantCore {
         let prefix = plan.goals.count > 1 ? "\(plan.completed.count + 1)/\(plan.goals.count)  " : ""
         return prefix + plan.activeGoal
       }
-      if let operation {
-        let location = graph?.location(of: operation, preferredMethod: cursor?.method ?? route?.method,
-                                       verifying: phase == .capturingResult || phase == .reviewing)
-        cursor = (location?.method, location?.steps ?? [], operation)
-      } else if phase == .reviewing, let graph, let last = cursor,
-                last.operation == AssistantKnowledge.orientationTool || last.operation == "capture_screenshot" {
-        let location = graph.location(of: last.operation, preferredMethod: last.method, verifying: true)
-        cursor = (location.method, location.steps, last.operation)
-      }
-      let method = phase == .intake ? nil : cursor?.method ?? route?.method
+      if let operation { lastOperation = operation }
+      let method = phase == .intake ? nil : route?.method
+      let steps = lastOperation.flatMap {
+        graph?.steps(for: $0, method: method, verifying: phase == .capturingResult || phase == .reviewing)
+      } ?? []
       let path = graph.map { graph in method.flatMap { graph.path(to: $0) } ?? graph.entryPath } ?? []
-      let activity = AssistantKnowledgeActivity(phase: phase, path: path, stepIDs: cursor?.steps ?? [],
-        ruleIDs: ruleIDs, operation: operation, previousOperation: operation == nil ? cursor?.operation : nil,
+      let activity = AssistantKnowledgeActivity(phase: phase, path: path, stepIDs: Set(steps.map(\.id)),
+        ruleIDs: ruleIDs, operation: operation, previousOperation: operation == nil ? lastOperation : nil,
         goal: goal, progress: progress)
       guard activity != lastKnowledgeActivity else { return }
       lastKnowledgeActivity = activity
@@ -770,13 +793,12 @@ final class BorgVRAssistantCore {
       try await workspace.waitForUser()
       let version = workspace.evidenceVersion
       if let knownVersion, version != knownVersion {
-        cursor = nil
+        lastOperation = nil
         matchingPreview = nil
         queuedScriptDecision = nil
         let openingChanged = version.opening != knownVersion.opening
-        if openingChanged { route = nil; loggedGraphRoot = false }
+        if openingChanged { route = nil; activeRuleIDs.removeAll(); loggedGraphRoot = false }
         scripts.tools.clear(); attachments.removeAll()
-        activeRuleIDs.removeAll()
         extraToolSchemas.removeAll()
         attemptedObservations.removeAll()
         events.removeAll { $0["status"] as? String == "observation_returned" }
@@ -811,8 +833,8 @@ final class BorgVRAssistantCore {
       let features = workspace.features
       let nativeDefinitions = workspace.operations()
       // Full TF tables are written locally, never supplied by the model.
-      let excluded = imagesAllowed ? ["set_transfer_function"] :
-        ["set_transfer_function", "capture_screenshot", "pick_screenshot_positions", "focus_at"]
+      var excluded: Set<String> = ["set_transfer_function"]
+      if !imagesAllowed { excluded.formUnion(VoiceAgentPolicy.imageTools) }
       var catalog = nativeDefinitions.filter { !excluded.contains($0["name"] as? String ?? "") }
       let native = Set(nativeDefinitions.compactMap { $0["name"] as? String })
       let mode = (state["renderMode"] as? String).flatMap(OrientationMode.init(rawValue:))
@@ -832,7 +854,8 @@ final class BorgVRAssistantCore {
       let names = catalogNames.subtracting(unavailable)
       if let graph, let route, graph.mutations(for: route.method).isDisjoint(with: names) {
         self.route = nil
-        cursor = nil
+        lastOperation = nil
+        activeRuleIDs.removeAll()
       }
       let verifiesVisually = taskPlan.isVisual && names.contains("capture_screenshot")
       if verifiesVisually && !taskPlan.attemptedStartImage {
@@ -852,7 +875,12 @@ final class BorgVRAssistantCore {
           (rejectedReply == .unsupportedContentClaim && untriedVisualObservation)))
       let initialRules = knowledge.guidance(knowledge.initialRuleIDs(in: graph), for: catalogNames)
       let initialIDs = Set(initialRules.map(\.id))
-      let stepRules = knowledge.guidance(activeRuleIDs.subtracting(initialIDs), for: catalogNames)
+      var decisionRules = activeRuleIDs
+      if let graph, let route { decisionRules.formUnion(graph.node(route.method)?.ruleIDs ?? []) }
+      if attached.contains("current_render"), let graph {
+        decisionRules.formUnion(graph.verificationIDs(for: "capture_screenshot", method: route?.method))
+      }
+      let stepRules = knowledge.guidance(decisionRules.subtracting(initialIDs), for: catalogNames)
       let sentRuleIDs = initialIDs.union(stepRules.map(\.id))
       let system = initialRules.isEmpty ? Self.instructions : Self.instructions +
         "\nBorgVR general guidance:\n" + initialRules.map { "- " + $0.text }.joined(separator: "\n")
@@ -904,7 +932,9 @@ final class BorgVRAssistantCore {
         "response_length": responseLength.guidance,
         "visible_images_in_this_request": attachments.map(\.id), "confirmed_changes": applied,
       ]
-      if names.contains("focus_at") { context["current_screenshot_id"] = currentScreenshotID }
+      if !names.isDisjoint(with: VoiceAgentPolicy.screenshotTransforms) {
+        context["current_screenshot_id"] = currentScreenshotID
+      }
       if !unmergedUserInformation.isEmpty { context["unmerged_user_information"] = unmergedUserInformation }
       if !stepRules.isEmpty { context["expert_guidance"] = stepRules.map { ["id": $0.id, "text": $0.text] } }
       if !findings.isEmpty { context["trial_findings"] = findings }
@@ -928,7 +958,7 @@ final class BorgVRAssistantCore {
       let modelCatalog: [[String: Any]]
       if let graph, let route {
         var detailed = graph.operations(for: route.method).union(extraToolSchemas)
-        if currentScreenshotID != nil { detailed.insert("focus_at") }
+        if currentScreenshotID != nil { detailed.formUnion(VoiceAgentPolicy.screenshotTransforms) }
         modelCatalog = catalog.map { tool in
           guard let name = tool["name"] as? String, !detailed.contains(name) else { return tool }
           return ["name": name, "description": String((tool["description"] as? String ?? "").prefix(180))]
@@ -964,12 +994,6 @@ final class BorgVRAssistantCore {
       guard workspace.evidenceVersion == version, workspace.features == features else { trace("stale_decision"); continue }
       if let assessment = decision.assessment { recordAssessment(assessment, from: assessableAttempts) }
       scripts.tools.provided(offer)
-      if let graph, let choice = decision.route {
-        let previous = route?.method
-        updateRoute(choice, in: graph, request: request, available: names)
-        if route?.method != previous && route?.method != cursor?.method { cursor = nil }
-        publishKnowledge(decisionPhase, ruleIDs: sentRuleIDs)
-      }
       focus = String((decision.focus ?? focus).prefix(300))
       openQuestion = focus
       let finishAsTool = orientation == nil && taskPlan.goals.count == 1 && hasControlImage &&
@@ -1038,7 +1062,7 @@ final class BorgVRAssistantCore {
         plan.completed.append(String(text.prefix(300)))
         plan.attemptedStartImage = false
         self.taskPlan = plan
-        cursor = nil
+        lastOperation = nil
         matchingPreview = nil
         Self.log.notice("Assistant subgoal: completed=\(plan.completed.count, privacy: .public) total=\(plan.goals.count, privacy: .public)")
         focus = ""; openQuestion = ""
@@ -1124,22 +1148,17 @@ final class BorgVRAssistantCore {
         continue
       }
       let isInvestigation = Self.isObservation(name)
-      guard (decision.kind == .investigate) == isInvestigation else {
-        stalled += 1; record(name, "Use investigate for observations, apply for state changes.")
-        trace("kind_mismatch", operation: name)
-        continue
-      }
-      let guidancePlan = knowledge.guidancePlan(for: name, preferredMethod: route?.method, in: graph)
+      let preferred = decision.route?.method ?? route?.method
+      let guidancePlan = knowledge.guidancePlan(for: name, preferredMethod: preferred, in: graph)
       let requiredRuleIDs = Set(knowledge.guidance(guidancePlan.before, for: catalogNames).map(\.id))
       var arguments: [String: Any]
       do {
         arguments = try VoiceAgentPolicy.decode(decision.arguments ?? "{}")
-        if name == "focus_at", arguments["screenshot_id"] == nil {
+        if VoiceAgentPolicy.screenshotTransforms.contains(name), arguments["screenshot_id"] == nil {
           arguments["screenshot_id"] = currentScreenshotID
         }
         try VoiceAgentPolicy.validate(arguments, schema: schema)
       } catch {
-        activeRuleIDs = guidancePlan.before
         extraToolSchemas.insert(name)
         let detail = (error as? VoiceAgentPolicy.ArgumentIssue)?.detail ?? "Expected valid JSON arguments as an object."
         let repair = "The arguments do not match this operation's inputSchema. Nothing was applied. \(detail) Correct the arguments or choose a suitable alternative."
@@ -1156,7 +1175,7 @@ final class BorgVRAssistantCore {
       }
       do {
         if name == "capture_screenshot" { arguments["max_width"] = min(arguments["max_width"] as? Int ?? 512, 1024) }
-        if name == "pick_screenshot_positions" || name == "focus_at" {
+        if name == "pick_screenshot_positions" || VoiceAgentPolicy.screenshotTransforms.contains(name) {
           guard let currentScreenshotID, (arguments["screenshot_id"] as? String) == currentScreenshotID else {
             record(name, "Capture a fresh screenshot before using its position buffer.")
             trace("stale_screenshot", operation: name)
@@ -1164,8 +1183,26 @@ final class BorgVRAssistantCore {
             continue
           }
         }
+        let previousMethod = route?.method
+        if let graph {
+          if let choice = decision.route {
+            updateRoute(choice, in: graph, request: request, available: names)
+          }
+          // Keep an explicit user choice across auxiliary steps (e.g. showing
+          // the box), but follow a concrete change of method even without a route.
+          if let method = guidancePlan.method, method != route?.method, name != "capture_screenshot",
+             route?.userDirected != true || graph.node(method)?.operations?.contains(name) == true ||
+               !guidancePlan.before.isEmpty {
+            updateRoute(.init(method: method, directive: nil), in: graph, request: request, available: names)
+          }
+          if route?.method != previousMethod {
+            lastOperation = nil
+            activeRuleIDs.removeAll()
+          }
+        }
         if !isInvestigation, !requiredRuleIDs.isSubset(of: sentRuleIDs) {
           activeRuleIDs = guidancePlan.before
+          lastOperation = name
           record(name, "This proposed change has not run. Consider the expert_guidance now supplied and choose the next operation or reply.")
           trace("expert_guidance_loaded", operation: name)
           stalled += 1
@@ -1174,8 +1211,10 @@ final class BorgVRAssistantCore {
         if isInvestigation { attemptedObservations.insert(name) }
         let execution: Execution
         let previousPreviewMatch = matchingPreview
+        let executionRules = previousMethod == route?.method ? sentRuleIDs :
+          sentRuleIDs.intersection(initialIDs.union(requiredRuleIDs))
         func reportProgress() {
-          publishKnowledge(.executing, ruleIDs: sentRuleIDs, operation: name)
+          publishKnowledge(.executing, ruleIDs: executionRules, operation: name)
           let text = decision.text?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
           progress(name, text.isEmpty ? nil : String(text.prefix(responseLength.stepCharacterLimit)))
         }
@@ -1188,7 +1227,7 @@ final class BorgVRAssistantCore {
           let selectionRequest = activeClarification.map { "\(request)\nBorgVR asked: \($0.question)\nUser answered: \($0.answer)" } ?? request
           queuedScriptDecision = try await investigate(workflow, channel: arguments["channel"] as? Int ?? 0,
             at: version, request: selectionRequest, state: state, deadline: deadline) { stage, count in
-              publishKnowledge(stage, ruleIDs: stage == .executing ? sentRuleIDs : [], operation: name, progress: count)
+              publishKnowledge(stage, ruleIDs: stage == .executing ? executionRules : [], operation: name, progress: count)
             }
           execution = .observed
         } else if name == "inspect.previews" {
@@ -1203,7 +1242,8 @@ final class BorgVRAssistantCore {
         } else if AssistantKnowledge.previewWriteTools.contains(name) {
           let write = try await scripts.tools.prepareWrite(name, arguments: arguments, at: version, workspace: workspace)
           reportProgress()
-          execution = try await perform(write.operation, arguments: write.commandArguments, at: version, read: false, preview: write)
+          matchingPreview = nil
+          execution = try await applyPreview(write, at: version, state: state)
           if execution == .applied || execution == .unchanged {
             matchingPreview = write.colored ? nil : .init(id: write.id, alreadyActive: execution == .unchanged)
             if !write.colored {
@@ -1215,7 +1255,6 @@ final class BorgVRAssistantCore {
         } else {
           reportProgress()
           execution = try await perform(name, arguments: arguments, at: version, read: isInvestigation, stateBefore: state)
-          if workspace.evidenceVersion.opening != version.opening { cursor = (nil, [], name) }
           if execution == .applied { matchingPreview = nil }
         }
         let establishedExistingMatch = name == "apply_preview" && execution == .unchanged &&
@@ -1224,8 +1263,11 @@ final class BorgVRAssistantCore {
         stalled = madeProgress ? 0 : stalled + 1
         if madeProgress {
           rejectedReply = nil
-          activeRuleIDs = workspace.evidenceVersion.opening == version.opening
-            ? (name == "apply_preview" ? guidancePlan.before : guidancePlan.after) : []
+          if workspace.evidenceVersion.opening != version.opening {
+            activeRuleIDs.removeAll()
+          } else if name != "capture_screenshot", guidancePlan.method == route?.method {
+            activeRuleIDs = guidancePlan.after
+          }
         }
         let outcome = switch execution {
           case .unchanged: "unchanged"
@@ -1277,8 +1319,8 @@ final class BorgVRAssistantCore {
   }
 
   private static func proposesRotation(_ decision: AssistantDecision) -> Bool {
-    guard decision.kind == .apply else { return false }
-    if decision.operation == "rotate_view" { return true }
+    guard decision.kind == .tool else { return false }
+    if decision.operation == "rotate_view" || decision.operation == "rotate_around_point" { return true }
     guard decision.operation == "set_transform",
           let arguments = try? VoiceAgentPolicy.decode(decision.arguments ?? "{}") else { return false }
     return arguments["rotation"] != nil
@@ -1622,8 +1664,29 @@ final class BorgVRAssistantCore {
     pendingStateUpdates.append(update)
   }
 
+  private func applyPreview(_ write: AssistantPreviewTools.Write, at version: AssistantEvidenceVersion,
+                            state: [String: Any]) async throws -> Execution {
+    var changedMode = false
+    if let mode = write.mode, state["renderMode"] as? String != mode.rawValue {
+      guard workspace.features.modes.contains(mode),
+            workspace.operations().contains(where: { $0["name"] as? String == "set_render_mode" }) else {
+        throw AssistantCommandRejection(detail: "The preview's render mode is no longer available.")
+      }
+      let result = try await perform("set_render_mode", arguments: ["mode": mode.rawValue],
+                                     at: version, read: false, stateBefore: state, preservingPreviews: true)
+      guard result == .applied || result == .unchanged else { return result }
+      changedMode = result == .applied
+      // The preview already accounts for this change. Still compare all other
+      // fields and external edits on the next state update.
+      stateAtLastUpdate?["renderMode"] = mode.rawValue
+    }
+    let result = try await perform(write.operation, arguments: write.commandArguments, at: version, read: false, preview: write)
+    return changedMode && result == .unchanged ? .applied : result
+  }
+
   private func perform(_ name: String, arguments: [String: Any], at version: AssistantEvidenceVersion,
-                       read: Bool, preview: AssistantPreviewTools.Write? = nil, stateBefore: [String: Any]? = nil) async throws -> Execution {
+                       read: Bool, preview: AssistantPreviewTools.Write? = nil, stateBefore: [String: Any]? = nil,
+                       preservingPreviews: Bool = false) async throws -> Execution {
     try Task.checkCancellation()
     guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
     commandInFlight = !read
@@ -1652,7 +1715,7 @@ final class BorgVRAssistantCore {
       attachments.removeAll()
       currentScreenshotID = nil
       currentRenderAttempt = nil
-      if !["set_transfer_function", "set_transfer_function_component"].contains(name) {
+      if !preservingPreviews && !["set_transfer_function", "set_transfer_function_component"].contains(name) {
         scripts.tools.clear()
       }
     }
@@ -1866,8 +1929,8 @@ final class BorgVRAssistantCore {
   A dataset's name, description and dimensions identify a catalog entry and its grid; they do not establish what structures the loaded samples contain. For a visual goal, inspect available render evidence before making claims about content. A structure not visible in one rendering may be hidden by opacity, clipping, occlusion or framing.
   For a requested visibility outcome without prescribed settings, prefer inspecting the current render before an investigation or edit when available. If it already satisfies the request, report that and leave it unchanged. Judge against the user's requested outcome: do not require greater contrast or opacity unless requested. If the current view is insufficient, use the finding to choose an investigation or a targeted change.
   Internal tool results are not a user interface. Ask for help only in terms of what the user can see or do in BorgVR.
-  For an informational request you can answer directly, return kind finish with the answer in text and no operation. Use apply for a clearly requested change when the parameters are known. If a required parameter of a direct command is ambiguous and neither the user nor BorgVR provides a default, ask for it instead of guessing. An ask or finish decision always needs user-facing text. An apply or investigate decision always needs the exact operation name.
-  For an apply or investigate decision, text may contain one short user-facing sentence in the user's language saying what this step is about to do. It is shown as the next step. Do not include findings, internal IDs, approval claims or work not represented by the operation.
+  For an informational request you can answer directly, return kind finish with the answer in text and no operation. For any observation or change, return kind tool with the exact operation name and its arguments. If a required parameter of a direct command is ambiguous and neither the user nor BorgVR provides a default, ask for it instead of guessing. An ask or finish decision always needs user-facing text.
+  For a tool decision, text may contain one short user-facing sentence in the user's language saying what this step is about to do. It is shown as the next step. Do not include findings, internal IDs, approval claims or work not represented by the operation.
   Follow response_length for the amount of text only. Do not add or suppress progress updates, change tool selection, or omit necessary warnings or uncertainty because of this preference.
   Use ask only when you need the user to answer a question before you can proceed. An announcement that you will inspect or change something is not a question. If a relevant read-only operation is available under the current permissions, investigate without asking for extra approval in chat unless the user specifically asked to approve first. This never replaces a BorgVR permission or confirmation dialog. If you can take the next step yourself, return an actual tool decision now; text does not run tools.
   Use the complete operation catalog below. Supply arguments matching the chosen schema. Do not select tools listed under unavailable_operations in the current context. Follow decision_notes for the current step.
@@ -1877,7 +1940,7 @@ final class BorgVRAssistantCore {
   """
 
   private static let replyRepairInstructions = """
-  Your last reply draft was rejected. Do not rephrase an announcement or plan. If an available operation would make justified progress, return investigate or apply with that operation and its arguments. Do not ask for extra confirmation in chat to use an available read-only operation unless the user requested it. If you need input only the user can provide, return ask with one direct question. If you cannot proceed, return finish with the actual limitation and do not claim a change.
+  Your last reply draft was rejected. Do not rephrase an announcement or plan. If an available operation would make justified progress, return kind tool with that operation and its arguments. Do not ask for extra confirmation in chat to use an available read-only operation unless the user requested it. If you need input only the user can provide, return ask with one direct question. If you cannot proceed, return finish with the actual limitation and do not claim a change.
   """
 
   private static let activeGoalInstructions = """
@@ -1897,7 +1960,7 @@ final class BorgVRAssistantCore {
   """
 
   private static let observationInstructions = """
-  An event with status observation_returned is a completed read, not a request for another read. If the evidence answers the user's question, return kind finish with the actual answer in text and no operation. An empty result can be the answer. Reuse suitable evidence; a fresh read can help after a failure or when it would provide relevant evidence. If the goal still needs a specific missing fact, investigate that fact; if an authorized change is now justified, return apply. A truncated result may require a narrower observation.
+  An event with status observation_returned is a completed read, not a request for another read. If the evidence answers the user's question, return kind finish with the actual answer in text and no operation. An empty result can be the answer. Reuse suitable evidence; a fresh read can help after a failure or when it would provide relevant evidence. If the goal still needs a specific missing fact, investigate that fact; if an authorized change is now justified, return kind tool with the corresponding operation. A truncated result may require a narrower observation.
   """
 
   private static let receiptInstructions = """
@@ -1906,7 +1969,7 @@ final class BorgVRAssistantCore {
 
   private static let controlImageInstructions = """
   Assess the attached current_render against request in goal_check before selecting the next decision. Use met when the visible result matches or the image clearly answers a question about the view, unmet when the result visibly differs, inconclusive when you cannot tell, and not_applicable only when the request does not depend on the image. Describe the evidence briefly in finding, in the user's language. A screenshot receipt is not a finding. last_goal_check refers to its recorded image, not to a change made since.
-  If unmet and the image or state justifies a correction, return apply with that operation and arguments in the same decision. Use the discrepancy to choose the change and check the new result afterward. If a correction is not yet justified, investigate a specific missing cue or ask for information only the user can supply. Do not request the same screenshot again without a reason or just announce another check. Set blocked_reason only when no useful correction or observation is available and no clarification would help; explain the actual limitation in the user's language. Otherwise set it to null. Do not finish or complete a subgoal with an unmet result just because a tool succeeded.
+  If unmet and the image or state justifies a correction, return kind tool with that operation and arguments in the same decision. Use the discrepancy to choose the change and check the new result afterward. If a correction is not yet justified, investigate a specific missing cue or ask for information only the user can supply. Do not request the same screenshot again without a reason or just announce another check. Set blocked_reason only when no useful correction or observation is available and no clarification would help; explain the actual limitation in the user's language. Otherwise set it to null. Do not finish or complete a subgoal with an unmet result just because a tool succeeded.
   """
 
   private static let orientationInstructions = """

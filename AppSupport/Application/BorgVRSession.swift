@@ -41,6 +41,48 @@ struct BorgVRTransformSnapshot: Codable, Equatable, Sendable {
   func offset(of point: SIMD3<Float>, extent: SIMD3<Float>) -> SIMD3<Float> {
     simd_quatf(vector: rotation).act((point - SIMD3(repeating: 0.5)) * extent * scale)
   }
+
+  func fittingVolume(extent: SIMD3<Float>, center: SIMD3<Float>,
+                     projections: [simd_float4x4]) -> Self? {
+    guard !projections.isEmpty, scale.x > 0 else { return nil }
+    // Use unit magnification, preserving any relative axis scales on visionOS.
+    var fitted = self
+    fitted.translation = center
+    fitted.scale = scale / scale.x
+    var limit = Float.infinity
+    for projection in projections {
+      let c = projection * SIMD4(center, 1)
+      guard c.w > abs(c.x), c.w > abs(c.y), c.z > 0, c.w > c.z else { return nil }
+      for i in 0..<8 {
+        let corner = SIMD3<Float>(Float(i & 1), Float((i >> 1) & 1), Float(i >> 2))
+        let d = projection * SIMD4(fitted.offset(of: corner, extent: extent), 0)
+        // For each clip plane the corner's signed distance is a + scale * b.
+        // Only a negative slope limits the scale. Metal uses 0 <= z <= w.
+        func constrain(_ a: Float, _ b: Float) {
+          if b < 0 { limit = min(limit, a / -b) }
+        }
+        constrain(c.w + c.x, d.w + d.x)
+        constrain(c.w - c.x, d.w - d.x)
+        constrain(c.w + c.y, d.w + d.y)
+        constrain(c.w - c.y, d.w - d.y)
+        constrain(c.z, d.z)
+        constrain(c.w - c.z, d.w - d.z)
+      }
+    }
+    guard limit.isFinite, limit > 0 else { return nil }
+    fitted.scale *= limit.nextDown
+    return fitted
+  }
+
+  mutating func rotate(around point: SIMD3<Float>, extent: SIMD3<Float>,
+                       forward: SIMD3<Float>, degrees: Float) {
+    let pivot = translation + offset(of: point, extent: extent)
+    let radians = degrees * .pi / 180
+    let delta = simd_quatf(angle: radians, axis: simd_normalize(forward))
+    // Apply the view-space rotation first to the pose, then restore the picked point in place.
+    rotation = simd_normalize(delta * simd_quatf(vector: rotation)).vector
+    translation = pivot - offset(of: point, extent: extent)
+  }
 }
 
 struct BorgVRLightingSnapshot: Codable, Equatable, Sendable {

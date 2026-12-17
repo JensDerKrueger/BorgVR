@@ -12,6 +12,23 @@ private func expect(_ condition: Bool, _ message: String) throws {
   if !condition { throw Failure.failed(message) }
 }
 
+private func checkFit(_ transform: BorgVRTransformSnapshot, extent: SIMD3<Float>, views: [simd_float4x4]) throws {
+  var outermost: Float = 0
+  for view in views {
+    for x: Float in [0, 1] {
+      for y: Float in [0, 1] {
+        for z: Float in [0, 1] {
+          let point = transform.translation + transform.offset(of: SIMD3(x, y, z), extent: extent)
+          let clip = view * SIMD4(point, 1)
+          try expect(clip.w > 0 && clip.z >= 0 && clip.z <= clip.w, "Fit clipped the box in depth")
+          outermost = max(outermost, max(abs(clip.x), abs(clip.y)) / clip.w)
+        }
+      }
+    }
+  }
+  try expect(abs(outermost - 1) < 0.0001, "Fit clipped the box or left unused space")
+}
+
 private func testPairedScreenshotReadback() throws -> (positions: BorgVRScreenshotPositions, preview: Data) {
   guard let device = MTLCreateSystemDefaultDevice(),
         let commandBuffer = device.makeCommandQueue()?.makeCommandBuffer() else {
@@ -43,11 +60,40 @@ private func testPairedScreenshotReadback() throws -> (positions: BorgVRScreensh
   commandBuffer.commit()
   commandBuffer.waitUntilCompleted()
   try expect(commandBuffer.status == .completed, "Paired Metal readback failed")
+  let interaction = VolumeInteractionDepthSnapshot(
+    texture: depth, textureToClip: [projection], worldToClip: [matrix_identity_float4x4],
+    worldFromVolume: matrix_identity_float4x4, headPosition: SIMD3(0, 0, 1)
+  )
+  let gap = SIMD2<Float>(0.375, 0.875)
+  let expected = SIMD3<Float>(0.375, 0.875, 0.25)
+  try expect(interaction.normalizedVolumePosition(at: gap) == nil &&
+             interaction.normalizedVolumePosition(at: gap, forFocus: true) == expected &&
+             interaction.frozenCopy().normalizedVolumePosition(at: gap, forFocus: true) == expected &&
+             interaction.normalizedVolumePosition(projectingToward: SIMD3(-0.25, 0.75, 0), forFocus: true) == expected,
+             "Focus must borrow only depth, without snapping the interaction ray to the neighbor")
+  let search = VolumeFocusRegion(center: SIMD2(10, 10), width: 80, height: 80)
+  let closest = search.nearestDepth { x, y in
+    if x == 10 && y == 5 { return 0.1 }
+    if x == 11 && y == 10 { return .nan }
+    return x == 12 && y == 10 ? 0.8 : -1
+  }
+  try expect(closest == 0.8, "Search must use the closest valid pixel, not the smallest depth")
   depths[0] = 0.75
   writeDepth()
   guard let positions = readback.positionReadback?.positions() else { throw Failure.failed("Missing position buffer") }
   try expect(positions.position(x: 0.125, y: 0.125) == SIMD3(0.125, 0.875, 0.25)
              && positions.position(x: 1, y: 1) == nil, "Snapshot pixels were not paired or immutable")
+  try expect(positions.position(x: 0.375, y: 0.125) == nil &&
+             positions.position(x: 0.375, y: 0.125, forFocus: true) == expected &&
+             positions.position(x: 0.875, y: 0.875, forFocus: true) == nil,
+             "Screenshot focus must use nearby depth from the saved frame only for focus")
+  var shifted = positions.clipToVolume
+  shifted.columns.3.x += 0.75
+  let edge = BorgVRScreenshotPositions(depth: positions.depth, depthBytesPerRow: positions.depthBytesPerRow,
+                                      clipToVolume: shifted, columns: positions.columns, rows: positions.rows)
+  try expect(edge.position(x: 0.375, y: 0.125, forFocus: true) == SIMD3(1.125, 0.875, 0.25) &&
+             edge.position(x: 0.375, y: 0.125) == nil,
+             "Focus must not snap the selected ray to the volume boundary")
   let png = try MetalScreenshotEncoder.pngData(from: readback.color)
   let preview = try MetalScreenshotEncoder.pngImage(from: readback.color, maxWidth: 2)
   let uncapped = try MetalScreenshotEncoder.pngImage(from: readback.color, maxWidth: 100)
@@ -497,19 +543,88 @@ struct MCPVisualizationTests {
       let miss = try await tool("focus_at", ["screenshot_id": id, "x": x, "y": x])
       try expect((miss["structuredContent"] as? [String: Any])?["not_applied"] as? Bool == true &&
                  session.currentSnapshot().transform == initialTransform, "Focus changed the view on stale ID or background")
+      let roll = try await tool("rotate_around_point", ["screenshot_id": id, "x": x, "y": x, "degrees": 90])
+      try expect((roll["structuredContent"] as? [String: Any])?["not_applied"] as? Bool == true &&
+                 session.currentSnapshot().transform == initialTransform, "Rotation changed the view on stale ID or background")
+    }
+    for angle in [true, "45", NSNull()] as [Any] {
+      let invalid = try await tool("rotate_around_point", ["screenshot_id": focusID, "x": 0.125, "y": 0.125, "degrees": angle])
+      try expect(invalid["isError"] as? Bool == true && session.currentSnapshot().transform == initialTransform,
+                 "Invalid pivot rotation was accepted")
     }
     for zoom in [0, -1, true, 9] as [Any] {
       let rejected = try await tool("focus_at", ["screenshot_id": focusID, "x": 0.125, "y": 0.125, "zoom": zoom])
       try expect(rejected["isError"] as? Bool == true && session.currentSnapshot().transform == initialTransform,
                  "Invalid focus zoom was accepted")
     }
+    let gapRoll = try await tool("rotate_around_point", ["screenshot_id": focusID, "x": 0.375, "y": 0.125, "degrees": 90])
+    try expect((gapRoll["structuredContent"] as? [String: Any])?["not_applied"] as? Bool == true &&
+               session.currentSnapshot().transform == initialTransform, "Rotation must still require an exact hit")
+    let gapFocus = try await tool("focus_at", ["screenshot_id": focusID, "x": 0.375, "y": 0.125])
+    let gapTransform = session.currentSnapshot().transform
+    let gapCenter = gapTransform.translation + gapTransform.offset(
+      of: SIMD3(0.375, 0.875, 0.25), extent: VolumeRenderResources.normalizedVolumeExtent(for: metadata)
+    )
+    try expect(gapFocus["isError"] as? Bool != true && abs(gapCenter.x) < 0.0001 && abs(gapCenter.y) < 0.0001,
+               "focus_at did not center the requested pixel using the neighboring depth")
+    let oldAspect = parameters.viewportAspectRatio
+    let oldFOV = settings.screenFieldOfView
     let projection = settings.parallelProjection
+    let fitRotation = simd_quatf(angle: 0.78, axis: simd_normalize(SIMD3<Float>(1, 2, 3))).vector
+    for parallel in [true, false] {
+      settings.parallelProjection = parallel
+      for aspect: Float in [0.55, 1.8] {
+        parameters.updateViewportAspectRatio(aspect)
+        settings.screenFieldOfView = aspect < 1 ? 32 : 60
+        let camera = ScreenProjection(fieldOfView: Float(settings.screenFieldOfView), parallel: parallel)
+        let view = camera.matrix(aspect: aspect) * matrixTranslation(SIMD3(0, 0, -BorgVRScreenViewState.cameraDistance))
+        try service.setTransform(rotation: fitRotation, translation: SIMD3(1, -2, 0), scale: SIMD3(repeating: 8))
+        let before = session.currentSnapshot()
+        let result = try await tool("zoom_to_fit")
+        let after = session.currentSnapshot()
+        try expect(result["isError"] as? Bool != true && after.transform.translation == .zero &&
+                   simd_distance(after.transform.rotation, fitRotation) < 0.0001 &&
+                   before.clipMinimum == after.clipMinimum && before.clipMaximum == after.clipMaximum &&
+                   before.renderMode == after.renderMode, "Fit reset the view instead of just framing it")
+        try checkFit(after.transform, extent: VolumeRenderResources.normalizedVolumeExtent(for: metadata), views: [view])
+        _ = try await tool("zoom_to_fit")
+        try expect(simd_distance(after.transform.scale, session.currentSnapshot().transform.scale) < 0.0001,
+                   "Repeated fitting changed magnification")
+      }
+    }
+    settings.screenFieldOfView = oldFOV
+    parameters.updateViewportAspectRatio(oldAspect)
+    let stereo = [-0.03, 0.03].map { (eye: Float) in
+      ScreenProjection(fieldOfView: 55, parallel: false).matrix(aspect: 0.9) * matrixTranslation(SIMD3(eye, 0, 0))
+    }
+    let oblong = SIMD3<Float>(1, 0.33, 0.25)
+    guard let fitted = session.currentSnapshot().transform.fittingVolume(
+      extent: oblong, center: SIMD3(0, 0, -1), projections: stereo
+    ) else { throw Failure.failed("Stereo fit failed") }
+    try checkFit(fitted, extent: oblong, views: stereo)
     for parallel in [true, false] {
       settings.parallelProjection = parallel
       let rotation = simd_quatf(angle: 0.4, axis: SIMD3<Float>(0, 1, 0)).vector
       try service.setTransform(rotation: rotation, translation: SIMD3(0.1, 0.2, 0), scale: .one)
       let point = SIMD3<Float>(0.125, 0.875, 0.25)
       let extent = VolumeRenderResources.normalizedVolumeExtent(for: metadata)
+      let start = session.currentSnapshot().transform
+      let pivot = start.translation + start.offset(of: point, extent: extent)
+      for angle in [90, -90] {
+        let fresh = try await tool("capture_screenshot", ["output_path": previewURL.path, "overwrite": true])
+        let id = (fresh["structuredContent"] as! [String: Any])["screenshotId"]!
+        let rolled = try await tool("rotate_around_point", ["screenshot_id": id, "x": 0.125, "y": 0.125, "degrees": angle])
+        let after = session.currentSnapshot().transform
+        let hit = after.translation + after.offset(of: point, extent: extent)
+        let up = simd_quatf(vector: after.rotation).act(SIMD3<Float>(0, 1, 0))
+        let expectedUp = angle == 90 ? SIMD3<Float>(1, 0, 0) : SIMD3<Float>(0, 1, 0)
+        try expect(rolled["isError"] as? Bool != true && simd_distance(hit, pivot) < 0.0001 &&
+                   simd_distance(up, expectedUp) < 0.0001 && after.scale == start.scale && after.translation.z == 0,
+                   "Roll changed the picked point, zoom or rotation direction")
+      }
+      let restored = session.currentSnapshot().transform
+      try expect(simd_distance(restored.translation, start.translation) < 0.0001 &&
+                 simd_distance(restored.rotation, start.rotation) < 0.0001, "Inverse roll did not restore the view")
       func magnification(_ transform: BorgVRTransformSnapshot) -> Float {
         let depth = transform.offset(of: point, extent: extent).z
         return parallel ? transform.scale.x : transform.scale.x / (BorgVRScreenViewState.cameraDistance - depth)

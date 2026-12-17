@@ -161,6 +161,7 @@ final class AssistantPreviewTools {
     let channel: Int
     let palette: String
     let png: Data
+    let mode: VoiceAgentFeatures.Mode?
   }
 
   // A handle refers only to the current script's published output.
@@ -249,6 +250,7 @@ final class AssistantPreviewTools {
     let id: String
     let modelArguments: [String: Any]
     let colored: Bool
+    let mode: VoiceAgentFeatures.Mode?
     let commandArguments: [String: Any]
     var operation: String { "set_transfer_function" }
     var receiptOperation: String { colored ? AssistantKnowledge.coloredPreviewTool : operation }
@@ -256,11 +258,11 @@ final class AssistantPreviewTools {
     func receipt(unchanged: Bool) -> String {
       if colored {
         return unchanged
-          ? "The selected alpha ramp and RGB tint are already active. No settings changed. Verify the live render if it has not been checked."
+          ? "The selected alpha ramp and RGB tint are already active. No TF change. Verify the live render if it has not been checked."
           : "Applied the alpha ramp from \(id) and ramped to the requested RGB. The source image did not show this new color; verify the live render before claiming success."
       }
       return unchanged
-        ? "The current RGB and alpha already match the selected preview \(id). No settings changed."
+        ? "The current RGB and alpha already match the selected preview \(id). No TF change."
         : "Applied the intensity settings represented by \(id) exactly, including RGB and alpha. This receipt confirms the settings, not that the whole request was met."
     }
   }
@@ -282,7 +284,7 @@ final class AssistantPreviewTools {
           (2...65536).contains(count) else { throw VoiceAgentError.commandFailed }
     let samples = candidate.opacity.samples(count: count, rainbow: candidate.palette == "rainbow", tint: tint)
       .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
-    return Write(id: id, modelArguments: arguments, colored: colored,
+    return Write(id: id, modelArguments: arguments, colored: colored, mode: candidate.mode,
                  commandArguments: ["channel": candidate.channel, "samples": samples])
   }
 
@@ -312,14 +314,14 @@ final class AssistantPreviewTools {
   ]
 
   private static let applyPreviewTool: [String: Any] = [
-    "name": "apply_preview", "description": "Copy an inspected preview's RGB and opacity exactly.",
+    "name": "apply_preview", "description": "Copy an inspected preview's RGB, opacity and selected render mode.",
     "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id"],
                     "properties": ["id": ["type": "string"]]],
   ]
 
   private static let applyColoredPreviewTool: [String: Any] = [
     "name": AssistantKnowledge.coloredPreviewTool,
-    "description": "Keep the preview's alpha ramp and ramp RGB from zero to the supplied color. Replaces all four components.",
+    "description": "Keep the preview's render mode and alpha ramp and ramp RGB from zero to the supplied color. Replaces all four components.",
     "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id", "rgb"], "properties": [
       "id": ["type": "string"],
       "rgb": ["type": "array", "minItems": 3, "maxItems": 3,

@@ -228,11 +228,23 @@ struct VoiceAgentTests {
     try rejects { try VoiceAgentPolicy.validate(["axis": [0, 1], "degrees": 30], schema: rotate) }
     try rejects { try VoiceAgentPolicy.validate(["axis": [0, 1, 0], "degrees": Double.infinity], schema: rotate) }
     try rejects { try VoiceAgentPolicy.validate(["axis": [0, 1, 0], "degrees": 30, "path": "/secret"], schema: rotate) }
+    let roll = catalog.first { $0["name"] as? String == "rotate_around_point" }!["inputSchema"] as! [String: Any]
+    let pivot: [String: Any] = ["screenshot_id": UUID().uuidString, "x": 0.1, "y": 0.5]
+    try rejects { try VoiceAgentPolicy.validate(pivot, schema: roll) }
+    try VoiceAgentPolicy.validate(pivot.merging(["degrees": -45]) { _, angle in angle }, schema: roll)
     let rgb = VoiceAgentPolicy.catalog(router.toolDefinitions, vision: true, transferFunctions: false, images: false)
+    let fit = rgb.first { $0["name"] as? String == "zoom_to_fit" }?["inputSchema"] as? [String: Any]
+    try expect(fit != nil && !VoiceAgentPolicy.reads.contains("zoom_to_fit"),
+               "Fitting the volume should be a transform even without screenshot access")
+    try VoiceAgentPolicy.validate([:], schema: fit!)
+    try rejects { try VoiceAgentPolicy.validate(["scale": 1], schema: fit!) }
+    var noTransforms = VoiceAgentFeatures()
+    noTransforms.transform = false
+    try expect(!noTransforms.offers("zoom_to_fit"), "Fit exposed with transformations disabled")
     try expect(tfReads.union(["set_transfer_function_2d"]).isDisjoint(with: rgb.compactMap { $0["name"] as? String }),
       "RGB received histogram or 2D TF tools")
     try expect(!rgb.contains { ["set_transfer_function", "set_transfer_function_component", "set_render_mode",
-      "capture_screenshot", "pick_screenshot_positions", "focus_at",
+      "capture_screenshot", "pick_screenshot_positions", "focus_at", "rotate_around_point",
                                "set_screen_projection", "set_background"].contains($0["name"] as? String ?? "") }, "Unsupported tools exposed")
     let rgbReset = rgb.first { $0["name"] as? String == "reset_state" }!["inputSchema"] as! [String: Any]
     try VoiceAgentPolicy.validate(["scope": "clipping"], schema: rgbReset)

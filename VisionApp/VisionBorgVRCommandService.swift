@@ -16,8 +16,13 @@ final class VisionMCPRenderBridge: @unchecked Sendable {
   private let lock = NSLock()
   private var pendingRequest: Request?
   private var frameCount: UInt64 = 0
-  private var lastView: (eye: SIMD3<Float>, forward: SIMD3<Float>)?
-  var focusView: (eye: SIMD3<Float>, forward: SIMD3<Float>)? { lock.withLock { lastView } }
+  struct FocusView {
+    let eye: SIMD3<Float>
+    let forward: SIMD3<Float>
+    let worldToClip: [simd_float4x4]
+  }
+  private var lastView: FocusView?
+  var focusView: FocusView? { lock.withLock { lastView } }
   let screenshotCache = BorgVRScreenshotCache()
 
   func requestScreenshot(id: UUID, maxWidth: Int?, completion: @escaping Completion) {
@@ -67,10 +72,10 @@ final class VisionMCPRenderBridge: @unchecked Sendable {
   }
 
   @discardableResult
-  func recordFrame(eye: SIMD3<Float>, forward: SIMD3<Float>) -> UInt64 {
+  func recordFrame(eye: SIMD3<Float>, forward: SIMD3<Float>, worldToClip: [simd_float4x4]) -> UInt64 {
     lock.lock()
     defer { lock.unlock() }
-    lastView = (eye, forward)
+    lastView = FocusView(eye: eye, forward: forward, worldToClip: worldToClip)
     frameCount &+= 1
     return frameCount
   }
@@ -269,6 +274,34 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
 
   func focus(on point: SIMD3<Float>, zoom: Float) throws -> Bool {
     try session.focus(on: point, zoom: zoom, source: .mcp)
+  }
+
+  func zoomToFit() throws -> Bool {
+    guard let extent = session.runtimeState.activeDatasetInfo?.volumeScale,
+          let view = session.runtimeState.mcpRenderBridge.focusView else { return false }
+    let anchor = session.visualizationState.originFromWorldAnchorMatrix
+    let current = session.currentSnapshot().transform
+    let world = anchor * SIMD4(current.translation, 1)
+    let distance = simd_distance(view.eye, SIMD3(world.x, world.y, world.z))
+    let center = anchor.inverse * SIMD4(view.eye + simd_normalize(view.forward) * distance, 1)
+    guard let transform = current.fittingVolume(
+      extent: extent, center: SIMD3(center.x, center.y, center.z),
+      projections: view.worldToClip.map { $0 * anchor }
+    ) else { return false }
+    try session.perform(.setTransform(transform), source: .mcp)
+    return true
+  }
+
+  func rotate(around point: SIMD3<Float>, degrees: Float) throws -> Bool {
+    guard let extent = session.runtimeState.activeDatasetInfo?.volumeScale,
+          let view = session.runtimeState.mcpRenderBridge.focusView else { return false }
+    let local = session.visualizationState.originFromWorldAnchorMatrix.inverse * SIMD4(view.forward, 0)
+    let forward = SIMD3(local.x, local.y, local.z)
+    guard simd_length_squared(forward).isFinite, simd_length_squared(forward) > 0 else { return false }
+    var transform = session.currentSnapshot().transform
+    transform.rotate(around: point, extent: extent, forward: forward, degrees: degrees)
+    try session.perform(.setTransform(transform), source: .mcp)
+    return true
   }
 
   func setTransform(

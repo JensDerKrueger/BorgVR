@@ -5,7 +5,7 @@ Dies ist ein statischer Abdeckungsnachweis, keine Laufzeitfreigabe und kein Nach
 Plattformangaben beschreiben die Benutzerfunktion; konkrete MCP- und Agentenaufrufe haben zusätzliche Grenzen.
 Der Swift-Assistent ist auch im Startmenü nutzbar. Lokale Freigaben, Datensatz- und Rendererzustand begrenzen die tatsächlich verfügbaren Werkzeuge.
 
-Erfasst: **79 Funktionsgruppen**, **69 MCP-Werkzeuge**, **52 maximal erlaubte native Agentenwerkzeuge**, **103 Command-/UI-Registereinträge**, **115 unterschiedliche GSC-Namen**.
+Erfasst: **79 Funktionsgruppen**, **71 MCP-Werkzeuge**, **54 maximal erlaubte native Agentenwerkzeuge**, **103 Command-/UI-Registereinträge**, **115 unterschiedliche GSC-Namen**.
 
 Der Agent filtert weiter nach Plattform, RGB/RGBA und Bildfreigabe. Beispiel: Hintergrund/Projektion entfallen auf visionOS.
 GSC meint benannte macOS-DSL-Befehle. `sessioncommand` kann weitere native Commands verlustfrei auf allen nativen Plattformen wiedergeben;
@@ -470,11 +470,11 @@ Der Assistenzkern verwendet den lokalen Werkzeugrouter. Das Modell schlägt stru
 
 - Kennung: `render.transform`; Plattformen: macOS, iOS, visionOS; Kontext: `dataset`; Wirkung: reversible Darstellung, räumliche Ausrichtung.
 - Register: `BorgVRCommand.setTransform`, `BorgVRCommand.rotate`, `MacRenderShortcut.translateLeft`, `MacRenderShortcut.translateRight`, `MacRenderShortcut.translateUp`, `MacRenderShortcut.translateDown`
-- MCP: `set_transform`, `rotate_view`, `focus_at`
-- Native Agentenwerkzeuge: `focus_at`, `rotate_view`, `set_transform`
+- MCP: `set_transform`, `rotate_view`, `zoom_to_fit`, `focus_at`, `rotate_around_point`
+- Native Agentenwerkzeuge: `focus_at`, `rotate_around_point`, `rotate_view`, `set_transform`, `zoom_to_fit`
 - Benannte GSC-Befehle (macOS): `resetrotation`, `setrotationquaternion`, `addrotationx`, `addrotationy`, `addrotationz`, `settranslation`, `zoom`, `setscale`
 - Zustandsabfrage: get_application_state.transform; plattformspezifische Semantik beachten.
-- Lücke: focus_at zentriert einen sichtbaren Bildpunkt; keine automatische anatomische Orientierung.
+- Lücke: Keine automatische anatomische Orientierung.
 - Nächster Schritt: Fokus nach der Transformation am neuen Bild prüfen.
 - Quellen: [BORGVR-Services/BorgVRMCPServer.swift](../BORGVR-Services/BorgVRMCPServer.swift), [VisionApp/VisionBorgVRCommandService.swift](../VisionApp/VisionBorgVRCommandService.swift), [AppSupport/Application/BorgVRSession.swift](../AppSupport/Application/BorgVRSession.swift)
 - Vorhandene Testquellen: [Tests/MCPVisualizationTests.swift](../Tests/MCPVisualizationTests.swift)

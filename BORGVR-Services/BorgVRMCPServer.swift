@@ -812,6 +812,12 @@ final class BorgVRMCPToolRouter {
         }
         try service.setScreenProjection(fieldOfView: fieldOfView.map { Float($0) }, parallel: parallel)
         return structuredToolResult(service.applicationState())
+      case "zoom_to_fit":
+        guard try service.zoomToFit() else {
+          let reason = "Cannot fit the dataset without a valid dataset and view projection."
+          return ["content": [["type": "text", "text": reason]], "structuredContent": ["not_applied": true, "reason": reason]]
+        }
+        return structuredToolResult(service.applicationState())
       case "set_transform":
         let rotation = try optionalVector4("rotation", in: arguments)
         let translation = try optionalVector3("translation", in: arguments)
@@ -1015,25 +1021,40 @@ final class BorgVRMCPToolRouter {
           content = [["type": "text", "text": "Extended screenshot saved."]]
         }
         return ["content": content, "structuredContent": metadata]
-      case "focus_at":
+      case "focus_at", "rotate_around_point":
         let id = try uuid("screenshot_id", in: arguments)
         let x = try BorgVRVolumeEditingArguments.number(arguments["x"])
         let y = try BorgVRVolumeEditingArguments.number(arguments["y"])
-        let zoom = try BorgVRVolumeEditingArguments.number(arguments["zoom"] ?? 2)
-        guard (0...1).contains(x), (0...1).contains(y), (1...8).contains(zoom) else {
-          throw BorgVRMCPCommandError.invalidArgument("Expected normalized x and y and a relative zoom from 1 to 8.")
+        guard (0...1).contains(x), (0...1).contains(y) else {
+          throw BorgVRMCPCommandError.invalidArgument("Expected normalized x and y from 0 to 1.")
         }
         func rejected(_ reason: String) -> [String: Any] {
           ["content": [["type": "text", "text": reason]], "structuredContent": ["not_applied": true, "reason": reason]]
         }
         guard let positions = service.screenshotPositions(id: id) else {
-          return rejected("Screenshot expired. Capture a fresh screenshot before focusing.")
+          return rejected("Screenshot expired. Capture a fresh screenshot before picking a point.")
         }
-        guard let point = positions.position(x: x, y: y) else {
+        let focusing = name == "focus_at"
+        guard let point = positions.position(x: x, y: y, forFocus: focusing) else {
+          if focusing { return rejected("No usable depth at or near that pixel. Choose a point closer to the visible target.") }
           return rejected("No visible volume at that pixel. Choose a point on the visible target.")
         }
-        guard try service.focus(on: point, zoom: Float(zoom)) else {
-          return rejected("Focus unavailable. Check the current render before retrying.")
+        if !focusing {
+          let degrees = try BorgVRVolumeEditingArguments.number(arguments["degrees"])
+          guard degrees.isFinite else {
+            throw BorgVRMCPCommandError.invalidArgument("Expected a finite angle in degrees.")
+          }
+          guard try service.rotate(around: point, degrees: Float(degrees.truncatingRemainder(dividingBy: 360))) else {
+            return rejected("View direction unavailable. Capture a fresh screenshot before rotating.")
+          }
+        } else {
+          let zoom = try BorgVRVolumeEditingArguments.number(arguments["zoom"] ?? 2)
+          guard (1...8).contains(zoom) else {
+            throw BorgVRMCPCommandError.invalidArgument("Expected a relative zoom from 1 to 8.")
+          }
+          guard try service.focus(on: point, zoom: Float(zoom)) else {
+            return rejected("Focus unavailable. Check the current render before retrying.")
+          }
         }
         return structuredToolResult(service.applicationState())
       case "pick_screenshot_positions":
@@ -1157,6 +1178,7 @@ final class BorgVRMCPToolRouter {
         "field_of_view_degrees": ["type": "number", "minimum": 10, "maximum": 120],
         "parallel": ["type": "boolean"]
       ]),
+      tool("zoom_to_fit", "Center the whole dataset and fit its bounding box to the current view. Keeps rotation, clipping and rendering unchanged. No screenshot needed."),
       tool("set_transform", "Set any subset of the current model/view transform.", properties: [
         "rotation": vector4, "translation": vector3, "scale": vector3
       ]),
@@ -1342,7 +1364,13 @@ final class BorgVRMCPToolRouter {
       tool("capture_extended_screenshot", "Wait for volume paging to settle, then capture the PNG and matching XYZ position map as one .borgvrcapture file. Supply an absolute output_path for large captures; inline responses are limited to 12 MiB before base64. include_alpha defaults to true. Existing files require overwrite:true.", properties: [
         "include_alpha": ["type": "boolean"], "output_path": ["type": "string"], "overwrite": ["type": "boolean"]
       ]),
-      tool("focus_at", "Center a visible point and zoom relative to the current view. Use screenshot_id, normalized x,y from top left and zoom (default 2; 1 centers only). Keeps rotation.", properties: [
+      tool("rotate_around_point", "Roll the model around the viewing direction through a visible pixel. Positive degrees clockwise. Keeps the pivot fixed and zoom unchanged. Use normalized x,y from top left.", properties: [
+        "screenshot_id": ["type": "string", "maxLength": 36],
+        "x": ["type": "number", "minimum": 0, "maximum": 1],
+        "y": ["type": "number", "minimum": 0, "maximum": 1],
+        "degrees": ["type": "number"]
+      ], required: ["screenshot_id", "x", "y", "degrees"]),
+      tool("focus_at", "Center the selected pixel using nearby depth if needed. Use screenshot_id, normalized x,y from top left and relative zoom (default 2; 1 centers only). Keeps rotation.", properties: [
         "screenshot_id": ["type": "string", "maxLength": 36],
         "x": ["type": "number", "minimum": 0, "maximum": 1],
         "y": ["type": "number", "minimum": 0, "maximum": 1],

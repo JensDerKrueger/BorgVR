@@ -146,6 +146,9 @@ final class ScreenVolumeRendererCore {
     appModel.markerPositionHandler = { [weak self] screenPosition, existingPosition in
       self?.markerPosition(at: screenPosition, preservingDepthOf: existingPosition)
     }
+    appModel.focusPositionHandler = { [weak self] screenPosition in
+      self?.interactionDepthSnapshot?.normalizedVolumePosition(at: screenPosition, forFocus: true)
+    }
     appModel.projectedVolumePositionHandler = { [weak self] screenPosition, existingPosition in
       let snapshot = self?.frozenStrokeInteractionDepthSnapshot ?? self?.interactionDepthSnapshot
       return snapshot?.normalizedVolumePosition(

@@ -1,5 +1,12 @@
 # Inputs: channel, model (vision selection available).
 storetf
+if $can_transfer_function_lighting
+  rendermode transfer_function_lighting
+else
+  if $can_transfer_function
+    rendermode transfer_function
+  endif
+endif
 set width 0.06
 set cutoff 0.2
 set palette grayscale

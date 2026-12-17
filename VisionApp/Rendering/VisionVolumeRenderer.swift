@@ -2266,7 +2266,9 @@ extension VisionVolumeRenderer {
                             pagingComplete: screenshotPagingComplete)
 #endif
     let z = lastOriginFromDevice.columns.2
-    let completedFrame = screenshotBridge.recordFrame(eye: lastHeadPosition, forward: -SIMD3(z.x, z.y, z.z))
+    let completedFrame = screenshotBridge.recordFrame(
+      eye: lastHeadPosition, forward: -SIMD3(z.x, z.y, z.z), worldToClip: currentWorldToClipMatrices
+    )
     if screenshotPagingComplete, let id = mcpScreenshotRequest?.id, let request = screenshotBridge.completeScreenshot(id: id) {
       do {
         if let error = mcpScreenshotError { throw error }
