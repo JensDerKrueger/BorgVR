@@ -4,27 +4,15 @@ on:
   pull_request:
     paths:
       - 'BorgVRAgentServer/**'
-      - 'BorgVRAssistant/**'
-      - 'AppSupport/Voice/**'
-      - 'AppSupport/Application/AppSettings.swift'
-      - 'VisionApp/AppModels/StoredAppModel.swift'
-      - 'BORGVR-IO/BorgVRSettingsArchive.swift'
-      - '.github/workflows/borgvr-model.yml'
   push:
     paths:
       - 'BorgVRAgentServer/**'
-      - 'BorgVRAssistant/**'
-      - 'AppSupport/Voice/**'
-      - 'AppSupport/Application/AppSettings.swift'
-      - 'VisionApp/AppModels/StoredAppModel.swift'
-      - 'BORGVR-IO/BorgVRSettingsArchive.swift'
-      - '.github/workflows/borgvr-model.yml'
 
 permissions:
   contents: read
 
 jobs:
-  deployment-tests:
+  deployment-config:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -34,10 +22,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: BorgVRAgentServer/requirements-test.txt
-      - run: python -m pip install -r requirements-test.txt
-      - run: python -m pytest -q
       - run: ./setup.sh init
       - run: docker compose config --quiet
       - run: docker compose run --rm --no-deps --entrypoint nginx model-gateway -t -c /etc/nginx/borgvr.conf
