@@ -107,11 +107,15 @@ private struct HarnessCanvas: View {
         Text("Dataset closed").frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .onAppear { docking.show(.lightingEditor) }
+    .onAppear {
+      docking.show(.lightingEditor)
+      guard CommandLine.arguments.contains("--test-lifecycle") else { return }
+      Task { await runLifecycleChecks(exitWhenFinished: true) }
+    }
   }
 
   @MainActor
-  private func runLifecycleChecks() async {
+  private func runLifecycleChecks(exitWhenFinished: Bool = false) async {
     isTesting = true
     lifecycleReport = "Running native window lifecycle checks..."
     defer { isTesting = false }
@@ -235,8 +239,10 @@ private struct HarnessCanvas: View {
         !docking.isVisible(.transferFunctionEditor) && !docking.isDetached(.transferFunctionEditor)
       }
       lifecycleReport += "\nPASS close after restoring a mode-suspended panel\nALL NATIVE WINDOW CHECKS PASSED"
+      if exitWhenFinished { print(lifecycleReport); exit(EXIT_SUCCESS) }
     } catch {
       lifecycleReport += "\nFAIL: \(error.localizedDescription)"
+      if exitWhenFinished { print(lifecycleReport); exit(EXIT_FAILURE) }
     }
   }
 }

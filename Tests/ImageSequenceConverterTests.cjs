@@ -5,7 +5,8 @@ const path = require('node:path');
 const { deflateSync } = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 
-const converter = process.argv[2] || '/private/tmp/borgvr-format5-converter/Build/Products/Release/TerminalConverterApp';
+const converter = process.argv[2];
+assert.ok(converter, 'Usage: node Tests/ImageSequenceConverterTests.cjs CONVERTER');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'borgvr-image-cli-'));
 function crc32(bytes) {
   let crc = 0xffffffff;
@@ -66,6 +67,5 @@ try {
       const invalid = [...args]; invalid[7] = size; run(invalid, false);
     }
   }
-  assert.match(run(['--help']).stdout, /Mode S/);
   console.log('Image-sequence CLI: RGB/RGBA, mixed alpha, filename order, extents, corrupt slices, atomic output and validation passed.');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

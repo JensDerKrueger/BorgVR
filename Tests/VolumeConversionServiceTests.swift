@@ -2594,7 +2594,6 @@ private enum VolumeConversionServiceTestRunner {
     try testRegistrationRecoversTranslation()
     try testRegistrationRecoversRotationAroundVolumeCenter()
     try testRegistrationWithDifferentCropsAndUnmatchedStructures()
-    try MandelbulbEasterEggTests.run()
     print("Volume conversion service tests passed")
   }
 }

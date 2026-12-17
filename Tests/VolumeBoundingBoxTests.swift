@@ -40,7 +40,7 @@ private enum VolumeBoundingBoxTests {
   private static func testRenderedColors() throws {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
       print("Bounding box GPU test skipped: no Metal device.")
-      return
+      exit(77)
     }
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let shaders = root.appendingPathComponent("AppSupport/Rendering/Shaders")

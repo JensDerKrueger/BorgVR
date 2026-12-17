@@ -670,7 +670,7 @@ struct MCPVisualizationTests {
       if ContinuousClock.now >= recordingDeadline { runner.stopScript(); throw Failure.failed("Recording replay timed out") }
       try await Task.sleep(for: .milliseconds(10))
     }
-    try expect(runner.scriptLogText.contains("Script finished") &&
+    try expect(runner.lastScriptResult == .finished &&
       (try service.windowState().contentSizePoints == [870, 660]),
       "MCP window recording did not round-trip: \(runner.scriptLogText)")
     runner.runScript(at: screenshotRecordingURL)
@@ -679,7 +679,7 @@ struct MCPVisualizationTests {
       if ContinuousClock.now >= screenshotDeadline { runner.stopScript(); throw Failure.failed("Screenshot replay timed out") }
       try await Task.sleep(for: .milliseconds(10))
     }
-    try expect(runner.scriptLogText.contains("Script finished") &&
+    try expect(runner.lastScriptResult == .finished &&
       FileManager.default.fileExists(atPath: root.appendingPathComponent("capture-true.png").path) &&
       FileManager.default.fileExists(atPath: root.appendingPathComponent("capture-false.png").path) &&
       FileManager.default.fileExists(atPath: extendedURL.path),
@@ -733,7 +733,7 @@ struct MCPVisualizationTests {
       if ContinuousClock.now >= scriptDeadline { runner.stopScript(); throw Failure.failed("GSC test timed out") }
       try await Task.sleep(for: .milliseconds(10))
     }
-    try expect(runner.scriptLogText.contains("Script finished"), "GSC failed: \(runner.scriptLogText)")
+    try expect(runner.lastScriptResult == .finished, "GSC failed: \(runner.scriptLogText)")
     let scriptedCapture = try Data(contentsOf: root.appendingPathComponent("script-extended.borgvrcapture"))
     try expect(scriptedCapture.prefix(8) == Data("BVRPOS1\n".utf8), "GSC did not save the extended screenshot")
     try expect(try service.windowState().frameSizePixels == [frameWidth, frameHeight] &&
@@ -792,7 +792,7 @@ struct MCPVisualizationTests {
       commandService: BorgVRScreenCommandService(session: session))
 
     let scriptURL = root.appendingPathComponent("output-directory.gsc")
-    func run(_ folder: String) async throws -> String {
+    func run(_ folder: String, expecting result: CommandResultCode? = .finished) async throws {
       try "setdir \(folder)\nlogfile result.log\nlog Captured".write(to: scriptURL, atomically: true, encoding: .utf8)
       runner.runScript(at: scriptURL)
       let deadline = ContinuousClock.now + .seconds(3)
@@ -800,42 +800,44 @@ struct MCPVisualizationTests {
         if ContinuousClock.now >= deadline { runner.stopScript(); throw Failure.failed("Output directory test timed out") }
         try await Task.sleep(for: .milliseconds(10))
       }
-      return runner.scriptLogText
+      try expect(runner.lastScriptResult == result, "Unexpected setdir result: \(runner.scriptLogText)")
     }
 
     model.openDataset(.init(identifier: resources.appendingPathComponent("fixture.data").path,
       description: "Built-in fixture", source: .builtIn, uniqueId: datasetID), automaticallyLoadState: false)
-    let builtInResult = try await run("Sweep")
-    try expect(builtInResult.contains("Script finished") && requested.isEmpty &&
+    try await run("Sweep")
+    try expect(requested.isEmpty &&
       fm.fileExists(atPath: dataRoot.appendingPathComponent("Sweep/result.log").path) &&
       !fm.fileExists(atPath: resources.appendingPathComponent("Sweep").path),
-      "Built-in output did not go to the configured folder: \(builtInResult)")
+      "Built-in output did not go to the configured folder")
 
     try fm.createDirectory(at: locked, withIntermediateDirectories: true)
     try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
     defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
-    let cancelled = try await run("Locked")
-    try expect(requested.count == 1 && requested[0].path == dataRoot.path && cancelled.contains("Script stopped") &&
+    try await run("Locked", expecting: nil)
+    try expect(requested.count == 1 && requested[0].path == dataRoot.path &&
       !fm.fileExists(atPath: locked.appendingPathComponent("result.log").path),
-      "Denied access did not prompt for the configured folder or cancellation continued: \(cancelled)")
+      "Denied access did not prompt for the configured folder or cancellation continued")
 
     pickerReply = dataRoot
-    let retried = try await run("Locked")
-    try expect(requested.count == 2 && retried.contains("Script finished") &&
+    try await run("Locked")
+    try expect(requested.count == 2 &&
       fm.fileExists(atPath: locked.appendingPathComponent("result.log").path) && stored.resolvedDataDirectoryURL().path == dataRoot.path,
-      "Granting access did not resume at the original output path: \(retried)")
+      "Granting access did not resume at the original output path")
 
     model.openDataset(.init(identifier: localRoot.appendingPathComponent("fixture.data").path,
       description: "Local fixture", source: .local, uniqueId: datasetID), automaticallyLoadState: false)
-    let localResult = try await run("Sweep")
-    try expect(localResult.contains("Script finished") && requested.count == 2 &&
+    try await run("Sweep")
+    try expect(requested.count == 2 &&
       fm.fileExists(atPath: localRoot.appendingPathComponent("Sweep/result.log").path),
-      "Local output was not relative to the dataset: \(localResult)")
+      "Local output was not relative to the dataset")
 
-    try Data().write(to: localRoot.appendingPathComponent("Collision"))
-    let collision = try await run("Collision")
-    try expect(collision.contains("Script error") && requested.count == 2,
-      "A non-permission error opened the access picker: \(collision)")
+    let collision = localRoot.appendingPathComponent("Collision")
+    let original = Data("existing file".utf8)
+    try original.write(to: collision)
+    try await run("Collision", expecting: .callbackError)
+    try expect(requested.count == 2, "A non-permission error opened the access picker")
+    try expect(try Data(contentsOf: collision) == original, "setdir replaced an existing file")
   }
 
   static func testFullscreenTransitions() async throws {

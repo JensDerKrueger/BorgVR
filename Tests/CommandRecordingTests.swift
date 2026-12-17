@@ -12,6 +12,7 @@ func testCommandRecordingRoundtrip(fixture: URL, directory: URL) async throws {
   func require(_ value: Bool, _ message: String) throws {
     if !value { throw RecordingTestFailure.failed(message) }
   }
+  try RecordingPolicyTests.main()
   let settings = AppSettings()
   let safeDefaults = AppSettings.values.filter { BorgVRSettingsStore.recordingKeys.contains($0.key) }
   let previousPreferences = Dictionary(uniqueKeysWithValues: safeDefaults.keys.map {
@@ -183,7 +184,7 @@ func testCommandRecordingRoundtrip(fixture: URL, directory: URL) async throws {
     guard ContinuousClock.now < deadline else { runner.stopScript(); throw RecordingTestFailure.failed("Replay timeout") }
     try await Task.sleep(for: .milliseconds(10))
   }
-  try require(runner.scriptLogText.contains("Script finished"), "Recorded GSC failed: \(runner.scriptLogText)")
+  try require(runner.lastScriptResult == .finished, "Recorded GSC failed: \(runner.scriptLogText)")
   let actual = session.currentFrameSnapshot()
   try require(actual.visualization.transform.translation == expected.visualization.transform.translation &&
     abs(simd_dot(actual.visualization.transform.rotation, expected.visualization.transform.rotation)) > 0.99999 &&

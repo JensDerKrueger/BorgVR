@@ -74,6 +74,8 @@ final class BorgVRScriptRunner: ObservableObject {
   }
 
   @Published private(set) var isRunning = false
+  /// Final interpreter code, or nil while running or after an explicit stop.
+  private(set) var lastScriptResult: CommandResultCode?
   @Published private(set) var statusText = String(localized: "No script active")
   @Published private(set) var scriptURL: URL?
   @Published private(set) var scriptLogText = ""
@@ -195,6 +197,7 @@ final class BorgVRScriptRunner: ObservableObject {
 
   func runScript(at url: URL) {
     stopScript()
+    lastScriptResult = nil
     scriptURL = url
     scriptLogText = ""
     scriptProgressText = ""
@@ -217,6 +220,7 @@ final class BorgVRScriptRunner: ObservableObject {
     }
     let result = interpreter.loadFromFile(url.path)
     guard result == .success else {
+      lastScriptResult = result
       logError("Script could not be loaded: \(result)")
       return
     }
@@ -293,6 +297,7 @@ final class BorgVRScriptRunner: ObservableObject {
         case .waitingNoop:
           try? await Task.sleep(nanoseconds: 16_000_000)
         case .finished:
+          lastScriptResult = result
           imaging.clear()
           logInfo("Script finished")
           releaseOutputDirectoryAccess()
@@ -301,6 +306,7 @@ final class BorgVRScriptRunner: ObservableObject {
           statusText = String(localized: "No script active")
           return
         default:
+          lastScriptResult = result
           imaging.clear()
           let lineText = interpreter.lastErrorLine.map { " in Zeile \($0)" } ?? ""
           logError("Script error\(lineText): \(result)")

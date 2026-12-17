@@ -1,4 +1,5 @@
 #!/bin/sh
+# Precision experiment, not a pass/fail comparison against a tolerance.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

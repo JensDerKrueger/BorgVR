@@ -226,7 +226,7 @@ private enum VolumeAtlasEditTests {
     try datasetTransferFunctionFiles()
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
       print("SKIP: Metal device unavailable for atlas edit regression")
-      return
+      exit(77)
     }
     try await startupPreparation(device: device)
     try allocatedAtlasShaderCoordinates(device: device, queue: queue)

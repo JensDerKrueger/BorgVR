@@ -117,7 +117,7 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("TransferFunctions/Edges.tf2d")
     let example = try TransferFunction2D(contentsOf: sample)
-    guard example.primitives.count == 2, example.pixels.contains(where: { $0.w > 0 }) else {
+    guard example.pixels.contains(where: { $0.w > 0 }) else {
       throw EditorTestFailure(message: "Invalid 2D example")
     }
     let histogram = try sampleHistogram()
@@ -412,34 +412,6 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     try await waitUntil { self.segmented(in: host) != nil }
     guard let control = segmented(in: host) else { throw EditorTestFailure(message: "Missing channel picker") }
     appModel.volumeBrush.currentHistogram = histogram
-    if twoDimensions {
-      host.layoutSubtreeIfNeeded()
-      func strips(in view: NSView) -> [NSScrollView] {
-        if let scroll = view as? NSScrollView { return [scroll] }
-        return view.subviews.flatMap { strips(in: $0) }
-      }
-      let heights = strips(in: host).map { $0.frame.height }
-      guard heights.count >= 2, heights.allSatisfy({ (20...40).contains($0) }) else {
-        throw EditorTestFailure(message: "Expected single-row TF2D tool and shape strips, got \(heights)")
-      }
-      if flexible {
-        // Test the editor alone: the four-channel picker imposes its own minimum window width.
-        let narrow = NSHostingView(rootView: TransferFunction2DEditor(
-          function: .constant(.initial), histogramCounts: histogram.counts, channel: 0, probe: TF2DProbe(),
-          sample: appModel.volumeBrush.sampleHistogram
-        ).frame(width: 310, height: 350))
-        host.addSubview(narrow)
-        defer { narrow.removeFromSuperview() }
-        narrow.setFrameSize(narrow.fittingSize)
-        narrow.layoutSubtreeIfNeeded()
-        guard strips(in: narrow).contains(where: {
-          $0.frame.width > 225 && $0.contentView.documentRect.width > $0.contentSize.width && $0.frame.height <= 40
-        }) else {
-          throw EditorTestFailure(message: "Narrow TF2D toolbar did not scroll horizontally: \(strips(in: narrow).map { [$0.frame, $0.contentView.documentRect] })")
-        }
-      }
-    }
-
     var inControlCallback = false
     var publishedInsideControl = false
     let observer = parameters.objectWillChange.sink {

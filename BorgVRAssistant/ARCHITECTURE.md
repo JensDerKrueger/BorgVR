@@ -10,7 +10,7 @@ The library compiles [Sources](Sources) and the [knowledge editor](../KnowledgeE
 
 The same flag controls the macOS audio-input entitlement and microphone and speech recognition usage descriptions. The build phase runs `Scripts/build-info-strings.sh` to generate the input plist from each viewer's Info.plist and the German localization from `AppSupport/de.lproj/InfoPlist.strings`. Disabled builds omit the voice keys entirely. Keep unrelated permissions in the templates.
 
-Set `BORGVR_ASSISTANT_FLAG=BORGVR_DISABLE_ASSISTANT` to exercise the disabled build in Debug, or pass `BORGVR_ASSISTANT_FLAG=` to include the assistant in a local Release build. Use this build setting rather than adding a Swift compiler flag alone: it also controls linking, resources and permissions. Verify the app with `sh Scripts/test-assistant-build.sh <path-to-app> disabled` or `enabled`. The knowledge editor can still be tested independently with `swift test --package-path KnowledgeEditor`.
+Set `BORGVR_ASSISTANT_FLAG=BORGVR_DISABLE_ASSISTANT` to exercise the disabled build in Debug, or pass `BORGVR_ASSISTANT_FLAG=` to include the assistant in a local Release build. Use this build setting rather than adding a Swift compiler flag alone: it also controls linking, resources and permissions. The knowledge editor can still be tested independently with `swift test --package-path KnowledgeEditor`.
 
 ## Authority and decision loop
 
@@ -77,6 +77,6 @@ Debug builds show generated text or decision JSON (including partial output) on 
 
 The unified log also records the start and duration of model calls, payload sizes, image count and transport error codes without recording any request or response content. The model-facing transfer function preview is capped at 192 uniformly spaced RGBA rows so it fits as structured evidence in the next decision. The native tool result and the renderer retain full resolution.
 
-`sh Scripts/test-voice-agent.sh` covers schema validation, the bundled and edited GSC workflows with synthetic images and decisions, stale evidence, stop, and both provider payloads and replies. Pass the `macOSApp` Debug products directory for real BorgVR bridge/GSC/security tests. On a running GPU host `sudo ./setup.sh test` checks HTTPS, key enforcement, endpoint restrictions, vision and structured output using a synthetic image. Local tests do not establish how well a specific model recognizes anatomy or other structures.
+On a running GPU host `sudo ./setup.sh test` checks HTTPS, key enforcement, endpoint restrictions, vision and structured output using a synthetic image. This check does not establish how well a specific model recognizes anatomy or other structures.
 
 Point 2 (target-directed visualization) is the first focus. Direct commands share the execution path. Learned personal routines and an exploratory collaborator are future work, not hidden modes in the current application.

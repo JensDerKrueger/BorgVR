@@ -23,7 +23,7 @@ struct RenderPreviewTests {
     guard let metal = RenderPreviewProcessor.shared else {
       try check(ProcessInfo.processInfo.environment["BORGVR_TEST_REQUIRE_METAL"] != "1", "Metal preview pipeline unavailable")
       print("Metal preview parity skipped (pipeline unavailable)")
-      return
+      exit(77)
     }
     let before = RenderPreviewPixels(width: 5, height: 1, rgba: [
       0, 0, 0, 0,  16, 0, 0, 16,  0, 0, 0, 15,  0, 0, 0, 0,  15, 0, 0, 16

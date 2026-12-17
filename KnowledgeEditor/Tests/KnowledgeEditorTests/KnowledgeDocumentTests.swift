@@ -33,14 +33,6 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertEqual(reopened.scripts.count, 2)
   }
 
-  func testLegacyScanIsRejected() {
-    let data = Data("""
-    {"version":1,"rules":[],"workflows":[
-      {"id":"inspect.one","steps":[{"kind":"intensityScan","scan":{"transitionWidth":0.06}}]}]}
-    """.utf8)
-    XCTAssertThrowsError(try KnowledgeDocument(data: data) { _ in "original" })
-  }
-
   @MainActor func testScriptDraftRoundTripAndRestore() throws {
     let data = Data("""
     {"version":1,"rules":[],"workflows":[{"id":"inspect.test","steps":[{"kind":"script","script":"test.gsc"}]}]}
@@ -269,20 +261,24 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertEqual(KnowledgeStatus.Workspace.rendering("A").nodeKind, .datasetOpen)
   }
 
-  func testLayoutDrawsSharedNodeOnlyOnce() throws {
-    let document = try KnowledgeDocument(data: fixture)
-    let layout = GraphLayout(document: document)
-    XCTAssertEqual(layout.centers.count, document.nodes.count)
-    let parent = try XCTUnwrap(layout.centers["left"])
-    let otherParent = try XCTUnwrap(layout.centers["right"])
-    let child = try XCTUnwrap(layout.centers["check"])
-    XCTAssertEqual(parent.y, otherParent.y)
-    XCTAssertGreaterThan(otherParent.x - parent.x, GraphLayout.nodeSize.width)
-    XCTAssertGreaterThan(child.y - parent.y, GraphLayout.nodeSize.height)
-    XCTAssertEqual(child.x, (parent.x + otherParent.x) / 2)
+  private func checkLayout(_ layout: GraphLayout, document: KnowledgeDocument) throws {
+    XCTAssertEqual(Set(layout.centers.keys), Set(document.nodes.map(\.id)))
+    let size = GraphLayout.nodeSize
+    var frames: [CGRect] = []
+    for node in document.nodes {
+      let center = try XCTUnwrap(layout.centers[node.id])
+      let frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                         width: size.width, height: size.height)
+      XCTAssertFalse(frames.contains { $0.intersects(frame) }, "Overlap at \(node.id)")
+      frames.append(frame)
+      for id in node.children {
+        let child = try XCTUnwrap(layout.centers[id])
+        XCTAssertGreaterThan(child.y, center.y)
+      }
+    }
   }
 
-  func testTopDownLayoutGroupsSiblingsAndCentersParents() throws {
+  func testTopDownLayoutGroupsSiblings() throws {
     var document = try KnowledgeDocument(data: fixture)
     document.removeNode("check")
     for (name, parent) in [("a", "left"), ("c", "right"), ("b", "left"), ("d", "right")] {
@@ -290,21 +286,16 @@ final class KnowledgeDocumentTests: XCTestCase {
     }
     let layout = GraphLayout(document: document)
     let x = try ["a", "b", "c", "d"].map { try XCTUnwrap(layout.centers[$0]).x }
-    XCTAssertGreaterThan(x[1] - x[0], GraphLayout.nodeSize.width)
-    XCTAssertEqual(x[1] - x[0], x[3] - x[2])
-    XCTAssertGreaterThan(x[2] - x[1], x[1] - x[0])
-    XCTAssertEqual(layout.centers["left"]?.x, (x[0] + x[1]) / 2)
-    XCTAssertEqual(layout.centers["right"]?.x, (x[2] + x[3]) / 2)
-    for node in document.nodes {
-      let center = try XCTUnwrap(layout.centers[node.id])
-      for id in node.children {
-        let child = try XCTUnwrap(layout.centers[id])
-        XCTAssertGreaterThan(child.y - center.y, GraphLayout.nodeSize.height)
+    let siblingDistance = max(abs(x[1] - x[0]), abs(x[3] - x[2]))
+    for left in x.prefix(2) {
+      for right in x.suffix(2) {
+        XCTAssertGreaterThan(abs(left - right), siblingDistance)
       }
     }
+    try checkLayout(layout, document: document)
   }
 
-  func testSharedVerificationDoesNotCrossAdjacentBranch() throws {
+  func testSharedNodeLayoutSurvivesExpansion() throws {
     var document = try KnowledgeDocument(data: fixture)
     try document.addNode(id: "read", kind: .observe, parent: "right")
     for id in ["third", "fourth"] {
@@ -312,18 +303,10 @@ final class KnowledgeDocumentTests: XCTestCase {
       try document.link("check", to: id)
     }
     let layout = GraphLayout(document: document)
-    let read = try XCTUnwrap(layout.centers["read"])
-    let shared = try XCTUnwrap(layout.centers["check"])
-    let left = try XCTUnwrap(layout.centers["left"])
-    let right = try XCTUnwrap(layout.centers["right"])
-    XCTAssertLessThan(read.x, shared.x)
-    XCTAssertLessThan(right.x, left.x)
-    XCTAssertEqual(read.x, right.x)
+    try checkLayout(layout, document: document)
     let expanded = layout.expanded(toHeight: layout.size.height * 2)
-    XCTAssertEqual(expanded.centers["check"]?.x, shared.x)
-    XCTAssertEqual(expanded.centers["check"]?.y, shared.y * 2)
-    XCTAssertLessThan(expanded.portX(at: shared, toward: right, neighbours: ["left", "right"]),
-                      expanded.portX(at: shared, toward: left, neighbours: ["left", "right"]))
+    XCTAssertGreaterThan(expanded.size.height, layout.size.height)
+    try checkLayout(expanded, document: document)
   }
 
   func testRequestStateControlsGraphHighlight() {

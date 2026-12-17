@@ -15,4 +15,7 @@ swiftc -target "$(uname -m)-apple-macosx15.2" -module-cache-path "$BUILD_DIR/swi
   "$ROOT/Tests/PanelWindowHarness.swift" \
   -o "$APP/Contents/MacOS/PanelWindowHarness"
 cp "$ROOT/Tests/PanelWindowHarness-Info.plist" "$APP/Contents/Info.plist"
+if [ "${1:-}" = "--test-lifecycle" ]; then
+  exec "$APP/Contents/MacOS/PanelWindowHarness" --test-lifecycle
+fi
 printf '%s\n' "$APP"

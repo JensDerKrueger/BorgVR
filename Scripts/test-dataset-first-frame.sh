@@ -7,7 +7,7 @@ TEMP=$(mktemp -d)
 trap 'rm -rf "$TEMP"' EXIT
 
 # Exercise the actual app model, including its request identity guards.
-xcrun swiftc -parse-as-library -module-cache-path "$TEMP/modules" -I "$PRODUCTS" \
+xcrun swiftc -parse-as-library -module-cache-path "${BORGVR_TEST_MODULE_CACHE:-$TEMP/modules}" -I "$PRODUCTS" \
   -I "$ROOT/Packages/BorgVRTF2DEditor/Sources/BorgVRTF2DRaster/include" \
   "$ROOT/Tests/DatasetFirstFrameTests.swift" \
   "$PRODUCTS/BorgVR.app/Contents/MacOS/BorgVR.debug.dylib" \

@@ -6,7 +6,7 @@ PRODUCTS=${1:?Usage: test-dataset-streaming.sh <macOS Debug products directory>}
 TEMP=$(mktemp -d)
 trap 'rm -rf "$TEMP"' EXIT
 
-xcrun swiftc -parse-as-library -module-cache-path "$TEMP/modules" -I "$PRODUCTS" \
+xcrun swiftc -parse-as-library -module-cache-path "${BORGVR_TEST_MODULE_CACHE:-$TEMP/modules}" -I "$PRODUCTS" \
   -I "$ROOT/Packages/BorgVRTF2DEditor/Sources/BorgVRTF2DRaster/include" \
   "$ROOT/Tests/DatasetStreamingProgressTests.swift" \
   "$PRODUCTS/BorgVR.app/Contents/MacOS/BorgVR.debug.dylib" \

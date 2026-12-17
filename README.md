@@ -83,9 +83,7 @@ The current development version is **3.9**. The SharePlay wire protocol is versi
 - The optional knowledge package contains editable rules and bounded read-only workflows.
   The first workflow is an intensity sweep with isolated previews and explicit application.
   Learned routines and background observation are not implemented.
-- [Architecture and tests](BorgVRAssistant/ARCHITECTURE.md) ·
-  [Capability inventory](BorgVRAgentServer/CAPABILITIES.md). Run `sh Scripts/test-voice-agent.sh`;
-  add the macOS Debug products directory for local command and TLS integration tests.
+- [Assistant architecture](BorgVRAssistant/ARCHITECTURE.md).
 
 ### Dataset file format
 
@@ -534,20 +532,39 @@ The project uses the shared bundle identifier configured in the Xcode project.
 
 ### Tests
 
-Run the fast unit, parser, conversion, protocol, and structure test suite with:
+Run the standalone Swift, C++, parser, conversion, renderer, protocol, Swift package,
+manual and offline web tests from a macOS terminal with Xcode selected. Install Node.js
+and `zstd` and make sure Perl and the Metal toolchain are available:
 
 ```sh
 Scripts/run-test-suite.sh
 ```
 
-Use the full mode to additionally compile all six Apple application targets:
+For the full suite, install the iOS and visionOS simulator SDKs and runtimes,
+Microsoft Edge, Playwright and pngjs. Run in an interactive macOS session with an Apple GPU. The
+panel lifecycle test briefly opens native windows, and the server tests bind local ports.
+The WebGPU test uses Edge by default (override with `WEBGPU_TEST_BROWSER`). If Playwright
+or pngjs is not already resolvable from `Tests/`, install both outside the checkout, for example:
 
 ```sh
+npm install --prefix "$HOME/.local/share/borgvr-tests" playwright pngjs
+export NODE_PATH="$HOME/.local/share/borgvr-tests/node_modules"
 Scripts/run-test-suite.sh --full
 ```
 
-Set `VERBOSE=1` to include the successful test logs in the report. Failed test logs are always
-shown, and the suite exits with a nonzero status if any test or build fails.
+The full run adds all six Xcode builds, app and MCP integration, CLI conversion (including the
+v5 upgrader and ASTC), server, simulator and WebGPU tests. It obtains Debug products from
+Xcode's build settings. `--apple` runs only the builds and server auto-import; `--simulator`
+runs only the iOS tests. The full run uses temporary iPhone and Apple Vision Pro simulators
+and deletes only those test devices afterwards.
+
+Run `Scripts/measure-tf-compositing-precision.sh` separately to compare compositing precision.
+This experiment is not part of the test suite, even with `--full`.
+
+The summary counts groups, not individual assertions. A missing prerequisite (exit 77)
+or failed dependency is reported as `BLOCKED`. Both failures and blocked groups cause a
+nonzero exit status. The printed temporary directory contains one log per group and
+`summary.json`. Set `VERBOSE=1` to also print complete logs as groups finish.
 
 ### Command-line volume generator
 

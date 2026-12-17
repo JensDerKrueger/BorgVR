@@ -1,14 +1,20 @@
 #!/bin/sh
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-node "$ROOT/Tests/CommandRecordingCoverageTests.js"
 PRODUCTS=${1:?Usage: test-mcp-visualization.sh <macOS Debug products directory>}
+case "${2:-visualization}" in
+  visualization)
+    set -- "$ROOT/Tests/MCPVisualizationTests.swift" "$ROOT/Tests/CommandRecordingTests.swift" \
+      "$ROOT/Tests/RecordingPolicyTests.swift" ;;
+  catalog) set -- "$ROOT/Tests/MCPCatalogLimitsTests.swift" ;;
+  http) set -- "$ROOT/Tests/MCPHTTPParsingTests.swift" ;;
+  *) echo "Unknown MCP test: $2" >&2; exit 2 ;;
+esac
 TEMP=$(mktemp -d)
 trap 'rm -rf "$TEMP"' EXIT
-xcrun swiftc -parse-as-library -module-cache-path "$TEMP/modules" -I "$PRODUCTS" \
+xcrun swiftc -parse-as-library -module-cache-path "${BORGVR_TEST_MODULE_CACHE:-$TEMP/modules}" -I "$PRODUCTS" \
   -I "$ROOT/Packages/BorgVRTF2DEditor/Sources/BorgVRTF2DRaster/include" \
-  "$ROOT/Tests/MCPVisualizationTests.swift" \
-  "$ROOT/Tests/CommandRecordingTests.swift" \
+  "$@" \
   "$PRODUCTS/BorgVR.app/Contents/MacOS/BorgVR.debug.dylib" \
   -Xlinker -rpath -Xlinker "$PRODUCTS/BorgVR.app/Contents/MacOS" \
   -o "$TEMP/mcp-tests"

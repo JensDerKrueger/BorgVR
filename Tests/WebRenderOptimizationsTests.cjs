@@ -490,24 +490,30 @@ async function main() {
     assert.equal(histogramRequests, 1);
     await checkModeViewports(page);
     const originalURL = page.url();
-    const inspector = page.locator("#tf2d-readout");
+    async function save2D() {
+      const [file] = await Promise.all([page.waitForEvent("download"),page.locator("#tf-save").click()]);
+      assert.ok(file.suggestedFilename().endsWith(".tf2d"));
+      return JSON.parse(fs.readFileSync(await file.path(),"utf8"));
+    }
     const volumeCanvas = page.locator("#render-canvas");
     await page.locator("#tf2d-eyedropper").click();
-    await volumeCanvas.click({position:{x:3, y:3}});
-    await page.waitForFunction(() => document.getElementById("tf2d-readout").value === "No volume hit");
     const frame = PNG.sync.read(await volumeCanvas.screenshot());
     const bright = [];
     for (let i=0; i<frame.data.length; i+=4) if (frame.data[i]>65) bright.push(i/4);
     assert.ok(bright.length, "No visible volume to pick");
     const target = bright[Math.floor(bright.length/2)];
-    await volumeCanvas.click({position:{x:target%frame.width, y:Math.floor(target/frame.width)}});
+    const pick = {position:{x:target%frame.width, y:Math.floor(target/frame.width)}};
     const ready = () => page.waitForFunction(() => !document.getElementById("tf2d-apply").disabled);
+    await volumeCanvas.click(pick);
     await ready();
-    assert.match(await inspector.textContent(), /% · .*%/);
+    await volumeCanvas.click({position:{x:3, y:3}});
+    assert.ok(await page.locator("#tf2d-apply").isDisabled(), "A miss must clear the previous selection");
+    await volumeCanvas.click(pick);
+    await ready();
     await page.screenshot({path:path.join(screenshots,"eyedropper.png")});
     assert.equal(page.url(), originalURL);
     await page.locator("#tf2d-apply").click();
-    assert.equal(await page.locator("#tf2d-selection option:checked").textContent(),"2 · ellipse");
+    assert.equal((await save2D()).primitives.at(-1).shape, "ellipse");
     await page.locator("#tf2d-undo").click();
     assert.equal(page.url(),originalURL);
     await page.locator("#tf2d-auto-arc").click();
@@ -519,7 +525,7 @@ async function main() {
     await page.screenshot({path:path.join(screenshots,"automatic-arc.png")});
     await page.mouse.click(...ridge(76));
     await page.waitForFunction(() => document.getElementById("tf2d-selection").length === 2);
-    assert.equal(await page.locator("#tf2d-selection option:checked").textContent(),"2 · arc");
+    assert.equal((await save2D()).primitives.at(-1).shape, "arc");
     await page.locator("#tf2d-undo").click();
     assert.equal(page.url(),originalURL);
     await page.locator("#tf2d-preview").click();
@@ -550,9 +556,7 @@ async function main() {
     assert.ok(await page.locator("#tf2d-global-row").isVisible());
     await page.locator('[data-render-mode="tf2d-lighting"]').click();
     assert.match(page.url(), /#TF=l\./);
-    const [saved2D] = await Promise.all([page.waitForEvent("download"),page.locator("#tf-save").click()]);
-    const saved = JSON.parse(fs.readFileSync(await saved2D.path(),"utf8"));
-    assert.ok(saved2D.suggestedFilename().endsWith(".tf2d"));
+    const saved = await save2D();
     assert.equal(saved.version,2);
     assert.deepEqual(saved.primitives[2].curve.samples,samples);
     assert.ok(Math.abs(saved.primitives[2].center[0]-0.72)<0.01);

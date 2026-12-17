@@ -215,7 +215,10 @@ private final class StoredASTCFixture: BORGVRDatasetProtocol {
 }
 
 func runASTCEncodingTests(device: MTLDevice, queue: MTLCommandQueue) throws {
-  guard device.supportsFamily(.apple3) else { print("ASTC GPU tests skipped: Apple GPU required"); return }
+  guard device.supportsFamily(.apple3) else {
+    print("ASTC GPU tests skipped: Apple GPU required")
+    exit(77)
+  }
   struct Failure: Error { let message: String }
   func check(_ value: Bool, _ message: String) throws { if !value { throw Failure(message: message) } }
   let library = try device.makeLibrary(source: """

@@ -9,7 +9,7 @@ struct ZstandardDecoderTests {
     precondition(goldenDecoded == text)
     guard let executable = ProcessInfo.processInfo.environment["ZSTD_EXECUTABLE"], !executable.isEmpty else {
       print("Zstandard golden frame passed; optional CLI reference comparisons skipped (zstd not installed).")
-      return
+      exit(77)
     }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("borgvr-zstd-test-\(UUID())")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

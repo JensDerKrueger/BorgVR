@@ -16,62 +16,34 @@ private enum MacKeyboardShortcutTests {
         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
       return MacRenderShortcut(event: event)
     }
-    let modes: [MacRenderShortcut] = [.model, .clipping, .transferInteraction, .drawing,
-                                     .placement, .measurement, .volumeEditing]
-    let codes: [UInt16] = [18, 19, 20, 21, 23, 22, 26]
-    for (index, mode) in modes.enumerated() {
-      try check(shortcut(String(index + 1), code: codes[index]) == mode,
-                "Number key no longer selects its interaction mode")
-      try check(mode.modifiers.isEmpty, "Interaction mode requires a modifier")
-    }
-    let rendering: [MacRenderShortcut] = [.transferFunctionRendering, .lightingRendering, .isoRendering]
-    // Shifted symbols differ between US and German keyboard layouts.
-    for symbols in [["!", "@", "#"], ["!", "\"", "\u{a7}"]] {
-      for (index, mode) in rendering.enumerated() {
-        try check(shortcut(symbols[index], code: codes[index], flags: .shift) == mode,
-                  "Shift+number did not select the rendering mode")
-        try check(mode.keyEquivalent == KeyEquivalent(Character(String(index + 1))) && mode.modifiers == .shift,
-                  "Menu and event shortcuts disagree")
-        try check(mode.displayName == "\u{21e7}\(index + 1)", "Tooltip does not show Shift")
+    let all = MacRenderShortcut.allCases
+    let equivalents = all.map { "\($0.keyEquivalent.character):\($0.modifiers.rawValue)" }
+    try check(Set(equivalents).count == all.count, "Render shortcuts must not conflict")
+
+    // Hardware codes and shifted characters differ from the unmodified menu key.
+    let numberCodes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+    let special: [Character: UInt16] = [
+      KeyEquivalent.tab.character: 48, KeyEquivalent.leftArrow.character: 123,
+      KeyEquivalent.rightArrow.character: 124, KeyEquivalent.downArrow.character: 125,
+      KeyEquivalent.upArrow.character: 126
+    ]
+    for action in all {
+      let key = action.keyEquivalent
+      let index = Array("1234567890").firstIndex(of: key.character)
+      let code = special[key.character] ?? index.map { numberCodes[$0] } ?? 0
+      let shifted = action.modifiers.contains(.shift)
+      let flags: NSEvent.ModifierFlags = shifted ? .shift : []
+      var inputs = [String(key.character)]
+      if shifted, let index {
+        inputs = [Array("!@#$%^&*()"), Array("!\"\u{a7}$%&/()=")].map { String($0[index]) }
       }
-    }
-    for flag: NSEvent.ModifierFlags in [.command, .control, .option] {
-      try check(shortcut("!", code: 18, flags: [flag, .shift]) == nil,
-                "A modified system shortcut triggered a render action")
-    }
-    try check(shortcut("8", code: 28) == nil && shortcut("9", code: 25) == nil,
-              "Old rendering shortcuts remain active")
-    try check(shortcut("k", code: 40) == .erase && shortcut("u", code: 32) == .restore,
-              "Erase/Restore shortcuts changed")
-    try check(shortcut("\t", code: 48) == .toggleControls, "Tab shortcut changed")
-    let panels: [(String, UInt16, MacRenderShortcut)] = [
-      ("e", 14, .editor), ("l", 37, .lighting), ("o", 31, .objects),
-      ("m", 46, .measurements), ("t", 17, .brush), ("p", 35, .performance), ("g", 5, .log)
-    ]
-    for (key, code, expected) in panels {
-      try check(shortcut(key, code: code) == expected, "Missing panel shortcut for \(key)")
-      try check(expected.keyEquivalent == KeyEquivalent(Character(key)) && expected.modifiers.isEmpty,
-        "Panel menu and key handling disagree for \(key)")
-      try check(MacRenderShortcut.help("Panel", shortcut: expected).hasSuffix("(\(key.uppercased()))"),
-        "Panel tooltip is missing its shortcut")
-    }
-    let equivalents = MacRenderShortcut.allCases.map { "\($0.keyEquivalent.character):\($0.modifiers.rawValue)" }
-    try check(Set(equivalents).count == equivalents.count, "Render shortcuts must not conflict")
-    let arrows: [(UInt16, Int, MacRenderShortcut, KeyEquivalent)] = [
-      (123, NSLeftArrowFunctionKey, .translateLeft, .leftArrow),
-      (124, NSRightArrowFunctionKey, .translateRight, .rightArrow),
-      (125, NSDownArrowFunctionKey, .translateDown, .downArrow),
-      (126, NSUpArrowFunctionKey, .translateUp, .upArrow)
-    ]
-    for (code, character, expected, equivalent) in arrows {
-      let characters = String(UnicodeScalar(UInt32(character))!)
-      try check(shortcut(characters, code: code, flags: [.function, .numericPad]) == expected,
-                "Arrow key did not translate in the expected direction")
-      try check(expected.keyEquivalent == equivalent && expected.modifiers.isEmpty,
-                "Arrow key equivalent is incorrect")
-      for flag: NSEvent.ModifierFlags in [.command, .control, .option, .shift] {
-        try check(shortcut(characters, code: code, flags: flag) == nil,
-                  "Modified arrow key triggered translation")
+      for input in inputs {
+        try check(shortcut(input, code: code, flags: flags) == action,
+                  "Menu and key handling disagree for \(action)")
+        for modifier: NSEvent.ModifierFlags in [.command, .control, .option] {
+          try check(shortcut(input, code: code, flags: flags.union(modifier)) == nil,
+                    "Modified system shortcut triggered \(action)")
+        }
       }
     }
     print("Mac keyboard shortcut tests passed")
