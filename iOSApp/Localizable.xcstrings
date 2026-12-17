@@ -208,6 +208,37 @@
         }
       }
     },
+    "1D TF" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1D-TF"
+          }
+        }
+      }
+    },
+    "2D transfer function" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2D-Transferfunktion"
+          }
+        }
+      }
+    },
+    "2D transfer function + lighting" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2D-Transferfunktion + Beleuchtung"
+          }
+        }
+      }
+    },
     "A conflicting volume-edit operation is already active." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -289,6 +320,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Une sphère pleine avec la couleur et le rayon actuels de l’objet."
+          }
+        }
+      }
+    },
+    "Accept selection" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auswahl übernehmen"
           }
         }
       }
@@ -648,6 +690,28 @@
         }
       }
     },
+    "Add arc" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kreisbogen übernehmen"
+          }
+        }
+      }
+    },
+    "Add ellipse" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ellipse hinzufügen"
+          }
+        }
+      }
+    },
     "Add Loaded Markers" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -701,6 +765,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ajouter les objets chargés"
+          }
+        }
+      }
+    },
+    "Add rectangle" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechteck hinzufügen"
           }
         }
       }
@@ -1195,6 +1270,17 @@
         }
       }
     },
+    "Automatic arc" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatischer Kreisbogen"
+          }
+        }
+      }
+    },
     "Automatically check for updates" : {
       "localizations" : {
         "de" : {
@@ -1474,6 +1560,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pour `.dat` et `.nhdr`, iOS doit aussi accéder au fichier de données brutes référencé."
+          }
+        }
+      }
+    },
+    "Bits per component" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bits pro Komponente"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bits per component"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bits por componente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bits par composante"
           }
         }
       }
@@ -1791,7 +1906,6 @@
       }
     },
     "Brick size" : {
-      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -2257,6 +2371,35 @@
         }
       }
     },
+    "Channel count" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kanalanzahl"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Channel count"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Número de canales"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre de canaux"
+          }
+        }
+      }
+    },
     "Checking remote server ..." : {
       "localizations" : {
         "de" : {
@@ -2626,6 +2769,28 @@
         }
       }
     },
+    "Clear preview" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschau lösen"
+          }
+        }
+      }
+    },
+    "Clear selection" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auswahl leeren"
+          }
+        }
+      }
+    },
     "Clipping" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2819,6 +2984,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couleur"
+          }
+        }
+      }
+    },
+    "Color gradient" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Farbverlauf"
           }
         }
       }
@@ -3542,6 +3718,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Certificat PKCS#12 personnalisé chargé (\\(certificateData.count) octets)."
+          }
+        }
+      }
+    },
+    "Cut out" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausschneiden"
           }
         }
       }
@@ -5507,6 +5694,46 @@
         }
       }
     },
+    "Dimensions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abmessungen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimensions"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimensiones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimensions"
+          }
+        }
+      }
+    },
+    "Direction" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richtung"
+          }
+        }
+      }
+    },
     "Discard All Edits" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5823,6 +6050,28 @@
         }
       }
     },
+    "Draw polygon" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Polygon zeichnen"
+          }
+        }
+      }
+    },
+    "Drawing tool" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeichenwerkzeug"
+          }
+        }
+      }
+    },
     "Drop FPS: %d" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -6020,6 +6269,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copie"
+          }
+        }
+      }
+    },
+    "Edit curves" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurven bearbeiten"
           }
         }
       }
@@ -6227,6 +6487,17 @@
         }
       }
     },
+    "Empty bin" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leerer Bereich"
+          }
+        }
+      }
+    },
     "Enable dataset server" : {
       "comment" : "A toggle that enables or disables the dataset server.",
       "isCommentAutoGenerated" : true,
@@ -6311,6 +6582,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Activer le serveur web WebGPU"
+          }
+        }
+      }
+    },
+    "End color" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endfarbe"
           }
         }
       }
@@ -6690,6 +6972,28 @@
         }
       }
     },
+    "Fill" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füllung"
+          }
+        }
+      }
+    },
+    "Finish polygon" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Polygon schließen"
+          }
+        }
+      }
+    },
     "Finishing pending volume updates before opening." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6715,6 +7019,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Finalisation des mises à jour du volume avant l’ouverture."
+          }
+        }
+      }
+    },
+    "Fit" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einpassen"
           }
         }
       }
@@ -6801,6 +7116,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Le minuteur FPS n’est pas disponible."
+          }
+        }
+      }
+    },
+    "Freehand" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Freihand"
           }
         }
       }
@@ -6944,6 +7270,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Générer et copier le jeton d’accès"
+          }
+        }
+      }
+    },
+    "Global" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Global"
+          }
+        }
+      }
+    },
+    "Gradient magnitude" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gradientenbetrag"
           }
         }
       }
@@ -7113,6 +7461,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Masquer l’interface"
+          }
+        }
+      }
+    },
+    "Histogram" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Histogramm"
           }
         }
       }
@@ -8435,6 +8794,17 @@
         }
       }
     },
+    "Isolate selection" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auswahl isolieren"
+          }
+        }
+      }
+    },
     "Isovalue" : {
       "localizations" : {
         "de" : {
@@ -8811,6 +9181,50 @@
         }
       }
     },
+    "Linear" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linear"
+          }
+        }
+      }
+    },
+    "Linear ramp" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lineare Rampe"
+          }
+        }
+      }
+    },
+    "Load .tf1d" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".tf1d laden"
+          }
+        }
+      }
+    },
+    "Load .tf2d" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".tf2d laden"
+          }
+        }
+      }
+    },
     "Load Anyway" : {
       "localizations" : {
         "de" : {
@@ -8835,6 +9249,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Charger quand même"
+          }
+        }
+      }
+    },
+    "Load fill" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füllung laden"
           }
         }
       }
@@ -9582,6 +10007,17 @@
       "comment" : "Labels for the X, Y, and Z dimensions of an image sequence.",
       "isCommentAutoGenerated" : true
     },
+    "Magic wand" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zauberstab"
+          }
+        }
+      }
+    },
     "Mandelbulb" : {
       "comment" : "The name of the Mandelbulb Easter Egg.",
       "isCommentAutoGenerated" : true
@@ -10079,6 +10515,17 @@
         }
       }
     },
+    "Mapping" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zuordnung"
+          }
+        }
+      }
+    },
     "Maps each channel's value range to 0...255, permanently reducing intensity precision. Existing 8-bit data is unchanged." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10427,6 +10874,10 @@
           }
         }
       }
+    },
+    "MB" : {
+      "comment" : "The unit of measurement for the metadata cache",
+      "isCommentAutoGenerated" : true
     },
     "MCP" : {
       "comment" : "The settings page for the MCP.",
@@ -11672,6 +12123,64 @@
         }
       }
     },
+    "Metadata cache" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metadaten-Cache"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metadata cache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caché de metadatos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cache des métadonnées"
+          }
+        }
+      }
+    },
+    "Metadata unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metadaten nicht verfügbar"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metadata unavailable"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metadatos no disponibles"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Métadonnées indisponibles"
+          }
+        }
+      }
+    },
     "metadata_channel_count_format" : {
       "localizations" : {
         "de" : {
@@ -12096,6 +12605,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nouvel état de modifications"
+          }
+        }
+      }
+    },
+    "No arc found" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Bogen gefunden"
           }
         }
       }
@@ -12560,6 +13080,17 @@
         }
       }
     },
+    "No shape selected" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Form ausgewählt"
+          }
+        }
+      }
+    },
     "No source selected" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12585,6 +13116,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aucune source sélectionnée"
+          }
+        }
+      }
+    },
+    "No volume hit" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Volumentreffer"
           }
         }
       }
@@ -12928,6 +13470,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Seul cet état sera supprimé. Le jeu de données original et les autres états sont conservés."
+          }
+        }
+      }
+    },
+    "Opacity" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deckkraft"
           }
         }
       }
@@ -13361,6 +13914,17 @@
     "Paging" : {
       "comment" : "A label for the paging metrics.",
       "isCommentAutoGenerated" : true
+    },
+    "Pan" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschieben"
+          }
+        }
+      }
     },
     "Panel buttons" : {
       "extractionState" : "manual",
@@ -14456,6 +15020,17 @@
         }
       }
     },
+    "Polygon: %lld" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Polygon: %lld"
+          }
+        }
+      }
+    },
     "Port" : {
       "localizations" : {
         "de" : {
@@ -14941,6 +15516,17 @@
         }
       }
     },
+    "Redo" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiederholen"
+          }
+        }
+      }
+    },
     "Reference series" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -15192,6 +15778,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Téléchargement local du jeu de données distant ... %@"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entfernen"
           }
         }
       }
@@ -15538,6 +16135,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Remplacer les objets existants"
+          }
+        }
+      }
+    },
+    "Replace with 1D TF" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durch 1D-TF ersetzen"
           }
         }
       }
@@ -16039,6 +16647,17 @@
         }
       }
     },
+    "Sample unavailable" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messwert nicht verfügbar"
+          }
+        }
+      }
+    },
     "Sampling" : {
       "localizations" : {
         "de" : {
@@ -16070,6 +16689,17 @@
     "Save" : {
       "comment" : "The text on a button that saves changes.",
       "isCommentAutoGenerated" : true
+    },
+    "Save .tf2d" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".tf2d speichern"
+          }
+        }
+      }
     },
     "Save Dataset State" : {
       "localizations" : {
@@ -16180,6 +16810,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enregistrer les objets…"
+          }
+        }
+      }
+    },
+    "Scalar value" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datenwert"
           }
         }
       }
@@ -17797,6 +18438,39 @@
         }
       }
     },
+    "Smooth curves" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurven glätten"
+          }
+        }
+      }
+    },
+    "Soft edge" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weicher Rand"
+          }
+        }
+      }
+    },
+    "Solid" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einfarbig"
+          }
+        }
+      }
+    },
     "Sort by" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18396,6 +19070,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Formats de volume pris en charge"
+          }
+        }
+      }
+    },
+    "Swap colors" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Farben tauschen"
           }
         }
       }
@@ -20249,6 +20934,17 @@
         }
       }
     },
+    "Thickness" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dicke"
+          }
+        }
+      }
+    },
     "This editor is not available in the current render mode." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -20621,6 +21317,28 @@
         }
       }
     },
+    "Tolerance" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toleranz"
+          }
+        }
+      }
+    },
+    "Too many primitives" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Primitive"
+          }
+        }
+      }
+    },
     "Top color" : {
       "localizations" : {
         "de" : {
@@ -20703,606 +21421,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Éditeur de fonction de transfert / isovaleur"
-          }
-        }
-      }
-    },
-    "2D transfer function" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "2D-Transferfunktion"
-          }
-        }
-      }
-    },
-    "2D transfer function + lighting" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "2D-Transferfunktion + Beleuchtung"
-          }
-        }
-      }
-    },
-    "Scalar value" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Datenwert"
-          }
-        }
-      }
-    },
-    "Automatic arc" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Automatischer Kreisbogen"
-          }
-        }
-      }
-    },
-    "Add arc" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kreisbogen übernehmen"
-          }
-        }
-      }
-    },
-    "No arc found" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kein Bogen gefunden"
-          }
-        }
-      }
-    },
-    "Thickness" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dicke"
-          }
-        }
-      }
-    },
-    "Tolerance" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Toleranz"
-          }
-        }
-      }
-    },
-    "Magic wand" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zauberstab"
-          }
-        }
-      }
-    },
-    "Accept selection" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auswahl übernehmen"
-          }
-        }
-      }
-    },
-    "Clear selection" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auswahl leeren"
-          }
-        }
-      }
-    },
-    "Remove" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Entfernen"
-          }
-        }
-      }
-    },
-    "Too many primitives" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zu viele Primitive"
-          }
-        }
-      }
-    },
-    "Empty bin" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Leerer Bereich"
-          }
-        }
-      }
-    },
-    "Volume preview" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Volumenvorschau"
-          }
-        }
-      }
-    },
-    "Volume eyedropper" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Volumenpipette"
-          }
-        }
-      }
-    },
-    "Isolate selection" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auswahl isolieren"
-          }
-        }
-      }
-    },
-    "Clear preview" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vorschau lösen"
-          }
-        }
-      }
-    },
-    "No volume hit" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kein Volumentreffer"
-          }
-        }
-      }
-    },
-    "Sample unavailable" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Messwert nicht verfügbar"
-          }
-        }
-      }
-    },
-    "Gradient magnitude" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gradientenbetrag"
-          }
-        }
-      }
-    },
-    "Add ellipse" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ellipse hinzufügen"
-          }
-        }
-      }
-    },
-    "Add rectangle" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rechteck hinzufügen"
-          }
-        }
-      }
-    },
-    "Draw polygon" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Polygon zeichnen"
-          }
-        }
-      }
-    },
-    "Finish polygon" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Polygon schließen"
-          }
-        }
-      }
-    },
-    "Undo" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rückgängig"
-          }
-        }
-      }
-    },
-    "Redo" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wiederholen"
-          }
-        }
-      }
-    },
-    "Undo point" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Letzten Punkt entfernen"
-          }
-        }
-      }
-    },
-    "Polygon: %lld" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Polygon: %lld"
-          }
-        }
-      }
-    },
-    "Pan" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verschieben"
-          }
-        }
-      }
-    },
-    "Zoom in" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vergrößern"
-          }
-        }
-      }
-    },
-    "Zoom out" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verkleinern"
-          }
-        }
-      }
-    },
-    "Fit" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Einpassen"
-          }
-        }
-      }
-    },
-    "Histogram" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Histogramm"
-          }
-        }
-      }
-    },
-    "Visibility" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sichtbarkeit"
-          }
-        }
-      }
-    },
-    "Cut out" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ausschneiden"
-          }
-        }
-      }
-    },
-    "Fill" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Füllung"
-          }
-        }
-      }
-    },
-    "Solid" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Einfarbig"
-          }
-        }
-      }
-    },
-    "Linear" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Linear"
-          }
-        }
-      }
-    },
-    "1D TF" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1D-TF"
-          }
-        }
-      }
-    },
-    "Use active 1D TF" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aktuelle 1D-TF übernehmen"
-          }
-        }
-      }
-    },
-    "Load .tf1d" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ".tf1d laden"
-          }
-        }
-      }
-    },
-    "Load fill" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Füllung laden"
-          }
-        }
-      }
-    },
-    "Edit curves" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurven bearbeiten"
-          }
-        }
-      }
-    },
-    "Mapping" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zuordnung"
-          }
-        }
-      }
-    },
-    "Global" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Global"
-          }
-        }
-      }
-    },
-    "Drawing tool" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zeichenwerkzeug"
-          }
-        }
-      }
-    },
-    "Freehand" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Freihand"
-          }
-        }
-      }
-    },
-    "Linear ramp" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lineare Rampe"
-          }
-        }
-      }
-    },
-    "Smooth curves" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurven glätten"
-          }
-        }
-      }
-    },
-    "Replace with 1D TF" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Durch 1D-TF ersetzen"
-          }
-        }
-      }
-    },
-    "Color gradient" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Farbverlauf"
-          }
-        }
-      }
-    },
-    "End color" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Endfarbe"
-          }
-        }
-      }
-    },
-    "Swap colors" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Farben tauschen"
-          }
-        }
-      }
-    },
-    "Opacity" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deckkraft"
-          }
-        }
-      }
-    },
-    "Soft edge" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Weicher Rand"
-          }
-        }
-      }
-    },
-    "Load .tf2d" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ".tf2d laden"
-          }
-        }
-      }
-    },
-    "Save .tf2d" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ".tf2d speichern"
-          }
-        }
-      }
-    },
-    "Direction" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Richtung"
-          }
-        }
-      }
-    },
-    "No shape selected" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keine Form ausgewählt"
           }
         }
       }
@@ -21621,6 +21739,57 @@
         }
       }
     },
+    "Uncompressed size" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unkomprimierte Größe"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uncompressed size"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamaño sin comprimir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taille non compressée"
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rückgängig"
+          }
+        }
+      }
+    },
+    "Undo point" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letzten Punkt entfernen"
+          }
+        }
+      }
+    },
     "Unsupported dataset state version %d." : {
       "localizations" : {
         "de" : {
@@ -21820,6 +21989,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mise à jour des blocs du volume"
+          }
+        }
+      }
+    },
+    "Use active 1D TF" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle 1D-TF übernehmen"
           }
         }
       }
@@ -22081,6 +22261,17 @@
         }
       }
     },
+    "Visibility" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sichtbarkeit"
+          }
+        }
+      }
+    },
     "Visible" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -22226,6 +22417,17 @@
         }
       }
     },
+    "Volume eyedropper" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volumenpipette"
+          }
+        }
+      }
+    },
     "Volume File" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22280,6 +22482,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fusion de volumes"
+          }
+        }
+      }
+    },
+    "Volume preview" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volumenvorschau"
           }
         }
       }
@@ -22367,180 +22580,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Supprimer cet état ?"
-          }
-        }
-      }
-    },
-    "Bits per component" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bits pro Komponente"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bits per component"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bits por componente"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bits par composante"
-          }
-        }
-      }
-    },
-    "Channel count" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kanalanzahl"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Channel count"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Número de canales"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nombre de canaux"
-          }
-        }
-      }
-    },
-    "Dimensions" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abmessungen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dimensions"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dimensiones"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dimensions"
-          }
-        }
-      }
-    },
-    "Metadata cache" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Metadaten-Cache"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Metadata cache"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Caché de metadatos"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cache des métadonnées"
-          }
-        }
-      }
-    },
-    "Metadata unavailable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Metadaten nicht verfügbar"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Metadata unavailable"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Metadatos no disponibles"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Métadonnées indisponibles"
-          }
-        }
-      }
-    },
-    "Uncompressed size" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unkomprimierte Größe"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uncompressed size"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tamaño sin comprimir"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Taille non compressée"
           }
         }
       }
@@ -23228,6 +23267,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zéros"
+          }
+        }
+      }
+    },
+    "Zoom in" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vergrößern"
+          }
+        }
+      }
+    },
+    "Zoom out" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verkleinern"
           }
         }
       }
