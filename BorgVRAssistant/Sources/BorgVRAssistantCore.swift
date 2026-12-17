@@ -302,6 +302,29 @@ struct AssistantKnowledge: Decodable {
   }
 
   struct DecisionGraph: Decodable {
+    struct Transition: Decodable {
+      let target: String
+      let source: String?
+      let visualOnly: Bool?
+      let operation: String?
+      let field: String?
+      let equals: String?
+
+      func matches(_ name: String, status: String, result: [String: Any]) -> Bool {
+        guard operation == nil || operation == name else { return false }
+        guard let field else { return true }
+        if field == "$status" { return status == equals }
+        var value: Any = result
+        for key in field.split(separator: ".") {
+          guard let child = (value as? [String: Any])?[String(key)] else { return false }
+          value = child
+        }
+        if let text = value as? String { return text == equals }
+        guard let number = value as? NSNumber else { return false }
+        return (CFGetTypeID(number) == CFBooleanGetTypeID() ? String(number.boolValue) : number.stringValue) == equals
+      }
+    }
+
     struct Node: Decodable {
       enum Kind: String, Decodable {
         case root, noDataset, datasetOpen, goal, method, sequence, automatic, observe, apply, verify
@@ -317,7 +340,41 @@ struct AssistantKnowledge: Decodable {
       let selection: String?
       let returnTo: String?
       let ifAvailable: Bool?
+      let arguments: String?
+      let argumentsFrom: String?
+      let firstAvailable: Bool?
+      let transitions: [Transition]?
       let ruleIDs: [String]?
+    }
+
+    // Only the latest successful invocation per step lives in this task-local store.
+    // Neither arguments nor results are interpolated into model instructions.
+    struct StepMemory {
+      struct Receipt {
+        let operation: String
+        let status: String
+        let arguments: [String: Any]
+        let result: [String: Any]
+      }
+      var receipts: [String: Receipt] = [:]
+
+      func arguments(for step: Node, operation: String) throws -> [String: Any] {
+        let fixed = try VoiceAgentPolicy.decode(step.arguments ?? "{}")
+        guard let source = step.argumentsFrom, let previous = receipts[source],
+              previous.operation == operation else { return fixed }
+        return previous.arguments.merging(fixed) { _, override in override }
+      }
+
+      func next(from active: Leaf, leaves: [Leaf], visual: Bool) -> Leaf? {
+        for edge in active.endpoint.transitions ?? [] {
+          guard edge.visualOnly != true || visual, let receipt = receipts[edge.source ?? active.endpoint.id],
+                edge.matches(receipt.operation, status: receipt.status, result: receipt.result) else { continue }
+          if let target = leaves.first(where: { $0.method.id == active.method.id && $0.endpoint.id == edge.target }) {
+            return target
+          }
+        }
+        return nil
+      }
     }
 
     // A method's own operations form one endpoint alongside its optional child steps.
@@ -346,6 +403,12 @@ struct AssistantKnowledge: Decodable {
 
     private func children(of node: Node) -> [Node] { (node.children ?? []).compactMap(self.node) }
 
+    func usesMemory(for step: Node) -> Bool {
+      step.transitions?.isEmpty == false || nodes.contains { other in
+        other.argumentsFrom == step.id || other.transitions?.contains { $0.source == step.id } == true
+      }
+    }
+
     func valid(workflows: Set<String>, rules: [Rule]) -> Bool {
       let navigation = Set(rules.filter { $0.navigation == true }.map(\.id))
       let execution = Set(rules.map(\.id)).subtracting(navigation)
@@ -355,6 +418,7 @@ struct AssistantKnowledge: Decodable {
       let mutations = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(AssistantKnowledge.previewWriteTools).subtracting(observations)
       for value in nodes {
         let links = value.children ?? [], operations = value.operations ?? []
+        let transitions = value.transitions ?? []
         let references = value.ruleIDs ?? []
         let leafKinds: Set<Node.Kind> = [.observe, .apply, .verify]
         let canChoose = value.kind.isWorkspace || value.kind == .goal || value.kind == .method ||
@@ -365,6 +429,17 @@ struct AssistantKnowledge: Decodable {
               Set(operations).count == operations.count, operations.count <= 16,
               value.capability.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf8.count <= 240 }) ?? true,
               value.returnTo == nil || value.kind == .sequence,
+              value.arguments.map({ value.kind == .automatic && $0.utf8.count <= 4096 &&
+                (try? VoiceAgentPolicy.decode($0)) != nil }) ?? true,
+              value.argumentsFrom == nil || value.kind == .automatic,
+              value.firstAvailable == nil || !operations.isEmpty,
+              transitions.count <= 16, transitions.isEmpty || leafKinds.contains(value.kind) || value.kind == .automatic,
+              transitions.allSatisfy({ edge in
+                (edge.source != nil || edge.operation.map(operations.contains) ?? true) &&
+                (edge.field == nil) == (edge.equals == nil) &&
+                (edge.field.map { !$0.isEmpty && $0.utf8.count <= 128 } ?? true) &&
+                (edge.equals?.utf8.count ?? 0) <= 256
+              }),
               value.ifAvailable == nil || value.kind == .automatic,
               value.selection == nil || (value.kind == .apply && operations.count == 1 &&
                 value.selection?.range(of: #"\A[a-zA-Z_]\w{0,63}\.[a-zA-Z_]\w{0,63}\z"#, options: .regularExpression) != nil),
@@ -381,7 +456,7 @@ struct AssistantKnowledge: Decodable {
                   children(of: value).allSatisfy({ value.kind.isWorkspace ? $0.kind == .goal : $0.kind.isMethod }) else { return false }
           case .method:
             guard Set(operations).isSubset(of: mutations.union(observations)),
-                  children(of: value).allSatisfy({ leafKinds.contains($0.kind) && $0.selection == nil }),
+                  children(of: value).allSatisfy({ (leafKinds.contains($0.kind) || $0.kind == .automatic) && $0.selection == nil }),
                   !operations.isEmpty || !links.isEmpty else { return false }
           case .sequence:
             guard operations.isEmpty, !links.isEmpty else { return false }
@@ -393,11 +468,13 @@ struct AssistantKnowledge: Decodable {
             var previous: Node?
             for step in children(of: value) {
               guard step.kind == .automatic || leafKinds.contains(step.kind),
-                    step.selection == nil || (previous?.kind == .automatic && previous?.ifAvailable != true) else { return false }
+                    step.selection == nil || (previous?.kind == .automatic && previous?.ifAvailable != true &&
+                      previous?.operations?.count == 1 && VoiceAgentPolicy.reads.contains(previous?.operations?.first ?? "")) else { return false }
               previous = step
             }
           case .automatic:
-            guard links.isEmpty, operations.count == 1, VoiceAgentPolicy.reads.contains(operations[0]) else { return false }
+            guard links.isEmpty, !operations.isEmpty, operations.count == 1 || value.firstAvailable == true,
+                  Set(operations).isSubset(of: VoiceAgentPolicy.automatic.union(workflows)) else { return false }
           case .observe, .apply, .verify:
             guard links.isEmpty, !operations.isEmpty,
                   Set(operations).isSubset(of: value.kind == .apply ? mutations : observations) else { return false }
@@ -406,6 +483,28 @@ struct AssistantKnowledge: Decodable {
       let states = children(of: rootNode).filter { $0.kind.isWorkspace }
       let goalIDs = Set((states.isEmpty ? [rootNode] : states).flatMap { $0.children ?? [] })
       let methods = goalIDs.compactMap(node).flatMap { children(of: $0) }
+      // Only a model-controlled endpoint may receive a backward edge. A sequence's explicit
+      // return edge must still pass through a model-controlled change on every lap.
+      for method in methods {
+        let steps = children(of: method)
+        var incoming = Set<String>()
+        for (index, step) in steps.enumerated() {
+          if method.kind == .method && step.kind == .automatic && !incoming.contains(step.id) { return false }
+          let earlier = steps.prefix(index)
+          if let source = step.argumentsFrom, !earlier.contains(where: { $0.id == source }) { return false }
+          for edge in step.transitions ?? [] {
+            if let source = edge.source {
+              guard let prior = earlier.first(where: { $0.id == source }),
+                    edge.operation.map({ prior.operations?.contains($0) == true }) ?? true else { return false }
+            }
+            guard let target = steps.firstIndex(where: { $0.id == edge.target }),
+                  target > index || (target < index && method.kind == .method && steps[target].kind != .automatic),
+                  steps[target].selection == nil else { return false }
+            if method.returnTo != nil && steps[(index + 1)..<target].contains(where: { $0.kind == .apply }) { return false }
+            incoming.insert(edge.target)
+          }
+        }
+      }
       let steps = methods.flatMap { children(of: $0) }
       let reachable = goalIDs.union([root]).union((states + methods + steps).map(\.id))
       return Set(methods.map(\.id)).count == methods.count && reachable == Set(ids)
@@ -427,17 +526,19 @@ struct AssistantKnowledge: Decodable {
     var entryPath: [String] { [root] + (workspace.map { [$0.id] } ?? []) }
     private var goals: [Node] { (workspace ?? node(root)).map { children(of: $0) } ?? [] }
 
-    func leaves(available: Set<String>, pending: Set<String> = [], automatic: Set<String>? = nil) -> [Leaf] {
+    func leaves(available: Set<String>, pending: Set<String> = [], automatic: [String: Set<String>] = [:]) -> [Leaf] {
       var result: [Leaf] = []
       for goal in goals {
         for method in children(of: goal) {
           let steps = children(of: method)
+          func enabledTools(_ step: Node) -> Set<String> {
+            let tools = step.kind == .automatic ? automatic[step.id] ?? available : available
+            let enabled = (step.operations ?? []).filter(tools.contains)
+            return step.firstAvailable == true ? Set(enabled.prefix(1)) : Set(enabled)
+          }
           // Resolve optional observations before choosing the entry and the return edge.
           if method.kind == .sequence {
-            let enabled = steps.filter { step in
-              let tools = step.kind == .automatic ? (automatic ?? available) : available
-              return !tools.isDisjoint(with: step.operations ?? [])
-            }
+            let enabled = steps.filter { !enabledTools($0).isEmpty }
             let enabledIDs = Set(enabled.map(\.id))
             guard steps.allSatisfy({ $0.ifAvailable == true || enabledIDs.contains($0.id) }) else { continue }
             let target = method.returnTo.flatMap { id in
@@ -446,12 +547,12 @@ struct AssistantKnowledge: Decodable {
             for (index, step) in enabled.enumerated() {
               let next = index + 1 < enabled.count ? enabled[index + 1].id : target
               result.append(Leaf(goal: goal, method: method, step: step,
-                operations: available.intersection(step.operations ?? []), isEntry: index == 0, nextStepID: next,
+                operations: enabledTools(step), isEntry: index == 0, nextStepID: next,
                 sequenceSteps: index == 0 ? enabled : []))
             }
             continue
           }
-          let direct = available.intersection(method.operations ?? [])
+          let direct = enabledTools(method)
           if !direct.isEmpty {
             result.append(Leaf(goal: goal, method: method, step: nil, operations: direct))
           }
@@ -460,8 +561,8 @@ struct AssistantKnowledge: Decodable {
           guard entryTools.isEmpty || !available.isDisjoint(with: entryTools) || !pending.isDisjoint(with: entryTools)
           else { continue }
           for step in steps {
-            let tools = available.intersection(step.operations ?? [])
-            if !tools.isEmpty { result.append(Leaf(goal: goal, method: method, step: step, operations: tools)) }
+            let tools = enabledTools(step)
+            if !tools.isEmpty { result.append(Leaf(goal: goal, method: method, step: step, operations: tools, isEntry: step.kind != .automatic)) }
           }
         }
       }
@@ -516,6 +617,7 @@ struct AssistantKnowledge: Decodable {
           ids.allSatisfy({ $0.range(of: "^[a-z][a-z0-9_.]{0,63}$", options: .regularExpression) != nil }),
           pack.rules.allSatisfy({ !$0.text.isEmpty && $0.text.utf8.count <= 1600 && $0.operations.count <= 16 }),
           pack.workflows.allSatisfy({ $0.id.hasPrefix("inspect.") && !["inspect.previews", Self.orientationTool].contains($0.id) &&
+            ($0.modes?.allSatisfy { VoiceAgentFeatures.Mode(rawValue: $0) != nil } ?? true) &&
             !$0.description.isEmpty && $0.description.utf8.count <= 640 &&
             (1...4).contains($0.steps.count) && $0.steps.allSatisfy(\.valid) &&
             $0.steps.filter { $0.kind == .script }.count <= 1 }),
@@ -529,13 +631,6 @@ struct AssistantKnowledge: Decodable {
         try script.resolve(in: pack.scripts)
         pack.workflows[i].steps[j].script = script
       }
-    }
-    // A fallback is another preview workflow, not an arbitrary command or a loop.
-    for primary in pack.workflows {
-      guard let target = primary.onNoMatch else { continue }
-      guard primary.usesPreviews, pack.workflows.contains(where: {
-        $0.id == target && $0.onNoMatch == nil && $0.usesPreviews
-      }) else { throw VoiceAgentError.protocolViolation }
     }
     return pack
   }
@@ -695,7 +790,48 @@ final class BorgVRAssistantCore {
   }
   var onStep: ((String, String, Error?) -> Void)?
   private var knownVersion: AssistantEvidenceVersion?
-  private var taskPlan: TaskPlan?
+  private struct Scratchpad {
+    var plan: TaskPlan?
+    var steps = AssistantKnowledge.DecisionGraph.StepMemory()
+    var initialClip: ClipBounds?
+
+    mutating func clearStepMemory() {
+      steps = .init()
+      initialClip = nil
+    }
+  }
+
+  private struct ClipBounds {
+    let minimum: [Double]
+    let maximum: [Double]
+
+    init?(_ state: [String: Any]) {
+      guard let minimum = state["clipMinimum"] as? [Double], minimum.count == 3,
+            let maximum = state["clipMaximum"] as? [Double], maximum.count == 3 else { return nil }
+      self.minimum = minimum
+      self.maximum = maximum
+    }
+
+    func frontCut(side: String, current: Self) -> [String: Any]? {
+      guard let axis = ["X", "Y", "Z"].firstIndex(of: String(side.dropFirst())),
+            side.first == "-" || side.first == "+" else { return nil }
+      let fromMinimum = side.first == "-"
+      let near = fromMinimum ? "minimum" : "maximum"
+      let far = fromMinimum ? "maximum" : "minimum"
+      let originalFar = fromMinimum ? maximum[axis] : minimum[axis]
+      let currentFar = fromMinimum ? current.maximum[axis] : current.minimum[axis]
+      // Use the starting interval, not the shrinking remainder after each attempt.
+      var example = ["minimum": current.minimum, "maximum": current.maximum]
+      example[near]?[axis] = (minimum[axis] + maximum[axis]) / 2
+      example[far]?[axis] = originalFar
+      return [
+        "move": "\(fromMinimum ? "increase" : "decrease") \(near)[\(axis)]",
+        "far_side": "\(currentFar == originalFar ? "keep" : "restore") \(far)[\(axis)] = \(originalFar)",
+        "midpoint_example": example
+      ]
+    }
+  }
+  private var scratchpad = Scratchpad()
   private let receiptOperations: Set<String>
   private var conversationState: AssistantConversationState?
   private var pendingStateUpdates: [[String: Any]] = []
@@ -759,7 +895,7 @@ final class BorgVRAssistantCore {
                           operation: String? = nil, progress: String? = nil, branch: [String]? = nil,
                           choices: [KnowledgeChoice] = []) {
       let graph = workspace.evidenceVersion.opening == nil ? menuGraph : datasetGraph
-      let plan = phase == .intake ? nil : taskPlan
+      let plan = phase == .intake ? nil : scratchpad.plan
       let goal = plan.map { plan in
         let prefix = plan.goals.count > 1 ? "\(plan.completed.count + 1)/\(plan.goals.count)  " : ""
         return prefix + plan.activeGoal
@@ -781,13 +917,14 @@ final class BorgVRAssistantCore {
     let newGoals = items.filter { $0.kind == .task }
     let answer = items.filter { $0.kind == .answer }.map(\.text).joined(separator: "\n")
     let clarification = question.flatMap { question in
-      taskPlan != nil && !answer.isEmpty ? Clarification(question: question, answer: answer) : nil
+      scratchpad.plan != nil && !answer.isEmpty ? Clarification(question: question, answer: answer) : nil
     }
-    if let plan = taskPlan, clarification != nil {
-      taskPlan = TaskPlan(goals: plan.goals + newGoals, completed: plan.completed, attemptedStartImage: plan.attemptedStartImage)
+    if let plan = scratchpad.plan, clarification != nil {
+      scratchpad.plan = TaskPlan(goals: plan.goals + newGoals, completed: plan.completed, attemptedStartImage: plan.attemptedStartImage)
     } else if !newGoals.isEmpty || question == nil {
       resetTask()
-      taskPlan = newGoals.isEmpty ? nil : TaskPlan(goals: newGoals)
+      scratchpad = .init()
+      scratchpad.plan = newGoals.isEmpty ? nil : TaskPlan(goals: newGoals)
       if !newGoals.isEmpty, let previous = conversationState {
         let updated = previous.withoutToolReceipts(operations: receiptOperations)
         if updated != previous {
@@ -807,7 +944,7 @@ final class BorgVRAssistantCore {
     var needsInitialStateUpdate = true
     var matchingPreview: AssistantPreviewTools.Match?
     var queuedScriptDecision: AssistantDecision?
-    let clarificationGoal = taskPlan?.completed.count ?? 0
+    let clarificationGoal = scratchpad.plan?.completed.count ?? 0
     let informationOnly = newGoals.isEmpty && clarification == nil
     while stalled < 3 {
       try Task.checkCancellation()
@@ -818,6 +955,7 @@ final class BorgVRAssistantCore {
         lastOperation = nil
         matchingPreview = nil
         queuedScriptDecision = nil
+        scratchpad.clearStepMemory()
         let openingChanged = version.opening != knownVersion.opening
         leaf = nil; navigationStep = nil; leavingPath = nil; reviewingTransition = false
         scripts.tools.clear(); attachments.removeAll()
@@ -837,7 +975,7 @@ final class BorgVRAssistantCore {
       }
       knownVersion = version
       let state = try applicationState(at: version)
-      if queuedScriptDecision != nil {
+      if queuedScriptDecision != nil || (leaf?.endpoint.kind == .automatic && !automaticAttempted) {
         // Selection is already complete. No model decision needs updated notes before this write.
         deferFindings(state, at: version, onChange: onConversationStateChange)
       } else {
@@ -850,7 +988,7 @@ final class BorgVRAssistantCore {
         let text = question ?? NSLocalizedString(acknowledgement, tableName: "VoiceAgent", comment: "")
         return Outcome(text: text, applied: applied, awaitingAnswer: question != nil)
       }
-      guard let taskPlan else { throw AssistantRunFailure.contextInvalid }
+      guard let taskPlan = scratchpad.plan else { throw AssistantRunFailure.contextInvalid }
       let attached = Set(attachments.map(\.id))
       let features = workspace.features
       let nativeDefinitions = workspace.operations()
@@ -864,10 +1002,7 @@ final class BorgVRAssistantCore {
          mode.alternate.map({ features.modes.contains($0) && native.contains("set_render_mode") }) ?? true {
         catalog.append(Self.orientationToolDefinition(for: mode))
       }
-      let eligibleWorkflows = knowledge.workflows.filter { $0.available(native: native, mode: mode, imagesAllowed: imagesAllowed) }
-      // Only offer the primary workflow until its selector explicitly returns no match.
-      let deferred = Set(eligibleWorkflows.compactMap(\.onNoMatch))
-      let workflows = eligibleWorkflows.filter { !deferred.contains($0.id) || queuedScriptDecision?.operation == $0.id }
+      let workflows = knowledge.workflows.filter { $0.available(native: native, mode: mode, imagesAllowed: imagesAllowed) }
       catalog += workflows.map(\.definition)
       let offer = workflows.contains(where: \.usesPreviews)
         ? scripts.tools.offer(at: version, attached: attached, direct: scripts.direct) : .init()
@@ -878,12 +1013,15 @@ final class BorgVRAssistantCore {
       let recentEvents = decisionEvents(liveRenderAttempt: liveRenderAttempt)
       let supported = Set(catalog.compactMap { $0["name"] as? String })
       let available = supported.subtracting(offer.unavailable)
-      let automatic = Set(catalog.compactMap { definition -> String? in
-        guard let name = definition["name"] as? String, available.contains(name), VoiceAgentPolicy.reads.contains(name),
-              let schema = definition["inputSchema"] as? [String: Any],
-              (try? VoiceAgentPolicy.validate([:], schema: schema)) != nil else { return nil }
-        return name
-      })
+      var automatic: [String: Set<String>] = [:]
+      for node in graph?.nodes ?? [] where node.kind == .automatic {
+        automatic[node.id] = Set((node.operations ?? []).filter { name in
+          guard available.contains(name),
+                let schema = catalog.first(where: { $0["name"] as? String == name })?["inputSchema"] as? [String: Any],
+                let args = try? scratchpad.steps.arguments(for: node, operation: name) else { return false }
+          return (try? VoiceAgentPolicy.validate(args, schema: schema)) != nil
+        })
+      }
       let leaves = graph?.leaves(available: available, pending: offer.unavailable, automatic: automatic) ?? []
       let entries = leaves.filter(\.isEntry)
       let request = taskPlan.activeGoal
@@ -919,6 +1057,7 @@ final class BorgVRAssistantCore {
         }
       }
       var names = graph == nil ? available : leaf?.operations ?? []
+      if leaf?.endpoint.kind == .automatic && automaticAttempted { names.removeAll() }
       let selection = selectionInput(in: graph, events: recentEvents)
       if let selection {
         if selection.values.isEmpty { names.removeAll() }
@@ -927,17 +1066,18 @@ final class BorgVRAssistantCore {
       let definitions = catalog.filter { names.contains($0["name"] as? String ?? "") }
       let allowsNavigation = entries.count > (leaf == nil ? 0 : 1)
       let verifiesVisually = taskPlan.isVisual && available.contains("capture_screenshot")
-      let automaticRead = leaf?.endpoint.kind == .automatic && !automaticAttempted && queuedScriptDecision == nil
-      if automaticRead, let active = leaf, names.contains("capture_screenshot") {
+      let automaticStep = leaf?.endpoint.kind == .automatic && !automaticAttempted && queuedScriptDecision == nil
+      if automaticStep, let active = leaf, names.contains("capture_screenshot") {
         // A graph observation also serves as the start image. Navigation alone does not invalidate a live frame.
-        self.taskPlan?.attemptedStartImage = true
-        if currentRenderAttempt != nil, attached.contains("current_render"), active.nextStepID != nil {
+        scratchpad.plan?.attemptedStartImage = true
+        if active.endpoint.arguments == nil, active.endpoint.argumentsFrom == nil, active.endpoint.transitions == nil,
+           currentRenderAttempt != nil, attached.contains("current_render"), active.nextStepID != nil {
           advanceSequence(active, leaves: leaves, graph: graph)
           continue
         }
       }
-      if verifiesVisually && !taskPlan.attemptedStartImage && !automaticRead {
-        self.taskPlan?.attemptedStartImage = true
+      if verifiesVisually && !taskPlan.attemptedStartImage && !automaticStep {
+        scratchpad.plan?.attemptedStartImage = true
         publishKnowledge(.capturingStart, operation: "capture_screenshot")
         if try await captureControlImage(at: version, stage: "start") { continue }
         guard workspace.evidenceVersion == version else { continue }
@@ -953,7 +1093,7 @@ final class BorgVRAssistantCore {
           (rejectedReply == .unsupportedContentClaim && untriedVisualObservation)))
       let stepRules = knowledge.leafRules(leaf, operations: names, available: available, in: graph,
                                           checkingImage: attached.contains("current_render"))
-      let sentRuleIDs = automaticRead ? [] : Set(stepRules.map(\.id))
+      let sentRuleIDs = automaticStep ? [] : Set(stepRules.map(\.id))
       let system = Self.instructions + (allowsNavigation ? """
 
         If the request needs a different step than those possible here, return kind navigate with text briefly describing the needed step, without operation or arguments. This reopens path selection, not a user question. Do not navigate if the task is already complete.
@@ -1006,6 +1146,12 @@ final class BorgVRAssistantCore {
       if !names.isDisjoint(with: VoiceAgentPolicy.screenshotTransforms) {
         context["current_screenshot_id"] = currentScreenshotID
       }
+      if names.contains("set_clipping"), let bounds = ClipBounds(state) {
+        if scratchpad.initialClip == nil { scratchpad.initialClip = bounds }
+        if let side = recentEvents.last(where: { $0["image_is_current"] as? Bool == true })?["viewer_facing_side"] as? String {
+          context["front_cut"] = scratchpad.initialClip?.frontCut(side: side, current: bounds)
+        }
+      }
       if !unmergedUserInformation.isEmpty { context["unmerged_user_information"] = unmergedUserInformation }
       if !stepRules.isEmpty { context["expert_guidance"] = stepRules.map { ["id": $0.id, "text": $0.text] } }
       if let acceptedOrientation { context["confirmed_orientation"] = acceptedOrientation.context }
@@ -1013,6 +1159,12 @@ final class BorgVRAssistantCore {
       if let activeClarification { context["clarification"] = activeClarification.context }
       if !taskPlan.completed.isEmpty { context["completed_outcomes"] = taskPlan.completedOutcomes }
       if names.contains("inspect.previews") { context["preview_evidence"] = offer.evidence }
+      if queuedScriptDecision == nil, !offer.descriptions.isEmpty,
+         !names.isDisjoint(with: AssistantKnowledge.previewWriteTools) || workflows.contains(where: {
+           $0.usesPreviews && names.contains($0.id)
+         }) {
+        context["preview_descriptions"] = offer.descriptions
+      }
       if let rejectedReply { context["reply_review"] = rejectedReply.rawValue }
       if let leaf { context["step"] = leaf.endpoint.description }
       let encodedContext: String
@@ -1024,16 +1176,15 @@ final class BorgVRAssistantCore {
                                       requiresGoalCheck: liveRenderAttempt != nil && orientation == nil,
                                       orientationImageIDs: orientation?.imageIDs ?? [])
       var decision: AssistantDecision
-      let isScriptOutput = queuedScriptDecision != nil
+      let localDecision = automaticStep || queuedScriptDecision != nil
       let decisionPhase: AssistantKnowledgeActivity.Phase = liveRenderAttempt == nil ? .deciding : .reviewing
       do {
         if let selected = queuedScriptDecision {
           queuedScriptDecision = nil
           decision = selected
-        } else if automaticRead, let name = names.first {
-          // A failed read is handed to the model for recovery, never replayed in a loop.
-          automaticAttempted = true
-          decision = .init(kind: .tool, operation: name, arguments: "{}", text: nil)
+        } else if automaticStep, let step = leaf?.endpoint, let name = names.first {
+          let args = try scratchpad.steps.arguments(for: step, operation: name)
+          decision = .init(kind: .tool, operation: name, arguments: try VoiceAgentPolicy.encoded(args), text: nil)
         } else {
           publishKnowledge(decisionPhase, ruleIDs: sentRuleIDs)
           decision = try await model.decide(input)
@@ -1049,11 +1200,12 @@ final class BorgVRAssistantCore {
       try Task.checkCancellation()
       guard ContinuousClock.now < deadline else { throw VoiceAgentError.timedOut }
       guard workspace.evidenceVersion == version, workspace.features == features else { trace("stale_decision"); continue }
-      if !automaticRead { scripts.tools.provided(offer) }
+      if automaticStep { automaticAttempted = true }
+      if !localDecision { scripts.tools.provided(offer) }
       let finishAsTool = orientation == nil && taskPlan.goals.count == 1 && hasControlImage &&
         decision.operation == AssistantDecision.Kind.finish.rawValue && !names.contains("finish")
-      // A local read has no model verdict. The image is assessed on the next model turn.
-      if let liveRenderAttempt, !automaticRead {
+      // A local decision has no model verdict. The image is assessed on the next model turn.
+      if let liveRenderAttempt, !localDecision {
         let observed = if let orientation { orientationResult(decision.orientationCheck, observation: orientation) }
           else { decision.goalCheck }
         guard let observed, let observedFinding = Self.nonblank(observed.finding, limit: 480) else {
@@ -1132,10 +1284,12 @@ final class BorgVRAssistantCore {
         var plan = taskPlan
         plan.completed.append(String(text.prefix(300)))
         plan.attemptedStartImage = false
-        self.taskPlan = plan
+        scratchpad.plan = plan
         appliedAtRenderBoundary = applied
         lastOperation = nil
         matchingPreview = nil
+        scratchpad.clearStepMemory()
+        scripts.tools.clear()
         Self.log.notice("Assistant subgoal: completed=\(plan.completed.count, privacy: .public) total=\(plan.goals.count, privacy: .public)")
         leaf = nil; reviewingTransition = false
         attemptedObservations.removeAll()
@@ -1254,7 +1408,7 @@ final class BorgVRAssistantCore {
       }
       do {
         if name == "capture_screenshot" {
-          arguments["max_width"] = min(arguments["max_width"] as? Int ?? (automaticRead ? 1024 : 512), 1024)
+          arguments["max_width"] = min(arguments["max_width"] as? Int ?? (automaticStep ? 1024 : 512), 1024)
         }
         if name == "pick_screenshot_positions" || VoiceAgentPolicy.screenshotTransforms.contains(name) {
           guard let currentScreenshotID, (arguments["screenshot_id"] as? String) == currentScreenshotID else {
@@ -1266,6 +1420,8 @@ final class BorgVRAssistantCore {
         }
         if isInvestigation { attemptedObservations.insert(name) }
         let execution: Execution
+        var operationResult: [String: Any] = [:]
+        var scriptOutput: AssistantScriptRuntime.Output?
         let sequenceStep = leaf?.isSequence == true && leaf?.operations.contains(name) == true
         let previousPreviewMatch = matchingPreview
         func reportProgress() {
@@ -1280,13 +1436,14 @@ final class BorgVRAssistantCore {
         } else if let workflow = knowledge.workflows.first(where: { $0.id == name }) {
           reportProgress()
           let selectionRequest = activeClarification.map { "\(request)\nBorgVR asked: \($0.question)\nUser answered: \($0.answer)" } ?? request
-          let fallback = workflow.onNoMatch.flatMap { id in
-            eligibleWorkflows.first { $0.id == id && (graph == nil || leaf?.endpoint.operations?.contains(id) == true) }
+          let result = try await investigate(workflow,
+            channel: arguments["channel"] as? Int ?? 0, at: version, request: selectionRequest,
+            state: state, deadline: deadline) { stage, count in
+            publishKnowledge(stage, ruleIDs: stage == .executing ? sentRuleIDs : [], operation: name, progress: count)
           }
-          queuedScriptDecision = try await investigate(workflow, fallback: fallback, channel: arguments["channel"] as? Int ?? 0,
-            at: version, request: selectionRequest, state: state, deadline: deadline) { stage, count in
-              publishKnowledge(stage, ruleIDs: stage == .executing ? sentRuleIDs : [], operation: name, progress: count)
-            }
+          scriptOutput = result.output
+          queuedScriptDecision = result.output?.decision
+          operationResult = result.report
           execution = .observed
         } else if name == "inspect.previews" {
           let images = try scripts.tools.page(preferred: arguments["ids"] as? [String] ?? [], at: version)
@@ -1294,7 +1451,8 @@ final class BorgVRAssistantCore {
           if !images.isEmpty {
             attachments = images
             let ids = images.map(\.id)
-            recordObservation(name, result: ["presented_ids": ids], imageIDs: ids)
+            operationResult = ["presented_ids": ids]
+            recordObservation(name, result: operationResult, imageIDs: ids)
             reportProgress()
           }
         } else if AssistantKnowledge.previewWriteTools.contains(name) {
@@ -1312,7 +1470,9 @@ final class BorgVRAssistantCore {
           }
         } else {
           reportProgress()
-          execution = try await perform(name, arguments: arguments, at: version, read: isInvestigation, stateBefore: state)
+          execution = try await perform(name, arguments: arguments, at: version, read: isInvestigation, stateBefore: state) {
+            operationResult = $0
+          }
           if execution == .applied { matchingPreview = nil }
         }
         let establishedExistingMatch = name == "apply_preview" && execution == .unchanged &&
@@ -1321,14 +1481,43 @@ final class BorgVRAssistantCore {
         if let selection, name != selection.read, completedStep || execution == .notApplied {
           discardInputs(from: selection.read)
         }
-        if completedStep, let active = leaf {
-          advanceSequence(active, leaves: leaves, graph: graph)
+        var transitioned = false
+        if let active = leaf, active.operations.contains(name), execution.madeProgress || execution == .unchanged {
+          if let graph, graph.usesMemory(for: active.endpoint) {
+            scratchpad.steps.receipts[active.endpoint.id] = .init(operation: name, status: execution.rawValue,
+              arguments: arguments, result: operationResult)
+          }
+          if queuedScriptDecision == nil, let target = scratchpad.steps.next(from: active, leaves: leaves, visual: verifiesVisually) {
+            leaf = target
+            lastOperation = nil
+            transitioned = true
+            traceRoute((graph?.entryPath ?? []) + target.ids, origin: "transition")
+          } else if completedStep {
+            advanceSequence(active, leaves: leaves, graph: graph)
+          }
         }
-        let madeProgress = execution.madeProgress || establishedExistingMatch || completedStep
+        if let output = scriptOutput {
+          if transitioned && leaf?.endpoint.kind == .automatic && queuedScriptDecision == nil {
+            // Intermediate reports stay local; avoid exposing stale preview handles.
+            attachments.removeAll()
+            recordObservation(name, result: ["continued": true], findings: [:])
+          } else {
+            if !output.report.isEmpty {
+              attachments = output.images
+              recordObservation(name, result: output.report, arguments: arguments,
+                                imageIDs: output.images.map(\.id), findings: output.findings)
+            }
+            if let note = output.note { record(name, note) }
+          }
+        }
+        let madeProgress = execution.madeProgress || establishedExistingMatch || completedStep || transitioned
         stalled = madeProgress ? 0 : stalled + 1
         if madeProgress {
           rejectedReply = nil
-          if workspace.evidenceVersion.opening != version.opening { reviewingTransition = true }
+          if workspace.evidenceVersion.opening != version.opening {
+            scratchpad.clearStepMemory()
+            reviewingTransition = true
+          }
         }
         let outcome = switch execution {
           case .unchanged: "unchanged"
@@ -1338,13 +1527,6 @@ final class BorgVRAssistantCore {
           default: "no_progress"
         }
         trace(outcome, operation: name)
-        // Review the script's result before asking for another decision about the same goal.
-        // Ordered sequences control their own observations.
-        if isScriptOutput, verifiesVisually, !sequenceStep, execution == .applied || execution == .unchanged,
-           let knownVersion, workspace.evidenceVersion == knownVersion {
-          publishKnowledge(.capturingResult, operation: "capture_screenshot")
-          _ = try await captureControlImage(at: knownVersion, stage: "script_result")
-        }
       } catch is CancellationError { throw CancellationError() }
       catch {
         trace("operation_failed", operation: name, error: error)
@@ -1640,7 +1822,7 @@ final class BorgVRAssistantCore {
           context["expert_guidance"] = hints.map(\.text)
           if let renderMode, features.modes.contains(renderMode) { context["current_render_mode"] = renderMode.rawValue }
         }
-        if taskPlan?.isVisual == true { context["judge_from_render"] = true }
+        if scratchpad.plan?.isVisual == true { context["judge_from_render"] = true }
         context["clarification"] = clarification?.context
         context["next_step"] = nextStep
         let input = AssistantModelInput(system: """
@@ -1728,7 +1910,7 @@ final class BorgVRAssistantCore {
     }
     appendEvent(event, execution: .observed)
     // Let the updater see findings, not polling, image handles or historical command receipts.
-    guard leaf?.endpoint.kind != .automatic, leaf?.source == nil, VoiceAgentPolicy.pagedReads[name] == nil,
+    guard (leaf?.endpoint.kind != .automatic || findings?.isEmpty == false), leaf?.source == nil, VoiceAgentPolicy.pagedReads[name] == nil,
           ![VoiceAgentPolicy.commandHistoryTool, "capture_screenshot", "wait_until_rendered",
             "get_application_state", "get_transfer_function", "inspect.previews"].contains(name) else { return }
     var update: [String: Any] = ["source": "assistant", "type": "observation", "operation": name]
@@ -1752,7 +1934,7 @@ final class BorgVRAssistantCore {
     if let execution {
       event["attempt_id"] = nextAttemptID
       event["execution"] = execution.rawValue
-      if let taskPlan { event["subgoal"] = taskPlan.activeGoal }
+      if let taskPlan = scratchpad.plan { event["subgoal"] = taskPlan.activeGoal }
       nextAttemptID += 1
     }
     events.append(event)
@@ -1772,12 +1954,15 @@ final class BorgVRAssistantCore {
     return recent.compactMap { event in
       if let id = event["attempt_id"] as? Int, grouped.contains(id) { return nil }
       var item = event
-      if item["subgoal"] as? String == taskPlan?.activeGoal { item.removeValue(forKey: "subgoal") }
+      if item["subgoal"] as? String == scratchpad.plan?.activeGoal { item.removeValue(forKey: "subgoal") }
       if let changes = event["changes"] as? [[String: Any]] {
         let current = event["attempt_id"] as? Int == liveRenderAttempt
         item["image_is_current"] = current
         if !current { item.removeValue(forKey: "image_ids") }
         if event["operation"] as? String == "capture_screenshot" {
+          if current, let result = event["result"] as? [String: Any] {
+            item["viewer_facing_side"] = result["viewer_facing_side"] as? String
+          }
           item.removeValue(forKey: "arguments")
           item.removeValue(forKey: "result")
         }
@@ -1839,13 +2024,14 @@ final class BorgVRAssistantCore {
 
   private func perform(_ name: String, arguments: [String: Any], at version: AssistantEvidenceVersion,
                        read: Bool, preview: AssistantPreviewTools.Write? = nil, stateBefore: [String: Any]? = nil,
-                       preservingPreviews: Bool = false) async throws -> Execution {
+                       preservingPreviews: Bool = false, receive: ([String: Any]) -> Void = { _ in }) async throws -> Execution {
     try Task.checkCancellation()
     try version.validate(workspace.evidenceVersion, stage: "\(name).beforeDispatch")
     commandInFlight = !read
     let result = try await workspace.execute(name, arguments: arguments, at: version)
     if read { try version.validate(workspace.evidenceVersion, stage: "\(name).afterRead") }
     let payload = result["structuredContent"] as? [String: Any]
+    receive(payload ?? [:])
     let notApplied = payload?["not_applied"] as? Bool == true
     let success = result["isError"] as? Bool != true && payload?["ok"] as? Bool != false && !notApplied
     let execution: Execution = if success {
@@ -2032,33 +2218,28 @@ final class BorgVRAssistantCore {
     return try imageForModel(png).data
   }
 
-  private func investigate(_ workflow: AssistantKnowledge.Workflow, fallback: AssistantKnowledge.Workflow?,
+  private func investigate(_ workflow: AssistantKnowledge.Workflow,
                            channel: Int, at version: AssistantEvidenceVersion,
                            request: String, state: [String: Any], deadline: ContinuousClock.Instant,
-                           progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> AssistantDecision? {
-    var decision: AssistantDecision?
+                           progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws
+    -> (output: AssistantScriptRuntime.Output?, report: [String: Any]) {
+    var scriptOutput: AssistantScriptRuntime.Output?
+    var report: [String: Any] = [:]
     for step in workflow.steps {
       switch step.kind {
         case .screenshot:
-          _ = try await perform("capture_screenshot", arguments: ["max_width": step.width ?? 192], at: version, read: true)
+          _ = try await perform("capture_screenshot", arguments: ["max_width": step.width ?? 192], at: version, read: true) {
+            report.merge($0) { _, latest in latest }
+          }
         case .script:
           guard let asset = step.script else { throw VoiceAgentError.protocolViolation }
           let output = try await scripts.run(asset, channel: channel, at: version, request: request,
                                              state: state, deadline: deadline, progress: progress)
-          if !output.report.isEmpty {
-            attachments = output.images
-            recordObservation(workflow.id, result: output.report, arguments: workflow.usesIsovalue ? [:] : ["channel": channel],
-                              imageIDs: output.images.map(\.id), findings: output.findings)
-          }
-          if let note = output.note { record(workflow.id, note) }
-          decision = output.decision
-          if output.noMatch, let fallback {
-            // Re-enter the normal dispatcher so permissions and context are checked again.
-            decision = .init(kind: .tool, operation: fallback.id, arguments: "{}", text: nil)
-          }
+          report.merge(output.report) { _, latest in latest }
+          scriptOutput = output
       }
     }
-    return decision
+    return (scriptOutput, report)
   }
 
   static func imageForModel(_ data: Data, sizes: [Int] = [1024, 768, 512, 256]) throws -> (width: Int, height: Int, data: Data) {

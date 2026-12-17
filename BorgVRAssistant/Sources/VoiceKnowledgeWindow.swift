@@ -89,7 +89,7 @@ public struct VoiceKnowledgeWindow: View {
     }
     KnowledgeEditorView(session: agent.knowledgeEditorSession, activePackage: settings.knowledgeData,
       bundledPackage: VoiceAgentSettings.bundledKnowledge,
-      operations: .init(observations: observations, changes: changes, automaticReads: VoiceAgentPolicy.reads),
+      operations: .init(observations: observations, changes: changes, automatic: VoiceAgentPolicy.automatic),
       activity: activity, status: KnowledgeStatus(workspace: workspace, request: request),
       communication: agent.communication,
       validate: { _ = try AssistantKnowledge.load($0) },

@@ -27,7 +27,7 @@
     },
     {
       "id": "view.clipping", "operations": ["set_clipping"],
-      "text": "If target and occluder overlap in intensity but differ in depth, use reversible clipping. Aim for a cut plane perpendicular to the viewing direction. Bounds follow dataset axes: choose the axis most aligned with the view, identify its viewer-facing end and move only that bound inward in small steps. Keep the far side and other bounds intact. Inspect the exposed layer; back off if you cut past the target. If the axis or side is unclear, establish orientation first."
+      "text": "Clipping retains the volume between minimum and maximum in dataset [X,Y,Z]. To see inside from the current view, remove the near side, not the back. Unless the user specifies otherwise, use front_cut.midpoint_example as the starting set_clipping arguments. Adjust only the component named by front_cut.move for depth. Follow front_cut.far_side in the same call: a cut on the far side opens the back and cannot expose the interior by moving deeper. Preserve unrelated bounds. If the user needs to keep a back-facing cut, navigate to turn the opening toward the viewer (180 degrees around a screen-horizontal or vertical axis if directly opposite), if allowed. If the side is unknown, establish orientation first. Stop once the interior is visible."
     },
     {
       "id": "view.transfer", "operations": ["set_transfer_function_component", "set_transfer_function_2d"],
@@ -72,6 +72,10 @@
     {
       "id": "view.editing", "operations": ["edit_volume"],
       "text": "Edit voxels only when the user requests a change to the volume data, subject to local approval."
+    },
+    {
+      "id": "preview.review", "operations": ["apply_preview", "apply_colored_preview"],
+      "text": "Judge the live result against the request first. If it misses, compare the other preview descriptions. Try another ID only if the evidence supports it. A higher threshold is not automatically better. If none shows the requested structure, report the limitation or choose a different observation; do not keep guessing."
     },
     {
       "id": "intensity.component", "operations": ["inspect.intensity_bands", "inspect.previews", "get_transfer_function", "set_transfer_function_component", "apply_colored_preview", "apply_preview"],
@@ -161,7 +165,7 @@
       {"id": "clipping.adjust", "kind": "apply", "capability": "Adjust the clipping bounds", "description": "If a cut is needed, choose the clipping bounds using the current view and previous results. Finish when the requested region is visible. Navigate if a different method is needed.",
        "operations": ["set_clipping"], "ruleIDs": ["render.verify"]},
       {"id": "visibility.tf", "kind": "method", "capability": "Reveal structures by voxel intensity", "description": "Reveal structures by intensity using the available sweep or direct intensity adjustments.",
-       "ruleIDs": ["choose.iso_first", "view.sweep"], "children": ["tf.observe_bands", "tf.distribution", "tf.read_curve", "preview.apply", "tf.adjust", "visibility.verify"]},
+       "ruleIDs": ["choose.iso_first", "view.sweep"], "children": ["tf.observe_bands", "tf.alternative", "tf.fit", "tf.fitted", "tf.turn", "tf.turned", "preview.inspect", "tf.distribution", "tf.read_curve", "preview.apply", "preview.check", "tf.adjust", "visibility.verify"]},
       {"id": "visibility.tf2d", "kind": "method", "capability": "Adjust color and opacity by intensity and gradient (2D TF)", "description": "Use a 2D transfer function to distinguish structures by both intensity and gradient.",
        "ruleIDs": ["view.transfer"], "children": ["tf.distribution_2d", "tf.adjust_2d", "visibility.verify"]},
       {"id": "visibility.rendering", "kind": "method", "capability": "Adjust rendering controls", "description": "Use rendering controls to adjust the active mode, its parameters or shading.",
@@ -183,11 +187,35 @@
       {"id": "tf.adjust_2d", "kind": "apply", "capability": "Edit a 2D transfer function", "description": "Set a 2D transfer function using geometric primitives in the value/gradient plane.",
        "operations": ["set_transfer_function_2d"], "ruleIDs": ["intensity.distribution_2d"]},
       {"id": "tf.observe_bands", "kind": "observe", "capability": "Find useful intensity ranges by comparing rendered previews", "description": "Run the intensity sweep, compare rendered previews and apply matching settings if a preview fits.",
-       "operations": ["inspect.iso_surfaces", "inspect.intensity_bands", "inspect.previews"]},
+       "operations": ["inspect.iso_surfaces", "inspect.intensity_bands"], "firstAvailable": true,
+       "transitions": [
+         {"operation": "inspect.iso_surfaces", "field": "selection", "equals": "none", "target": "tf.alternative"},
+         {"field": "selection", "equals": "none", "target": "tf.fit"},
+         {"field": "selection", "equals": "none", "target": "tf.turn"}
+       ]},
+      {"id": "tf.alternative", "kind": "automatic", "description": "Compare 1D transfer functions at the same pose.",
+       "operations": ["inspect.intensity_bands"],
+       "transitions": [
+         {"field": "selection", "equals": "none", "target": "tf.fit"},
+         {"field": "selection", "equals": "none", "target": "tf.turn"}
+       ]},
+      {"id": "tf.fit", "kind": "automatic", "description": "Fit the entire volume without rotating.",
+       "operations": ["zoom_to_fit"], "transitions": [{"target": "tf.fitted"}]},
+      {"id": "tf.fitted", "kind": "automatic", "description": "Compare previews of the entire volume.",
+       "operations": ["inspect.intensity_bands", "inspect.iso_surfaces"], "firstAvailable": true, "argumentsFrom": "tf.observe_bands",
+       "transitions": [{"field": "selection", "equals": "none", "target": "tf.turn"}]},
+      {"id": "tf.turn", "kind": "automatic", "description": "Try a perpendicular view.",
+       "operations": ["rotate_view"], "arguments": "{\"axis\":[1,0,0],\"degrees\":90}", "transitions": [{"target": "tf.turned"}]},
+      {"id": "tf.turned", "kind": "automatic", "description": "Compare the last set of previews. If none fits, explain the limitation or choose another approach.",
+       "operations": ["inspect.intensity_bands", "inspect.iso_surfaces"], "firstAvailable": true, "argumentsFrom": "tf.observe_bands"},
+      {"id": "preview.inspect", "kind": "observe", "description": "Examine individual candidate images.", "operations": ["inspect.previews"]},
       {"id": "tf.read_curve", "kind": "observe", "capability": "Inspect a transfer function curve", "description": "Read the current transfer function.",
        "operations": ["get_transfer_function"], "ruleIDs": ["view.transfer", "intensity.component", "view.alpha_threshold"]},
       {"id": "preview.apply", "kind": "apply", "capability": "Apply a selected preview", "description": "Apply the selected preview. Keep a successful result unless the requested goal still requires another action.",
-       "operations": ["apply_colored_preview", "apply_preview"]},
+       "operations": ["apply_colored_preview", "apply_preview"], "ruleIDs": ["preview.review"],
+       "transitions": [{"target": "preview.check", "visualOnly": true}]},
+      {"id": "preview.check", "kind": "automatic", "description": "Check the applied result against the visual request.",
+       "operations": ["capture_screenshot"], "arguments": "{\"max_width\":1024}", "transitions": [{"target": "preview.apply"}]},
       {"id": "tf.adjust", "kind": "apply", "capability": "Edit color and opacity curves (1D TF)", "description": "Edit individual components of the 1D transfer function.",
        "operations": ["set_transfer_function_component"], "ruleIDs": ["view.transfer", "intensity.component", "view.alpha_threshold"]},
       {"id": "visibility.verify", "kind": "verify", "capability": "Check the current rendering against the requested result", "description": "Compare the live result with the goal. Use a mismatch to choose the next justified action or observation.",
@@ -197,14 +225,15 @@
   "workflows": [
     {
       "id": "inspect.iso_surfaces",
+      "modes": ["isovalue"],
       "description": "Sweep the isovalue in the current ISO mode. Compare rendered surfaces and apply the best usable isovalue. No change of mode is needed for a match. If already satisfactory, finish instead.",
-      "onNoMatch": "inspect.intensity_bands",
       "steps": [
         {"kind": "script", "script": "iso-sweep.gsc"}
       ]
     },
     {
       "id": "inspect.intensity_bands",
+      "modes": ["transfer_function", "transfer_function_lighting", "isovalue"],
       "description": "First 1D transfer-function workflow for improving visibility or revealing a requested structure, before editing components. Sweep a temporary RGBA ramp, restore the original curve, then describe candidate images and select a preview and color for the request if one fits. Otherwise return the sweep evidence. If the user stops the sweep, leave the visible curve in place.",
       "steps": [
         {"kind": "script", "script": "intensity-sweep.gsc"}

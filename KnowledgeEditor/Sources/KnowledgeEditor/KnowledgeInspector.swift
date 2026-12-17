@@ -91,7 +91,18 @@ struct KnowledgeInspector: View {
         TokenEditor(title: "Operations", values: nodeValue(node, \.operations), suggestions: suggestions)
       }
       if node.kind == .automatic {
-        Toggle(ke("Skip if unavailable"), isOn: nodeValue(node, \.ifAvailable))
+        if parents.contains(where: { $0.kind == .sequence }) {
+          Toggle(ke("Skip if unavailable"), isOn: nodeValue(node, \.ifAvailable))
+        }
+        optionalChoice("Reuse arguments from", empty: "None", selection: nodeValue(node, \.argumentsFrom),
+                       options: document.relatedSteps(node, earlier: true))
+        multiline("Arguments (JSON)", text: nodeValue(node, \.arguments), height: 66)
+      }
+      if node.kind.acceptsOperations && (node.operations.count > 1 || node.firstAvailable) {
+        Toggle(ke("First available operation"), isOn: nodeValue(node, \.firstAvailable))
+      }
+      if node.kind.isStep {
+        transitions(node)
       }
       if node.kind == .apply && (!node.selection.isEmpty || parents.contains { $0.kind == .sequence }) {
         section("Selection from previous read") {
@@ -290,6 +301,79 @@ struct KnowledgeInspector: View {
     }
   }
 
+  private func optionalChoice(_ title: String, empty: String, selection: Binding<String?>, options: [String]) -> some View {
+    Picker(ke(title), selection: selection) {
+      Text(ke(empty)).tag(String?.none)
+      ForEach(options, id: \.self) { Text(verbatim: $0).tag(Optional($0)) }
+      if let value = selection.wrappedValue, !options.contains(value) {
+        Label(value, systemImage: "exclamationmark.triangle").tag(Optional(value)).disabled(true)
+      }
+    }.pickerStyle(.menu)
+  }
+
+  @ViewBuilder private func transitions(_ node: KnowledgeNode) -> some View {
+    let targets = document.relatedSteps(node, earlier: false)
+    let items = nodeValue(node, \.transitions)
+    if !targets.isEmpty || !node.transitions.isEmpty {
+      section("Transitions") {
+        ForEach(Array(node.transitions.enumerated()), id: \.offset) { index, edge in
+          let entry = Binding<KnowledgeTransition>(get: {
+            items.wrappedValue.indices.contains(index) ? items.wrappedValue[index] : edge
+          }, set: { updated in
+            if items.wrappedValue.indices.contains(index) { items.wrappedValue[index] = updated }
+          })
+          HStack {
+            Text("\(index + 1).").monospacedDigit()
+            linkRow(edge.target, icon: "arrow.turn.down.right") { select(.node(edge.target)) }
+            actionButton("arrow.up", "Move up") { move(items, from: index, to: index - 1) }.disabled(index == 0)
+            actionButton("arrow.down", "Move down") { move(items, from: index, to: index + 1) }
+              .disabled(index + 1 == node.transitions.count)
+            actionButton("minus.circle", "Remove link") {
+              if items.wrappedValue.indices.contains(index) { items.wrappedValue.remove(at: index) }
+            }
+          }
+          transitionFields(entry, node: node, targets: targets)
+          Divider()
+        }
+        Menu {
+          ForEach(targets, id: \.self) { id in
+            Button(id) { items.wrappedValue.append(.init(target: id)) }
+          }
+        } label: { Label(ke("Add transition"), systemImage: "plus") }
+        .disabled(targets.isEmpty || node.transitions.count >= 16)
+      }
+    }
+  }
+
+  private func transitionFields(_ entry: Binding<KnowledgeTransition>, node: KnowledgeNode, targets: [String]) -> some View {
+    let edge = entry.wrappedValue
+    let earlier = document.relatedSteps(node, earlier: true)
+    return VStack(alignment: .leading, spacing: 6) {
+      Picker(ke("Target"), selection: entry.target) {
+        ForEach(targets, id: \.self) { Text(verbatim: $0).tag($0) }
+        if !targets.contains(edge.target) { Text(verbatim: edge.target).tag(edge.target).disabled(true) }
+      }.pickerStyle(.menu)
+      optionalChoice("Result from", empty: "Current step", selection: entry.source, options: earlier)
+      optionalChoice("Operation", empty: "Any operation", selection: entry.operation,
+                     options: document.node(edge.source ?? node.id)?.operations ?? [])
+      Toggle(ke("Visual tasks only"), isOn: Binding(get: { edge.visualOnly == true },
+                                                    set: { entry.wrappedValue.visualOnly = $0 ? true : nil }))
+      Toggle(ke("Compare result"), isOn: Binding(get: { edge.field != nil }, set: { enabled in
+        var item = entry.wrappedValue
+        item.field = enabled ? "$status" : nil
+        item.equals = enabled ? "observed" : nil
+        entry.wrappedValue = item
+      }))
+      if edge.field != nil {
+        HStack {
+          TextField(ke("Result field"), text: Binding(get: { entry.wrappedValue.field ?? "" }, set: { entry.wrappedValue.field = $0 }))
+          Text("=")
+          TextField(ke("Value"), text: Binding(get: { entry.wrappedValue.equals ?? "" }, set: { entry.wrappedValue.equals = $0 }))
+        }.textFieldStyle(.roundedBorder)
+      }
+    }
+  }
+
   private func multiline(_ title: String, text: Binding<String>, height: CGFloat = 120) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(ke(title)).font(.subheadline.weight(.semibold))
@@ -318,7 +402,7 @@ struct KnowledgeInspector: View {
     }
   }
 
-  private func move(_ items: Binding<[String]>, from: Int, to: Int) {
+  private func move<T>(_ items: Binding<[T]>, from: Int, to: Int) {
     guard items.wrappedValue.indices.contains(from), items.wrappedValue.indices.contains(to) else { return }
     items.wrappedValue.swapAt(from, to)
   }
@@ -429,6 +513,10 @@ private struct TokenEditor: View {
         HStack {
           Text(verbatim: value).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
           Spacer(minLength: 4)
+          if values.count > 1 {
+            actionButton("arrow.up", "Move up") { values.swapAt(index, index - 1) }.disabled(index == 0)
+            actionButton("arrow.down", "Move down") { values.swapAt(index, index + 1) }.disabled(index + 1 == values.count)
+          }
           actionButton("minus.circle", "Remove") {
             if values.indices.contains(index) { values.remove(at: index) }
           }

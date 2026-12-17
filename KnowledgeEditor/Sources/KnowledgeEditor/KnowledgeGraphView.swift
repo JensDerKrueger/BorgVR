@@ -18,6 +18,7 @@ struct GraphLayout {
     let from: String
     let to: String
     let lane: Int
+    let priority: Int?
   }
   private(set) var returns: [ReturnEdge] = []
   private(set) var size: CGSize
@@ -126,14 +127,22 @@ struct GraphLayout {
     headers = rows.enumerated().map { ($1.0, CGPoint(x: Self.headerWidth / 2, y: rowY($0))) }
     // Keep back edges outside the hierarchy. Disjoint loops can share the same lane.
     var lanes: [[ClosedRange<CGFloat>]] = []
-    for sequence in order where sequence.kind == .sequence {
-      guard let from = sequence.children.last, let to = sequence.returnTo, from != to,
-            let a = centers[from], let b = centers[to] else { continue }
+    var edges: [(String, String, String, Int?)] = []
+    for method in order where method.kind.isMethod {
+      if let from = method.children.last, let to = method.returnTo { edges.append((method.id, from, to, nil)) }
+      for step in method.children.compactMap(document.node) {
+        for (index, edge) in step.transitions.enumerated() {
+          edges.append((method.id, step.id, edge.target, index + 1))
+        }
+      }
+    }
+    for (owner, from, to, priority) in edges {
+      guard from != to, let a = centers[from], let b = centers[to] else { continue }
       let span = min(a.x, b.x)...max(a.x, b.x)
       let lane = lanes.firstIndex { !$0.contains(where: span.overlaps) } ?? lanes.count
       if lane == lanes.count { lanes.append([]) }
       lanes[lane].append(span)
-      returns.append(ReturnEdge(sequence: sequence.id, from: from, to: to, lane: lane))
+      returns.append(ReturnEdge(sequence: owner, from: from, to: to, lane: lane, priority: priority))
     }
     size = CGSize(width: Self.headerWidth + 2 * Self.padding + Self.nodeSize.width + maxX - minX,
                   height: 2 * Self.padding + Self.nodeSize.height + CGFloat(rows.count - 1) * pitch + CGFloat(lanes.count) * 38)
@@ -202,6 +211,7 @@ struct KnowledgeGraphView: View {
               }
               for parent in document.nodes {
                 for (index, child) in parent.children.enumerated() {
+                  if parent.kind == .method && document.node(child)?.kind == .automatic { continue }
                   guard let begin = layout.centers[parent.id], let end = layout.centers[child] else { continue }
                   let y1 = begin.y + tileSize.height / 2, y2 = end.y - tileSize.height / 2
                   let x1 = layout.portX(at: begin, toward: end, neighbours: parent.children)
@@ -273,22 +283,29 @@ struct KnowledgeGraphView: View {
 
   private func drawReturn(_ edge: GraphLayout.ReturnEdge, layout: GraphLayout, zoom: CGFloat, in context: inout GraphicsContext) {
     guard let a = layout.centers[edge.from], let b = layout.centers[edge.to] else { return }
-    let active = followsRoute(from: edge.sequence, to: edge.to)
+    let active = edge.priority == nil && followsRoute(from: edge.sequence, to: edge.to)
     let picked = selected == edge.sequence || selected == edge.to || selected == edge.from
-    let color = active ? Color.teal : picked ? .accentColor : NodeKind.sequence.tint
+    let color = active ? Color.teal : picked ? .accentColor : edge.priority == nil ? NodeKind.sequence.tint : .orange
     let bottom = a.y + layout.tileSize.height / 2
     let y = bottom + 32 + CGFloat(edge.lane) * 38
     let arrow = min(10, 5 / zoom)
     var path = Path()
-    path.move(to: CGPoint(x: a.x, y: bottom + 3))
-    path.addArc(tangent1End: CGPoint(x: a.x, y: y), tangent2End: CGPoint(x: b.x, y: y), radius: 12)
-    path.addArc(tangent1End: CGPoint(x: b.x, y: y), tangent2End: CGPoint(x: b.x, y: bottom), radius: 12)
-    path.addLine(to: CGPoint(x: b.x, y: bottom + 3))
-    path.move(to: CGPoint(x: b.x - arrow, y: bottom + 3 + arrow * 1.5))
-    path.addLine(to: CGPoint(x: b.x, y: bottom + 3))
-    path.addLine(to: CGPoint(x: b.x + arrow, y: bottom + 3 + arrow * 1.5))
+    let from = a.x + (edge.priority == nil ? 0 : 26)
+    let to = b.x - (edge.priority == nil ? 0 : 26)
+    path.move(to: CGPoint(x: from, y: bottom + 3))
+    path.addArc(tangent1End: CGPoint(x: from, y: y), tangent2End: CGPoint(x: to, y: y), radius: 12)
+    path.addArc(tangent1End: CGPoint(x: to, y: y), tangent2End: CGPoint(x: to, y: bottom), radius: 12)
+    path.addLine(to: CGPoint(x: to, y: bottom + 3))
+    path.move(to: CGPoint(x: to - arrow, y: bottom + 3 + arrow * 1.5))
+    path.addLine(to: CGPoint(x: to, y: bottom + 3))
+    path.addLine(to: CGPoint(x: to + arrow, y: bottom + 3 + arrow * 1.5))
     context.stroke(path, with: .color(color.opacity(active || picked ? 1 : 0.75)),
                    style: StrokeStyle(lineWidth: max(1.5, (active ? 2.5 : 1.3) / zoom), lineCap: .round, lineJoin: .round))
+    if let priority = edge.priority {
+      let point = CGPoint(x: from + 26 * (from < to ? 1 : -1), y: y)
+      context.fill(Path(ellipseIn: CGRect(x: point.x - 11, y: point.y - 11, width: 22, height: 22)), with: .color(color))
+      context.draw(Text("\(priority)").font(.system(size: 13, weight: .bold)).foregroundColor(.white), at: point)
+    }
   }
 
   private func followsRoute(from start: String, to end: String) -> Bool {

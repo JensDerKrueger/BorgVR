@@ -92,10 +92,12 @@ if $model
   set detail "Describe each image in one or two short sentences, even if it is empty or similar to another image. Name visible structures and where fragments occur; distinguish surfaces from internal structures. Do not rank or select a preview or propose edits."
   describe 5 "$series $context $detail"
 
-  set target "If the user names a target, select the preview that most clearly reveals that target, not one where it remains obscured or only a different structure is visible."
-  set quality "For a general request to improve the transfer function or visibility without a specific target, select the most informative preview. Prefer clearly distinguishable, coherent structures with distinct boundaries and internal detail over a uniform mass or scattered fragments. A missing target is not a reason to return null."
+  set target "For a specific target, select a preview only if its description gives positive evidence of that structure. If none does, return null for both preview_id and rgb. Do not substitute unrelated detail or infer a match from intensity alone."
+  set quality "Only for a general request without a named target, select the most informative preview. Prefer coherent structures with distinct boundaries over a uniform mass or scattered fragments."
   set color "Ignore the existing preview color when the request specifies a new color. Use the requested normalized RGB or white [1,1,1] if no color is specified. Use null rgb with a selected ID only for an explicit unchanged copy. Return null for both fields only if no preview fits, no TF change is requested, or applying a preview would overwrite settings the user wants preserved in a partial edit."
-  set choice select "$target $quality $color"
+  set fallback "Set allow_fallback true only when a specific requested structure was not found and the user allows trying other settings and viewpoints. Otherwise set it false."
+  set choice select "$fallback $target $quality $color"
+  emit field selection $choice
   if $choice == colored
     apply_colored_preview
   else

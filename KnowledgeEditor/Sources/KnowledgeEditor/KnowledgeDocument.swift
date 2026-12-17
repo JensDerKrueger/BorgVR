@@ -33,18 +33,18 @@ public struct KnowledgeOperations {
   let observations: Set<String>
   let changes: Set<String>
 
-  let automaticReads: Set<String>
+  let automatic: Set<String>
 
-  public init(observations: Set<String>, changes: Set<String>, automaticReads: Set<String>? = nil) {
+  public init(observations: Set<String>, changes: Set<String>, automatic: Set<String>? = nil) {
     self.observations = observations
     self.changes = changes
-    self.automaticReads = automaticReads?.intersection(observations) ?? observations
+    self.automatic = automatic?.intersection(observations.union(changes)) ?? observations
   }
 
   func allowed(for kind: NodeKind, workflows: Set<String>) -> Set<String> {
     switch kind {
       case .method: observations.union(workflows).union(changes)
-      case .automatic: automaticReads
+      case .automatic: automatic.union(workflows)
       case .observe, .verify: observations.union(workflows)
       case .apply: changes
       default: []
@@ -67,7 +67,7 @@ enum NodeKind: String, CaseIterable {
       case .goal: ke("Goal")
       case .method: ke("Decision")
       case .sequence: ke("Sequence")
-      case .automatic: ke("Automatic read")
+      case .automatic: ke("Automatic operation")
       case .observe: ke("Observe")
       case .apply: ke("Apply step")
       case .verify: ke("Verify")
@@ -90,7 +90,7 @@ enum NodeKind: String, CaseIterable {
       case .noDataset, .datasetOpen: [.goal]
       case .goal: [.method, .sequence]
       case .sequence: [.automatic, .observe, .apply, .verify]
-      case .method: [.observe, .apply, .verify]
+      case .method: [.automatic, .observe, .apply, .verify]
       default: []
     }
   }
@@ -98,6 +98,25 @@ enum NodeKind: String, CaseIterable {
   var isStep: Bool { self == .automatic || self == .observe || self == .apply || self == .verify }
   var acceptsExecutionRules: Bool { self == .root || isWorkspace || isMethod || (isStep && self != .automatic) }
   var acceptsOperations: Bool { self == .method || isStep }
+}
+
+struct KnowledgeTransition: Codable, Equatable {
+  var target: String
+  var source: String?
+  var visualOnly: Bool?
+  var operation: String?
+  var field: String?
+  var equals: String?
+
+  var json: [String: Any] {
+    var fields: [String: Any] = ["target": target]
+    fields["source"] = source
+    fields["operation"] = operation
+    fields["field"] = field
+    fields["equals"] = equals
+    fields["visualOnly"] = visualOnly
+    return fields
+  }
 }
 
 struct KnowledgeNode: Identifiable {
@@ -113,6 +132,10 @@ struct KnowledgeNode: Identifiable {
   var operations: [String] = []
   var selection = ""
   var returnTo: String?
+  var arguments = ""
+  var argumentsFrom: String?
+  var firstAvailable = false
+  var transitions: [KnowledgeTransition] = []
   var ifAvailable = false
   var ruleIDs: [String] = []
   fileprivate var fields: [String: Any] = [:]
@@ -124,6 +147,10 @@ struct KnowledgeNode: Identifiable {
     result["capability"] = capability.isEmpty ? nil : capability
     result["selection"] = selection.isEmpty ? nil : selection
     result["returnTo"] = returnTo
+    result["arguments"] = arguments.isEmpty ? nil : arguments
+    result["argumentsFrom"] = argumentsFrom
+    result["firstAvailable"] = firstAvailable ? true : nil
+    result["transitions"] = transitions.isEmpty ? nil : transitions.map(\.json)
     result["ifAvailable"] = ifAvailable ? true : nil
     result["description"] = description
     for (key, values) in [("children", children), ("operations", operations), ("ruleIDs", ruleIDs)] {
@@ -230,10 +257,14 @@ struct KnowledgeDocument {
           guard let strings = value as? [String] else { throw KnowledgeDocumentError.invalidFile }
           return strings
         }
+        let transitions = try JSONDecoder().decode([KnowledgeTransition].self,
+          from: JSONSerialization.data(withJSONObject: fields["transitions"] ?? [], options: .fragmentsAllowed))
         return try .init(id: id, kind: kind, description: description, capability: fields["capability"] as? String ?? "",
                          children: list("children"),
                          operations: list("operations"),
                          selection: fields["selection"] as? String ?? "", returnTo: fields["returnTo"] as? String,
+                         arguments: fields["arguments"] as? String ?? "", argumentsFrom: fields["argumentsFrom"] as? String,
+                         firstAvailable: fields["firstAvailable"] as? Bool ?? false, transitions: transitions,
                          ifAvailable: fields["ifAvailable"] as? Bool ?? false, ruleIDs: list("ruleIDs"), fields: fields)
       }
     } else {
@@ -281,11 +312,27 @@ struct KnowledgeDocument {
     guard parent.kind != .sequence, !parent.kind.isStep else { return [] }
     var options = parent.children.compactMap(node)
     if parent.kind == .root && options.contains(where: { $0.kind.isWorkspace }) { return [] }
+    if parent.kind == .method { options.removeAll { $0.kind == .automatic } }
     if parent.kind == .method && !parent.operations.isEmpty { options.insert(parent, at: 0) }
     return options.map { option in
-      let children = parent.kind == .method ? [] : option.children.compactMap(node)
+      let children = parent.kind == .method ? [] : option.children.compactMap(node).filter { option.kind != .method || $0.kind != .automatic }
       return KnowledgeChoice(id: option.id, description: option.description,
         children: children.map { $0.capability.isEmpty ? $0.description : $0.capability })
+    }
+  }
+
+  func relatedSteps(_ step: KnowledgeNode, earlier: Bool) -> [String] {
+    let owners = parents(of: step.id)
+    guard let first = owners.first else { return [] }
+    return first.children.filter { id in
+      guard earlier || node(id)?.selection.isEmpty == true else { return false }
+      return owners.allSatisfy { owner in
+        guard let a = owner.children.firstIndex(of: step.id), let b = owner.children.firstIndex(of: id) else { return false }
+        if earlier { return b < a }
+        if b < a { return owner.kind == .method && node(id)?.kind != .automatic }
+        guard b > a else { return false }
+        return owner.returnTo == nil || !owner.children[(a + 1)..<b].contains { node($0)?.kind == .apply }
+      }
     }
   }
 
@@ -353,6 +400,11 @@ struct KnowledgeDocument {
     nodes[index].id = id
     if rootID == old { rootID = id }
     for index in nodes.indices {
+      if nodes[index].argumentsFrom == old { nodes[index].argumentsFrom = id }
+      for i in nodes[index].transitions.indices {
+        if nodes[index].transitions[i].target == old { nodes[index].transitions[i].target = id }
+        if nodes[index].transitions[i].source == old { nodes[index].transitions[i].source = id }
+      }
       if nodes[index].returnTo == old { nodes[index].returnTo = id }
       nodes[index].children = nodes[index].children.map { $0 == old ? id : $0 }
     }
@@ -361,7 +413,11 @@ struct KnowledgeDocument {
   mutating func removeNode(_ id: String) {
     guard id != rootID else { return }
     nodes.removeAll { $0.id == id }
-    for index in nodes.indices { nodes[index].children.removeAll { $0 == id } }
+    for index in nodes.indices {
+      nodes[index].children.removeAll { $0 == id }
+      nodes[index].transitions.removeAll { $0.target == id || $0.source == id }
+      if nodes[index].argumentsFrom == id { nodes[index].argumentsFrom = nil }
+    }
   }
 
   mutating func link(_ child: String, to parent: String) throws {
@@ -429,14 +485,37 @@ struct KnowledgeDocument {
       if let target = value.returnTo, !returnTargets(for: value).contains(target) {
         add("Return to an earlier step that includes a change in the loop and does not skip a required read.")
       }
-      if (value.ifAvailable && value.kind != .automatic) || (value.kind == .automatic && value.operations.count != 1) {
-        add("Select one read operation that accepts empty arguments.")
+      if (value.ifAvailable && value.kind != .automatic) ||
+          (value.kind == .automatic && value.operations.count != 1 && !value.firstAvailable) {
+        add("Select one operation or use the first available operation.")
       }
+      if !value.arguments.isEmpty && (value.kind != .automatic || value.arguments.utf8.count > 4096 ||
+          !((try? JSONSerialization.jsonObject(with: Data(value.arguments.utf8))) is [String: Any])) {
+        add("Arguments must be a JSON object of at most 4096 bytes.")
+      }
+      let earlier = relatedSteps(value, earlier: true)
+      let targets = relatedSteps(value, earlier: false)
+      if let source = value.argumentsFrom, value.kind != .automatic || !earlier.contains(source) {
+        add("Choose an earlier step as the source.")
+      }
+      if value.kind == .automatic && parents(of: value.id).contains(where: { owner in
+        owner.kind == .method && !owner.children.contains { id in
+          node(id)?.transitions.contains { $0.target == value.id } == true
+        }
+      }) { add("Connect an incoming transition to this automatic operation.") }
+      if value.transitions.count > 16 || value.transitions.contains(where: { edge in
+        !targets.contains(edge.target) || (edge.source.map { !earlier.contains($0) } ?? false) ||
+        (edge.operation.map { !(node(edge.source ?? value.id)?.operations.contains($0) ?? false) } ?? false) ||
+        (edge.field == nil) != (edge.equals == nil) || edge.field?.isEmpty == true ||
+        (edge.field?.utf8.count ?? 0) > 128 || (edge.equals?.utf8.count ?? 0) > 256
+      }) { add("Check transition conditions, sources and targets (maximum 16).") }
       if !value.selection.isEmpty {
         let validSource = parents(of: value.id).allSatisfy { parent in
           guard parent.kind == .sequence, let i = parent.children.firstIndex(of: value.id), i > 0 else { return false }
           guard let source = node(parent.children[i - 1]) else { return false }
-          return source.kind == .automatic && !source.ifAvailable
+          guard source.kind == .automatic, !source.ifAvailable, source.operations.count == 1,
+                let read = source.operations.first, !workflowIDs.contains(read) else { return false }
+          return known?.observations.contains(read) ?? true
         }
         if value.kind != .apply || value.operations.count != 1 || !validSource ||
            value.selection.range(of: #"\A[a-zA-Z_]\w{0,63}\.[a-zA-Z_]\w{0,63}\z"#, options: .regularExpression) == nil {

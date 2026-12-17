@@ -458,6 +458,15 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
       }
     }
     let result = try await callMCP(name, arguments, validateContext: validateContext)
+    if name == "capture_screenshot", var content = result["structuredContent"] as? [String: Any],
+       let rawID = content["screenshotId"] as? String, let id = UUID(uuidString: rawID),
+       let positions = service.screenshotPositions(id: id),
+       let side = viewerFacingSide(clipToVolume: positions.clipToVolume) {
+      content["viewer_facing_side"] = side
+      var annotated = result
+      annotated["structuredContent"] = content
+      return annotated
+    }
     if name == "upsert_measurement", let content = result["structuredContent"] as? [String: Any],
        let rawID = content["id"] as? String, let id = UUID(uuidString: rawID),
        let state = service.listMeasurements().first(where: { $0.id == id }) {
@@ -988,6 +997,25 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     }
     if scope != "markers" { data.append(try encoder.encode(service.listMeasurements())) }
     return Data(SHA256.hash(data: data))
+  }
+
+  private func viewerFacingSide(clipToVolume: simd_float4x4) -> String? {
+    let state = service.applicationState()
+    let scale = state.transform.scale
+    guard let extent = state.dataset?.physicalExtentMeters, extent.count == 3, scale.count == 3 else { return nil }
+    // The inverse projection maps homogeneous clip Z to the eye in volume
+    // coordinates, or a direction toward the eye for parallel reverse-Z.
+    let eye = clipToVolume.columns.2
+    var direction = SIMD3(eye.x, eye.y, eye.z)
+    if eye.w != 0 { direction = direction / eye.w - SIMD3(repeating: 0.5) }
+    for i in 0..<3 {
+      direction[i] *= extent[i] * abs(scale[i])
+      guard direction[i].isFinite else { return nil }
+    }
+    guard let axis = (0..<3).max(by: { abs(direction[$0]) < abs(direction[$1]) }),
+          direction[axis] != 0 else { return nil }
+    let label = ["X", "Y", "Z"][axis]
+    return direction[axis] > 0 ? "+\(label)" : "-\(label)"
   }
 
   private var measurementExtent: SIMD3<Float>? {

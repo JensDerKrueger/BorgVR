@@ -17,10 +17,12 @@ struct AssistantPreviewDescriptionContext {
 struct AssistantPreviewSelection: Decodable {
   let previewID: String?
   let rgb: [Double]?
+  var allowFallback: Bool = false
 
   private enum CodingKeys: String, CodingKey {
     case previewID = "preview_id"
     case rgb
+    case allowFallback = "allow_fallback"
   }
 }
 
@@ -176,22 +178,28 @@ final class AssistantPreviewTools {
   private(set) var candidates: [Candidate] = []
   private var previewVersion: AssistantEvidenceVersion?
   private var deliveredPreviews: Set<String> = []
+  private var descriptions: [AssistantPreviewDescription] = []
 
   func publish(_ items: [Candidate], at version: AssistantEvidenceVersion, direct: Bool)
     -> [(id: String, png: Data)] {
     candidates = items
     previewVersion = version
     deliveredPreviews.removeAll()
+    descriptions.removeAll()
     return direct ? items.prefix(Self.previewPageSize).map { ($0.id, $0.png) } : []
   }
 
-  func provided(_ id: String) { deliveredPreviews.insert(id) }
+  func described(_ inspected: [AssistantPreviewDescription]) {
+    descriptions = inspected
+    deliveredPreviews.formUnion(inspected.map(\.id))
+  }
   func provided(_ offer: Offer) { deliveredPreviews.formUnion(offer.attached) }
 
   struct Offer {
     var tools: [[String: Any]] = []
     var unavailable: Set<String> = []
     var evidence: [String: Any]?
+    var descriptions: [[String: String]] = []
     var attached: Set<String> = []
   }
 
@@ -199,10 +207,13 @@ final class AssistantPreviewTools {
     let eligible = previewVersion == version ? Set(candidates.map(\.id)) : []
     let delivered = deliveredPreviews.intersection(eligible)
     let visible = eligible.intersection(attached)
-    // A report may list more IDs than the script selected or the model actually saw.
+    // A report alone is not evidence. Accept images seen directly or by the description pass.
     let writable = delivered.union(visible).sorted()
     let tintable = candidates.filter { $0.setting.supportsTint && writable.contains($0.id) }.map(\.id)
     var offer = Offer(tools: Self.applyPreviewTools(ids: writable, tintable: tintable), attached: visible)
+    offer.descriptions = descriptions.filter { delivered.contains($0.id) }.map {
+      ["id": $0.id, "description": $0.description]
+    }
     if tintable.isEmpty { offer.unavailable.insert(AssistantKnowledge.coloredPreviewTool) }
     if direct {
       let unseen = remainingPreviews(at: version, excluding: attached)
@@ -222,6 +233,7 @@ final class AssistantPreviewTools {
   func clear() {
     candidates.removeAll()
     deliveredPreviews.removeAll()
+    descriptions.removeAll()
     previewVersion = nil
   }
 

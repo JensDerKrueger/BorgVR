@@ -76,11 +76,13 @@ if $model
   set series "These are views of the same volume at the same pose and scale, in order of increasing isovalue. Compare the same regions across images. Higher thresholds exclude lower values and may fragment surfaces."
   set detail "Describe visible structures and their location, occlusion and surface continuity in one or two short sentences per image. Identify empty images or sparse fragments. Do not rank, select or infer identity from intensity alone."
   describe 5 "$series $detail"
-  set target "Select the ISO preview that most clearly shows the requested structure. Prefer coherent surfaces over gaps and fragments. A recognizable target suffices; do not require isolation. Without a specific target choose the most informative coherent view."
-  set choice select "$target Return null preview_id only if no view is usable for the request. Always return null rgb: ISO has no color ramp."
-  if $choice == none
-    emit note "No usable ISO preview was selected. The original isovalue is restored."
-  else
+  set target "For a specific target select an ISO preview only if the description supports recognizing that structure. Otherwise return null for preview_id and rgb. Do not require isolation. Without a specific target choose the most informative coherent view."
+  set fallback "Set allow_fallback true only when a specific requested structure was not found and the user allows trying other settings and viewpoints. Otherwise set it false."
+  set choice select "$fallback $target Return null preview_id only if no view is usable for the request. Always return null rgb: ISO has no color ramp."
+  emit field selection $choice
+  if $choice == original
     apply_preview
+  else
+    emit note "No usable ISO preview was selected. The original isovalue is restored."
   endif
 endif

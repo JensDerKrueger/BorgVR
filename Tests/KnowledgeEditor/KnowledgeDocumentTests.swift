@@ -211,13 +211,56 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertEqual(saved.issues(operations: tools), [])
     XCTAssertEqual(saved.node("ordered")?.children, ["read", "choose"])
     XCTAssertEqual(saved.node("choose")?.selection, "rows.axis")
-    XCTAssertThrowsError(try saved.link("read", to: "left"))
+    var dangling = saved
+    try dangling.link("read", to: "left")
+    XCTAssertFalse(dangling.issues(operations: tools).isEmpty) // A method needs an incoming transition.
     let ordered = try XCTUnwrap(saved.nodes.firstIndex { $0.id == "ordered" })
     saved.nodes[ordered].children.reverse()
     XCTAssertFalse(saved.issues(operations: tools).isEmpty)
     saved.nodes[ordered].children.reverse()
     saved.nodes[fetch].operations = ["rotate"]
     XCTAssertFalse(saved.issues(operations: tools).isEmpty)
+  }
+
+  func testConditionalStepsPreservePriorityAndScratchpadReferences() throws {
+    var doc = try KnowledgeDocument(data: fixture)
+    let tools = KnowledgeOperations(observations: ["list"], changes: ["rotate"], automatic: ["list", "rotate"])
+    for id in ["start", "rotate", "repeat"] {
+      try doc.addNode(id: id, kind: id == "start" ? .observe : .automatic, parent: "left")
+      let i = try XCTUnwrap(doc.nodes.firstIndex { $0.id == id })
+      doc.nodes[i].description = id
+      doc.nodes[i].operations = [id == "rotate" ? "rotate" : "list"]
+    }
+    let start = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "start" })
+    let rotate = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "rotate" })
+    let last = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "repeat" })
+    doc.nodes[start].transitions = [.init(target: "rotate", field: "count", equals: "0"), .init(target: "repeat")]
+    doc.nodes[rotate].arguments = #"{"axis":[1,0,0],"degrees":90}"#
+    doc.nodes[rotate].transitions = [.init(target: "repeat", source: "start", operation: "list")]
+    doc.nodes[last].argumentsFrom = "start"
+    doc.nodes[last].firstAvailable = true
+    doc.nodes[last].operations.append("inspect.example")
+    try doc.renameNode("start", to: "source")
+    try doc.renameNode("repeat", to: "next")
+    var saved = try KnowledgeDocument(data: doc.data())
+    XCTAssertEqual(saved.issues(operations: tools), [])
+    XCTAssertEqual(saved.node("next")?.argumentsFrom, "source")
+    XCTAssertEqual(saved.node("rotate")?.transitions.first?.source, "source")
+    XCTAssertEqual(saved.node("rotate")?.arguments, doc.nodes[rotate].arguments)
+    XCTAssertEqual(saved.node("source")?.transitions.map(\.target), ["rotate", "next"])
+    XCTAssertEqual(GraphLayout(document: saved).returns.compactMap(\.priority), [1, 2, 1])
+    XCTAssertFalse(saved.configuredChoices(at: try XCTUnwrap(saved.node("left"))).contains { $0.id == "rotate" })
+    saved.nodes[last].transitions = [.init(target: "source", visualOnly: true)]
+    XCTAssertEqual(saved.issues(operations: tools), [])
+    XCTAssertTrue(try KnowledgeDocument(data: saved.data()).node("next")?.transitions.first?.visualOnly == true)
+    saved.nodes[last].transitions = [.init(target: "rotate")]
+    XCTAssertFalse(saved.issues(operations: tools).isEmpty)
+    saved.nodes[last].transitions = []
+    saved.nodes[rotate].arguments = "[]"
+    XCTAssertFalse(saved.issues(operations: tools).isEmpty)
+    saved.removeNode("source")
+    XCTAssertNil(saved.node("next")?.argumentsFrom)
+    XCTAssertEqual(saved.node("rotate")?.transitions, [])
   }
 
   func testSequenceReturnEdgeTracksEditsAndRequiresAChange() throws {

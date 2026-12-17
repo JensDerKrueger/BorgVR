@@ -136,7 +136,7 @@ extension AssistantKnowledge {
   struct Workflow: Decodable {
     let id: String
     let description: String
-    let onNoMatch: String?
+    let modes: [String]?
     var steps: [Step]
 
     var usesIsovalue: Bool { steps.contains { $0.script?.usesIsovalue == true } }
@@ -145,9 +145,7 @@ extension AssistantKnowledge {
 
     func available(native: Set<String>, mode: VoiceAgentFeatures.Mode?, imagesAllowed: Bool) -> Bool {
       if usesImages && !imagesAllowed { return false }
-      if usesIsovalue && mode != .iso { return false }
-      if usesPreviews && !usesIsovalue && mode == .iso && !native.contains("set_render_mode") { return false }
-      if usesPreviews && (mode == .unlit2D || mode == .lit2D) { return false }
+      if let modes, !modes.contains(mode?.rawValue ?? "") { return false }
       return steps.allSatisfy { $0.requiredTools.isSubset(of: native) }
     }
 
@@ -181,7 +179,6 @@ final class AssistantScriptRuntime {
     var images: [(id: String, png: Data)] = []
     var note: String?
     var decision: AssistantDecision?
-    var noMatch = false
   }
 
   init(workspace: any AssistantWorkspace, model: any AssistantDecisionModel) {
@@ -207,7 +204,7 @@ final class AssistantScriptRuntime {
           note = key
           return .success
         }
-        guard !published else { return .invalidArguments }
+        guard !published || kind == "field" else { return .invalidArguments }
         func validKey(_ name: String) -> Bool {
           !name.isEmpty && name.utf8.count <= 64 && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
         }
@@ -525,8 +522,7 @@ final class AssistantScriptRuntime {
                                              descriptions: descriptions, check: check)
         selection = result
         guard result.previewID != nil else {
-          output.noMatch = true
-          return "none"
+          return result.allowFallback ? "none" : "stop"
         }
         return result.rgb == nil ? "original" : "colored"
       })
@@ -558,8 +554,9 @@ final class AssistantScriptRuntime {
         }
       }
       guard report.published else { throw VoiceAgentError.commandFailed }
+      output.report.merge(report.fields) { original, _ in original }
       output.note = report.note
-      if output.decision != nil, let id = selection?.previewID { tools.provided(id) }
+      if let descriptions { tools.described(descriptions) }
       return output
     } catch {
       // Keep the frame on Stop or takeover. Otherwise restore the original settings.

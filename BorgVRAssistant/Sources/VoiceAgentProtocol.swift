@@ -246,6 +246,9 @@ public enum VoiceAgentPolicy {
                                     "wait_until_rendered", "capture_screenshot", "pick_screenshot_positions", "list_objects", "list_measurements",
                                     "get_volume_edit_state", "wait_volume_edits", "get_command_history", "get_import_status"]
 
+  // Package-defined automatic steps may read or adjust the view, never edit stored data.
+  static let automatic = reads.union(["zoom_to_fit", "rotate_view", "set_transform"])
+
   public static let maximumVolumeEditSamples = 256
   static let applicationTools: Set<String> = conversionTools.union([
     "get_application_state", "search_datasets", "open_dataset", "get_command_history", "get_import_status", "cancel_import",
