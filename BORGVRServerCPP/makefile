@@ -101,8 +101,8 @@ run: all
 	./$(BUILD_DIR)/$(TARGET) $(ARGS)
 
 test:
-	sh ../Scripts/test-auth-crypto.sh
-	sh ../Scripts/test-cpp-server-security.sh
+	sh ../Tests/Runner/test-auth-crypto.sh
+	sh ../Tests/Runner/test-cpp-server-security.sh
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -10,7 +10,7 @@ The library compiles [Sources](Sources) and the [knowledge editor](../KnowledgeE
 
 The same flag controls the macOS audio-input entitlement and microphone and speech recognition usage descriptions. The build phase runs `Scripts/build-info-strings.sh` to generate the input plist from each viewer's Info.plist and the German localization from `AppSupport/de.lproj/InfoPlist.strings`. Disabled builds omit the voice keys entirely. Keep unrelated permissions in the templates.
 
-Set `BORGVR_ASSISTANT_FLAG=BORGVR_DISABLE_ASSISTANT` to exercise the disabled build in Debug, or pass `BORGVR_ASSISTANT_FLAG=` to include the assistant in a local Release build. Use this build setting rather than adding a Swift compiler flag alone: it also controls linking, resources and permissions. The knowledge editor can still be tested independently with `swift test --package-path KnowledgeEditor`.
+Set `BORGVR_ASSISTANT_FLAG=BORGVR_DISABLE_ASSISTANT` to exercise the disabled build in Debug, or pass `BORGVR_ASSISTANT_FLAG=` to include the assistant in a local Release build. Use this build setting rather than adding a Swift compiler flag alone: it also controls linking, resources and permissions. The knowledge editor can still be tested independently with `swift test --package-path Tests --filter KnowledgeEditorTests`.
 
 ## Authority and decision loop
 

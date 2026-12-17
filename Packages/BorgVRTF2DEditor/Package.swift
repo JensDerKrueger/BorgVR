@@ -11,8 +11,7 @@ let package = Package(
   targets: [
     .target(name: "BorgVRTF2DRaster"),
     .target(name: "BorgVRTF2D", dependencies: ["BorgVRTF2DRaster"]),
-    .target(name: "BorgVRTF2DEditor", dependencies: ["BorgVRTF2D", "BorgVRTF1DEditor"]),
-    .testTarget(name: "BorgVRTF2DTests", dependencies: ["BorgVRTF2D", "BorgVRTF2DEditor"])
+    .target(name: "BorgVRTF2DEditor", dependencies: ["BorgVRTF2D", "BorgVRTF1DEditor"])
   ]
 )
 

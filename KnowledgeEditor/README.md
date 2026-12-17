@@ -14,5 +14,5 @@ steps, and rules used by a run. The editor highlights this only when displaying
 that exact package, never over a draft. Package workflows and unrecognized JSON
 fields are preserved when editing graph nodes and rules.
 
-Run the independent tests with `swift test --package-path KnowledgeEditor`
+Run the independent tests with `swift test --package-path Tests --filter KnowledgeEditorTests`
 from the repository root.

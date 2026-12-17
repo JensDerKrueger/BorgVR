@@ -7,8 +7,7 @@ let package = Package(
   platforms: [.macOS(.v14), .iOS(.v17), .visionOS(.v1)],
   products: [.library(name: "KnowledgeEditor", targets: ["KnowledgeEditor"])],
   targets: [
-    .target(name: "KnowledgeEditor", resources: [.process("Resources")]),
-    .testTarget(name: "KnowledgeEditorTests", dependencies: ["KnowledgeEditor"]),
+    .target(name: "KnowledgeEditor", resources: [.process("Resources")])
   ]
 )
 

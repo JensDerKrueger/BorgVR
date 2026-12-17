@@ -340,9 +340,9 @@ Older v5-only clients and servers need updating before they can open v6 files.
   replay device's credentials, never embed them in GSC.
 - New settings must be classified in `BorgVRSettingsStore.recordingKeys` or
   `localOnlyRecordingKeys`. Use session bindings/commands for new controls and add a
-  roundtrip scenario. Run `Scripts/test-mcp-visualization.sh <macOS Debug products>` for
+  roundtrip scenario. Run `Tests/Runner/test-mcp-visualization.sh <macOS Debug products>` for
   the binding/policy checks and actual UI-command recording -> GSC -> state/file tests,
-  plus `Scripts/test-settings-archive.sh` for the archive/privacy contract.
+  plus `Tests/Runner/test-settings-archive.sh` for the archive/privacy contract.
 
 ### MCP automation
 
@@ -495,6 +495,7 @@ TerminalConverterApp/   Swift command-line converter
 web/                    WebGPU browser frontend
 html/                   User guide, macOS Help, support and privacy pages
 Scripts/                Example macOS scripting files and command definitions
+Tests/                  Test suites, runner, fixtures and experiments
 TransferFunctions/      Bundled transfer-function presets
 ```
 
@@ -537,8 +538,13 @@ manual and offline web tests from a macOS terminal with Xcode selected. Install 
 and `zstd` and make sure Perl and the Metal toolchain are available:
 
 ```sh
-Scripts/run-test-suite.sh
+Tests/run.sh
 ```
+
+The runner discovers shell tests in `Tests/Runner/`. The shared Swift package in
+`Tests/` runs the Knowledge Editor and both transfer function editor suites together.
+Run only those with `swift test --package-path Tests`, or use `--filter KnowledgeEditorTests`
+to select a single suite.
 
 For the full suite, install the iOS and visionOS simulator SDKs and runtimes,
 Microsoft Edge, Playwright and pngjs. Run in an interactive macOS session with an Apple GPU. The
@@ -549,7 +555,7 @@ or pngjs is not already resolvable from `Tests/`, install both outside the check
 ```sh
 npm install --prefix "$HOME/.local/share/borgvr-tests" playwright pngjs
 export NODE_PATH="$HOME/.local/share/borgvr-tests/node_modules"
-Scripts/run-test-suite.sh --full
+Tests/run.sh --full
 ```
 
 The full run adds all six Xcode builds, app and MCP integration, CLI conversion (including the
@@ -558,7 +564,7 @@ Xcode's build settings. `--apple` runs only the builds and server auto-import; `
 runs only the iOS tests. The full run uses temporary iPhone and Apple Vision Pro simulators
 and deletes only those test devices afterwards.
 
-Run `Scripts/measure-tf-compositing-precision.sh` separately to compare compositing precision.
+Run `Tests/Experiments/measure-tf-compositing-precision.sh` separately to compare compositing precision.
 This experiment is not part of the test suite, even with `--full`.
 
 The summary counts groups, not individual assertions. A missing prerequisite (exit 77)
@@ -744,7 +750,7 @@ the optional whole-file UVF checksum is not verified.
 TerminalConverterApp V scan.uvf scan.data "Scan from ImageVis3D" 32 2
 ```
 
-`Scripts/test-uvf.sh` tests reconstruction, overlap removal, byte order, color, sample
+`Tests/Runner/test-uvf.sh` tests reconstruction, overlap removal, byte order, color, sample
 conversion, malformed input, and cancellation. Optional arguments are pairs of UVF files
 and reference NRRD exports from the original ImageVis3D converter for byte-exact comparisons.
 
@@ -761,7 +767,7 @@ TerminalConverterApp F Olive.vff Olive.data "Olive" 32 2
 ```
 
 VFF is available in all GUI importers, scripts and the servers' automatic/guided importer.
-`Scripts/test-vff.sh` covers malformed headers, exact sample conversion, units and cancellation;
+`Tests/Runner/test-vff.sh` covers malformed headers, exact sample conversion, units and cancellation;
 optional VFF file arguments verify every decoded sample against the original bytes.
 
 Zarr import uses the same isolated `VolumeFileParser` interface as QVIS and NRRD. It reads
@@ -797,8 +803,8 @@ conversion service, quantizer, and bricking pipeline are shared directly in `Imp
 The format-independent rigid registration lives in `Importers/Registration`; DICOM JPEG
 decoding and dictionary resources stay with the DICOM reader.
 
-`Scripts/test-zarr.sh` covers layouts, boundaries, shards, ZIP64, endian conversion, fill values,
-and cancellation. `Scripts/test-zstandard.sh` tests a fixed reference frame and, when the `zstd`
+`Tests/Runner/test-zarr.sh` covers layouts, boundaries, shards, ZIP64, endian conversion, fill values,
+and cancellation. `Tests/Runner/test-zstandard.sh` tests a fixed reference frame and, when the `zstd`
 command is installed, additional reference-compressor comparisons and malformed input.
 
 ### Swift dataset server
