@@ -332,6 +332,35 @@
         }
       }
     },
+    "Computing value/gradient histogram": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computing value/gradient histogram"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Histogramm für Werte und Gradienten wird berechnet"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calculando el histograma de valores y gradientes"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calcul de l’histogramme des valeurs et des gradients"
+          }
+        }
+      }
+    },
     "Bricking level into %d x %d x %d bricks. Total: %d": {
       "extractionState": "manual",
       "localizations": {

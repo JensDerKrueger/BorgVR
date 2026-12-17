@@ -63,8 +63,11 @@ async function run() {
     Buffer.from([0,1,2,3,4,5,6,7]) ]));
   fs.mkdirSync(path.join(input, 'dicom-series'));
   fs.writeFileSync(path.join(input, 'dicom-series', 'slice.dcm'), dicom());
-  fs.writeFileSync(path.join(input, 'dicom-series', 'unrelated.txt'), 'must remain');
+  fs.writeFileSync(path.join(input, 'dicom-series', 'unrelated.txt'), 'ignored by DICOM reader');
   fs.writeFileSync(path.join(input, 'invalid.txt'), 'not a volume');
+  const broken = path.join(input, 'broken-series');
+  fs.mkdirSync(broken);
+  fs.writeFileSync(path.join(broken, 'bad.dcm'), 'incomplete');
   const webPort = await port();
   let nativePort = await port();
   while (nativePort === webPort) nativePort = await port();
@@ -95,9 +98,12 @@ async function run() {
     assert.ok(!fs.existsSync(path.join(input, 'dicom-series')));
     assert.ok(!fs.existsSync(path.join(input, 'invalid.txt')));
     const audit = fs.readFileSync(path.join(input, 'log.txt'), 'utf8');
+    assert.equal(fs.readFileSync(path.join(broken, 'bad.dcm'), 'utf8'), 'incomplete');
+    assert.ok(!fs.existsSync(path.join(output, 'broken-series.data')));
+    assert.ok(audit.includes('[FAILED] broken-series'));
     assert.equal((audit.match(/\[SUCCESS\]/g) || []).length, 2);
     assert.ok(audit.includes('[FAILED] invalid.txt'));
-    console.log('CLI auto-import: NRRD, DICOM, live catalog, cleanup, and log.txt passed');
+    console.log('CLI auto-import: NRRD, DICOM, failed directory retention, live catalog, cleanup, and log.txt passed');
   } finally {
     server.stdin.end('q\n');
     await exited;

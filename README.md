@@ -828,12 +828,14 @@ TerminalServerApp --directory /srv/borgvr --auto-import /srv/borgvr-inbox \
 ```
 
 The importer waits for two identical directory snapshots, including file sizes, modification
-times, and new or removed files. Directories are tried as Zarr, then DICOM. Files are probed with
+times, and new or removed files. Directories are tried as Zarr, then DICOM. If no valid DICOM files
+are found, image sequences can be imported with physical dimensions via Guided Import. Files are probed with
 the existing QVIS, NRRD, PVM, IV3Dm, UVF, VFF, and Zarr readers, preferring their usual extension.
 Completed `.data` files appear in the server catalog immediately; existing outputs are never
 overwritten. The output directory must be outside the watched input directory.
 
-**Processed sources are deleted**, including unreadable inputs and known QVIS/NRRD payload files.
+**Successful imports delete their sources**, including entire source directories and known QVIS/NRRD
+payload files. Failed directory imports retain the directory. Unreadable standalone files are still deleted.
 Use an inbox, not your original data archive. Cancellation, changing inputs, and output I/O failures
 retain pending data. Symbolic links and payloads outside the inbox are rejected. Sources are rechecked after conversion, and cleanup
 never recursively deletes newly arrived files. Two stable checks are a completion heuristic:

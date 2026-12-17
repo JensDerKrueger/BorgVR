@@ -67,21 +67,26 @@ enum BorgVRAutomaticVolumeConversion {
     }
     if isDirectory {
       try validateSources([source])
-      let images = try BorgVRImageSequenceImporter.imageFiles(in: source)
-      if !images.isEmpty {
+      // DICOM also conforms to UTType.image. Let the DICOM reader identify
+      // the series before considering a generic image sequence.
+      logger?.info("Auto-import: trying \(source.lastPathComponent) as DICOM.")
+      try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+      do {
+        let sources = try BorgVRVolumeConversionService.convertDICOMDirectory(source,
+          request: request(.dicomDirectory(source)), stagedURL: destination,
+          logger: logger, cancellationToken: cancellationToken)
+        try validateSources(sources)
+        return sources
+      } catch DicomParser.DicomParsingError.noValidFilesFound {
+        try cancellationToken.checkCancellation()
+        let images = try BorgVRImageSequenceImporter.imageFiles(in: source)
+        guard !images.isEmpty else { throw DicomParser.DicomParsingError.noValidFilesFound }
         try validateSources(images)
         logger?.info("Auto-import: reading \(source.lastPathComponent) as an image sequence (requires physical X/Y/Z size).")
         try BorgVRVolumeConversionService.convert(request(.imageSequence(source)),
           logger: logger, cancellationToken: cancellationToken)
         return [source]
       }
-      logger?.info("Auto-import: trying \(source.lastPathComponent) as DICOM.")
-      try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-      let sources = try BorgVRVolumeConversionService.convertDICOMDirectory(source,
-        request: request(.dicomDirectory(source)), stagedURL: destination,
-        logger: logger, cancellationToken: cancellationToken)
-      try validateSources(sources)
-      return sources
     }
     throw CocoaError(.fileReadCorruptFile)
   }

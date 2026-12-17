@@ -24,8 +24,8 @@ enum DicomParser {
     var hasPhysicalVoxelSpacing = true
   }
 
-  enum Error: Swift.Error {
-    case unavailableInUnitTest
+  enum DicomParsingError: Swift.Error {
+    case noValidFilesFound
   }
 
   static func decodeVolume(
@@ -34,7 +34,7 @@ enum DicomParser {
     cancellationToken: BorgVRVolumeConversionCancellationToken?
   ) throws -> DicomVolume {
     if let volume = urls.compactMap({ decodedVolumes[$0.resolvingSymlinksInPath().standardizedFileURL] }).first { return volume }
-    throw Error.unavailableInUnitTest
+    throw DicomParsingError.noValidFilesFound
   }
 }
 

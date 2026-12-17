@@ -242,10 +242,16 @@ final class BorgVRAutoImporter: @unchecked Sendable {
           return false
         }
         try ensureUnchanged(snapshot, sources: [source] + sources, manifest: manifest)
+        // A failed probe must never recursively delete an entire series.
+        if snapshot[name]?.kind == .typeDirectory {
+          failed.insert(name)
+          try appendAudit("FAILED", source: name, detail: "Directory retained: \(error.localizedDescription)")
+          logger?.warning("Auto-import retained directory \(name): \(error.localizedDescription)")
+          continue
+        }
         try appendAudit("FAILED", source: name, detail: error.localizedDescription)
         logger?.warning("Auto-import could not read \(name); removing source.")
-        let roots = snapshot[name]?.kind == .typeDirectory ? [name]
-          : ((try? sources.map(relativePath)) ?? [name])
+        let roots = (try? sources.map(relativePath)) ?? [name]
         try removeSnapshotPaths(roots, snapshot: snapshot)
         if manifest != nil { completedManifestSources.insert(name) }
         snapshot = try snapshotAfterCleanup(snapshot, roots: roots, manifest: manifest)
