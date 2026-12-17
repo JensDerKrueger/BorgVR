@@ -15,6 +15,7 @@ final class VoiceAgentSpeech: ObservableObject {
   private let engine = AVAudioEngine()
   private let synthesizer = AVSpeechSynthesizer()
   private var progressTask: Task<Void, Never>?
+  private var lastProgressStart: ContinuousClock.Instant?
   var hasProgressSpeech: Bool { progressTask != nil }
   #if !os(macOS)
   private let audioSession = VoiceAgentAudioSession()
@@ -164,22 +165,27 @@ final class VoiceAgentSpeech: ObservableObject {
     return utterance
   }
 
-  func speakProgress(_ text: String, rateMultiplier: Double) {
-    guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled else { return }
+  func speakProgress(_ text: String, rateMultiplier: Double, minimumInterval: Duration) {
+    guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled, !synthesizer.isSpeaking else { return }
+    // Drop intermediate updates rather than queueing stale narration behind the current step.
+    if let lastProgressStart, lastProgressStart.duration(to: .now) < minimumInterval { return }
     // Audio setup must not delay dispatching the tool or outlive the current request.
     progressTask?.cancel()
     progressTask = Task { @MainActor [weak self] in
-      await self?.speak(text, rateMultiplier: rateMultiplier)
+      await self?.speak(text, rateMultiplier: rateMultiplier, isProgress: true)
     }
   }
 
-  func speak(_ text: String, rateMultiplier: Double = VoiceAgentSpeechRate.defaultMultiplier) async {
+  func speak(_ text: String, rateMultiplier: Double = VoiceAgentSpeechRate.defaultMultiplier,
+             isProgress: Bool = false) async {
     guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled else { return }
     #if !os(macOS)
     do { try await audioSession.prepare(.playback) }
     catch { return }
     #endif
-    synthesizer.speak(Self.utterance(text, rateMultiplier: rateMultiplier))
+    let utterance = Self.utterance(text, rateMultiplier: rateMultiplier)
+    if isProgress { lastProgressStart = .now }
+    synthesizer.speak(utterance)
   }
 
   func stopSpeaking() {

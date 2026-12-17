@@ -190,7 +190,7 @@ final class VoiceAgentModelClient: AssistantPreviewModel {
         } else if input.requiresGoalCheck {
           properties["goal_check"] = AssistantDecision.goalCheckSchema
         }
-        for name in ["operation", "arguments", "focus", "text"] {
+        for name in ["operation", "arguments", "text"] {
           properties[name]?["type"] = ["string", "null"]
           properties[name]?.removeValue(forKey: "maxLength")
         }

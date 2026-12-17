@@ -873,6 +873,38 @@
         "es": { "stringUnit": { "state": "translated", "value": "Leer las respuestas en voz alta" } }
       }
     },
+    "Speech output": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Sprachausgabe" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Synthèse vocale" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Salida de voz" } }
+      }
+    },
+    "Minimum interval (seconds)": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Mindestabstand (Sekunden)" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Intervalle minimal (secondes)" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Intervalo mínimo (segundos)" } }
+      }
+    },
+    "Speech recognition": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Spracherkennung" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Reconnaissance vocale" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Reconocimiento de voz" } }
+      }
+    },
+    "Expert knowledge": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Expertenwissen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Connaissances spécialisées" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Conocimiento experto" } }
+      }
+    },
     "Speak progress updates": {
       "extractionState": "manual",
       "localizations": {

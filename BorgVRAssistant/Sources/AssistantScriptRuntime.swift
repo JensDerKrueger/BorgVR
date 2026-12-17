@@ -294,7 +294,7 @@ final class AssistantScriptRuntime {
 
   private func check(_ version: AssistantEvidenceVersion, deadline: ContinuousClock.Instant) throws {
     try Task.checkCancellation()
-    guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+    try version.validate(workspace.evidenceVersion, stage: "script.check")
     guard ContinuousClock.now < deadline else { throw VoiceAgentError.timedOut }
   }
 
@@ -335,10 +335,10 @@ final class AssistantScriptRuntime {
     func check() throws { try self.check(version, deadline: deadline) }
     func command(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any] {
       try Task.checkCancellation()
-      guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+      try version.validate(workspace.evidenceVersion, stage: "script.\(name).before")
       let result = try await workspace.execute(name, arguments: arguments, at: version)
       try Task.checkCancellation()
-      guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+      try version.validate(workspace.evidenceVersion, stage: "script.\(name).after")
       try AssistantCommandRejection.check(result)
       return result
     }
@@ -394,7 +394,7 @@ final class AssistantScriptRuntime {
         let raw = try await workspace.capturePreviewFrame(maxWidth: previewWidth, previous: previous, at: version)
         timing.record(.rawCapture, duration: start.duration(to: .now))
         try Task.checkCancellation()
-        guard workspace.evidenceVersion == version else { throw VoiceAgentError.contextChanged }
+        try version.validate(workspace.evidenceVersion, stage: "script.afterCapture")
         if let raw {
           timing.rawFrames += 1
           return raw
@@ -490,7 +490,7 @@ final class AssistantScriptRuntime {
         if name == AssistantKnowledge.coloredPreviewTool { arguments["rgb"] = selection.rgb }
         guard let encoded = try? VoiceAgentPolicy.encoded(arguments) else { return .invalidArguments }
         traceState("preview selection", arguments)
-        output.decision = .init(kind: .tool, operation: name, arguments: encoded, focus: nil, text: nil)
+        output.decision = .init(kind: .tool, operation: name, arguments: encoded, text: nil)
         return .success
       }
     }

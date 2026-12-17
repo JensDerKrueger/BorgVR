@@ -129,43 +129,45 @@ enum VisionVolumeRendererBootstrap {
     runtimeAppModel.atlasPagingModel.reset()
 
     // Reset rendering parameters and optionally autoload TF/Transform
-    sharedAppModel.reset()
-    runtimeAppModel.selectedTransferFunctionChannel = 0
+    session.mutate(source: .stateRestore, domain: .visualization) {
+      sharedAppModel.reset()
+      runtimeAppModel.selectedTransferFunctionChannel = 0
 
-    let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-    let autoURL = documentsDirectory.appendingPathComponent(activeDataset.uniqueId)
+      let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+      let autoURL = documentsDirectory.appendingPathComponent(activeDataset.uniqueId)
 
-    // Update value ranges before loading transfer functions so TFs with non-default
-    // sample counts keep the active dataset normalization.
-    sharedAppModel.updateRanges(minValue: dataset.getMetadata().minValue,
-                                maxValue: dataset.getMetadata().maxValue,
-                                rangeMax: dataset.getMetadata().rangeMax,
-                                componentCount: dataset.getMetadata().componentCount,
-                                componentRanges: dataset.getMetadata().componentRanges)
+      // Update value ranges before loading transfer functions so TFs with non-default
+      // sample counts keep the active dataset normalization.
+      sharedAppModel.updateRanges(minValue: dataset.getMetadata().minValue,
+                                  maxValue: dataset.getMetadata().maxValue,
+                                  rangeMax: dataset.getMetadata().rangeMax,
+                                  componentCount: dataset.getMetadata().componentCount,
+                                  componentRanges: dataset.getMetadata().componentRanges)
 
-    if runtimeAppModel.automaticallyLoadsDatasetState, storedAppModel.autoloadTF,
-       dataset.getMetadata().channelInterpretation == .independentChannels {
-      let fileURL = URL(
-        fileURLWithPath: autoURL.deletingPathExtension().path() + ".tf1d"
-      )
-      _ = try? sharedAppModel.loadDatasetTransferFunctions(from: fileURL)
-      sharedAppModel.synchronize(kind: .full)
-    }
-    if runtimeAppModel.automaticallyLoadsDatasetState, let datasetInfo = runtimeAppModel.activeDatasetInfo {
-      sharedAppModel.loadAutomaticallyManagedDatasetState(
-        datasetID: activeDataset.uniqueId,
-        physicalExtent: datasetInfo.physicalExtentMeters,
-        storedAppModel: storedAppModel,
-        brush: runtimeAppModel.volumeBrush,
-        logger: runtimeAppModel.logger
-      )
-    }
+      if runtimeAppModel.automaticallyLoadsDatasetState, storedAppModel.autoloadTF,
+         dataset.getMetadata().channelInterpretation == .independentChannels {
+        let fileURL = URL(
+          fileURLWithPath: autoURL.deletingPathExtension().path() + ".tf1d"
+        )
+        _ = try? sharedAppModel.loadDatasetTransferFunctions(from: fileURL)
+        sharedAppModel.synchronize(kind: .full)
+      }
+      if runtimeAppModel.automaticallyLoadsDatasetState, let datasetInfo = runtimeAppModel.activeDatasetInfo {
+        sharedAppModel.loadAutomaticallyManagedDatasetState(
+          datasetID: activeDataset.uniqueId,
+          physicalExtent: datasetInfo.physicalExtentMeters,
+          storedAppModel: storedAppModel,
+          brush: runtimeAppModel.volumeBrush,
+          logger: runtimeAppModel.logger
+        )
+      }
 
-    if runtimeAppModel.automaticallyLoadsDatasetState, runtimeAppModel.groupSessionHost,
-       dataset.getMetadata().channelInterpretation == .independentChannels,
-       !storedAppModel.interfaceVisibility.renderModeIDs.contains(sharedAppModel.renderMode.rawValue),
-       let first = storedAppModel.interfaceVisibility.renderModeIDs.first, let mode = RenderMode(rawValue: first) {
-      sharedAppModel.renderMode = mode
+      if runtimeAppModel.automaticallyLoadsDatasetState, runtimeAppModel.groupSessionHost,
+         dataset.getMetadata().channelInterpretation == .independentChannels,
+         !storedAppModel.interfaceVisibility.renderModeIDs.contains(sharedAppModel.renderMode.rawValue),
+         let first = storedAppModel.interfaceVisibility.renderModeIDs.first, let mode = RenderMode(rawValue: first) {
+        sharedAppModel.renderMode = mode
+      }
     }
 
     sharedAppModel.datasetRendererDidLoad()

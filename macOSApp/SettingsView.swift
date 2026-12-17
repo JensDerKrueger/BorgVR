@@ -231,11 +231,7 @@ struct SettingsView: View {
     switch page {
 #if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent:
-        VStack(alignment: .leading, spacing: 20) {
-          Text(voiceAgentText("AI Assistant")).font(.title2.bold())
-          VoiceAgentSettingsView(agent: voiceAgent)
-        }
-        .padding()
+        VoiceAgentSettingsView(agent: voiceAgent)
 #endif
       case .general:
         generalSettings
@@ -671,7 +667,11 @@ struct SettingsView: View {
     .padding(.horizontal, 24)
     .padding(.top, 16)
     .padding(.bottom, 24)
+    #if !BORGVR_DISABLE_ASSISTANT
+    .frame(maxWidth: .infinity, alignment: selectedSettingsPage == .voiceAgent ? .topLeading : .top)
+    #else
     .frame(maxWidth: .infinity, alignment: .top)
+    #endif
   }
 
   private func settingsGroup<Content: View>(

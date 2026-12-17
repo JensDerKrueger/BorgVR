@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import Metal
 import simd
@@ -103,9 +104,27 @@ struct DatasetLifecycleTests {
     model.openDataset(entry, automaticallyLoadState: false)
     guard case .opening(_, let automatedRequest) = model.datasetSessionState else { fatalError() }
     model.prepareDatasetRenderer(key: model.activeDatasetRenderKey, metadata: metadata, requestID: automatedRequest)
-    parameters.reset()
-    let defaultTransferFunction = parameters.transferFunction.data
-    model.loadAutomaticallyManagedTransferFunctions(appSettings: settings, metadata: metadata, renderingParameters: parameters)
+    let defaults = RenderingParameters()
+    defaults.reset()
+    let defaultTransferFunction = defaults.transferFunction.data
+    do {
+      let session = ScreenBorgVRSession.screen(appModel: model, renderingParameters: parameters, appSettings: settings)
+      var changes: [BorgVRCommandEvent] = []
+      let subscription = session.commandEvents.sink { changes.append($0) }
+      session.initializeDatasetRendering(metadata)
+      session.publishRenderSnapshot()
+      precondition(changes.contains { if case .setTransferFunction = $0.command { return true }; return false })
+      precondition(changes.allSatisfy { $0.source == .stateRestore },
+                   "Dataset initialization must not appear as a UI edit")
+      precondition(parameters.normIsoValue == 0.1)
+      changes.removeAll()
+      parameters.normIsoValue = 0.25
+      session.publishRenderSnapshot()
+      precondition(changes.count == 1 && changes[0].source == .userInterface && changes[0].inferred,
+                   "A subsequent UI edit must still be reported while opening")
+      subscription.cancel()
+      parameters.normIsoValue = 0.1
+    }
     model.loadAutomaticallyManagedDatasetState(appSettings: settings, metadata: metadata, renderingParameters: parameters)
     precondition(parameters.scale == 1 && parameters.normIsoValue == 0.1)
     precondition(parameters.transferFunction.data == defaultTransferFunction)

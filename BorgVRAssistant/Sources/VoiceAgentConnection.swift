@@ -56,6 +56,8 @@ struct VoiceAgentProfile: Codable, Identifiable {
 final class VoiceAgentSettings: ObservableObject {
   static let workMinutesRange = 5...180
   static let defaultWorkMinutes = 60
+  static let progressIntervalRange = 1...300
+  static let defaultProgressInterval = 30
   static let maximumProfiles = 32
 
   private struct ProfileStore: Codable {
@@ -70,6 +72,13 @@ final class VoiceAgentSettings: ObservableObject {
   @Published private(set) var selectedProfileID: UUID?
   @Published var speaks: Bool { didSet { defaults.set(speaks, forKey: "voiceAgent.speaks") } }
   @Published var speaksProgress: Bool { didSet { defaults.set(speaksProgress, forKey: "voiceAgent.speaksProgress") } }
+  @Published var progressIntervalSeconds: Int {
+    didSet {
+      let value = Self.normalizedProgressInterval(progressIntervalSeconds)
+      if progressIntervalSeconds != value { progressIntervalSeconds = value }
+      defaults.set(value, forKey: "voiceAgent.progressIntervalSeconds")
+    }
+  }
   @Published var responseLength: VoiceAgentResponseLength {
     didSet { defaults.set(responseLength.rawValue, forKey: "voiceAgent.responseLength") }
   }
@@ -117,6 +126,8 @@ final class VoiceAgentSettings: ObservableObject {
     selectedProfileID = stored.selected
     speaks = defaults.object(forKey: "voiceAgent.speaks") as? Bool ?? true
     speaksProgress = defaults.bool(forKey: "voiceAgent.speaksProgress")
+    progressIntervalSeconds = Self.normalizedProgressInterval(
+      defaults.object(forKey: "voiceAgent.progressIntervalSeconds") as? Int ?? Self.defaultProgressInterval)
     responseLength = defaults.string(forKey: "voiceAgent.responseLength").flatMap(VoiceAgentResponseLength.init(rawValue:)) ?? .standard
     speechRateMultiplier = VoiceAgentSpeechRate.normalized(
       defaults.object(forKey: "voiceAgent.speechRateMultiplier") as? Double ?? VoiceAgentSpeechRate.defaultMultiplier)
@@ -233,6 +244,10 @@ final class VoiceAgentSettings: ObservableObject {
 
   private static func normalizedWorkMinutes(_ value: Int) -> Int {
     min(max(value, workMinutesRange.lowerBound), workMinutesRange.upperBound)
+  }
+
+  private static func normalizedProgressInterval(_ value: Int) -> Int {
+    min(max(value, progressIntervalRange.lowerBound), progressIntervalRange.upperBound)
   }
 
   private func keychainAccount(for profile: VoiceAgentProfile) -> String {

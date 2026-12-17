@@ -175,7 +175,20 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
         case .committed: phase = .committed
         case .failed: phase = .failed
       }
-      return VoiceAgentApplicationChange(id: event.id, domain: domain, phase: phase)
+      // Only include case names and numeric TF metadata, never command payloads or controller names.
+      let source: String
+      if case .controller = event.source { source = "controller" } else { source = String(describing: event.source) }
+      let command: String
+      switch event.command {
+        case .setTransferFunction(let tf):
+          command = "setTransferFunction channel=\(tf.channel) tfRevision=\(tf.revision)"
+        case .action(let action):
+          command = Mirror(reflecting: action).children.first?.label ?? "action"
+        default:
+          command = Mirror(reflecting: event.command).children.first?.label ?? domain
+      }
+      return VoiceAgentApplicationChange(id: event.id, domain: domain, phase: phase,
+        origin: "source=\(source) command=\(command) inferredFromSnapshot=\(event.inferred)")
     }.eraseToAnyPublisher()
   }
 
@@ -298,15 +311,30 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
           createdID = try await BorgVRCommandExecutionContext.$originOverride.withValue(origin) {
             try await service.volumeEditing.duplicateState(name: name, empty: !duplicate, validateContext: {
               try validateContext()
-              guard self.applicationDatasetContext == previous else { throw VoiceAgentError.contextChanged }
+              let actual = self.applicationDatasetContext
+              guard actual == previous else {
+                throw VoiceAgentError.contextMismatch("create_edit_state.beforeDuplicate",
+                  "expected=\(VoiceAgentContext.diagnostic(previous)) actual=\(VoiceAgentContext.diagnostic(actual))")
+              }
             })
           }
         } catch BorgVRVolumeEditingCommandError.busy {
           return volumeEditRejection("edit_state_unavailable", "An active operation is using the volume.")
         }
         let status = volumeEditStatus()
-        guard let current = context, current.hasSameOpening(as: previous), current.editStateID == createdID,
-              status["activeStateID"] as? String == createdID.uuidString else { throw VoiceAgentError.contextChanged }
+        let actual = context
+        guard let current = actual, current.hasSameOpening(as: previous) else {
+          throw VoiceAgentError.contextMismatch("create_edit_state.sameOpening",
+            "expected=\(VoiceAgentContext.diagnostic(previous)) actual=\(VoiceAgentContext.diagnostic(actual))")
+        }
+        guard current.editStateID == createdID else {
+          throw VoiceAgentError.contextMismatch("create_edit_state.editStateID",
+            "expected=\(createdID) actual=\(current.editStateID?.uuidString ?? "none")")
+        }
+        let active = status["activeStateID"] as? String
+        guard active == createdID.uuidString else {
+          throw VoiceAgentError.contextMismatch("create_edit_state.activeStateID", "expected=\(createdID) actual=\(active ?? "none")")
+        }
         return ["structuredContent": status.merging(["createdStateID": createdID.uuidString]) { _, new in new }]
       case "rename_edit_state":
         let state = service.volumeEditing.volumeEditingState()
@@ -736,7 +764,12 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   }
 
   func prepareAnnotationDeletion(scope: String, targetID: String?) throws -> VoiceAgentAnnotationDeletion? {
-    guard ["all", "markers", "measurements"].contains(scope), let context else { throw VoiceAgentError.contextChanged }
+    guard ["all", "markers", "measurements"].contains(scope) else {
+      throw VoiceAgentError.contextMismatch("annotationDeletion.scope", "invalid scope")
+    }
+    guard let context else {
+      throw VoiceAgentError.contextMismatch("annotationDeletion.context", "no ready dataset")
+    }
     let counts = annotationDeletionCounts(scope: scope)
     if let targetID {
       guard let id = UUID(uuidString: targetID) else { return nil }
@@ -884,8 +917,13 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     } catch BorgVRVolumeEditingCommandError.unavailable {
       return volumeEditRejection("volume_edit_unavailable", "The edit state is unavailable; no edit was applied.")
     }
-    guard context == preview.context, let revision = service.volumeEditing.editRevision else {
-      throw VoiceAgentError.contextChanged
+    let actual = context
+    guard actual == preview.context else {
+      throw VoiceAgentError.contextMismatch("edit_volume.context",
+        "expected=\(VoiceAgentContext.diagnostic(preview.context)) actual=\(VoiceAgentContext.diagnostic(actual))")
+    }
+    guard let revision = service.volumeEditing.editRevision else {
+      throw VoiceAgentError.contextMismatch("edit_volume.editRevision", "previous=\(preview.revision) actual=none")
     }
     var status = volumeEditStatus()
     if revision == preview.revision {
@@ -998,7 +1036,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   }
 
   func openDataset(id: String, validateContext: @escaping () throws -> Void,
-                   validateRequest: @escaping () throws -> Void) async throws -> [String: Any] {
+                   validateRequest: @escaping (_ phase: String) throws -> Void) async throws -> [String: Any] {
     guard importStatus?.active != true else {
       return volumeEditRejection("import_running", "Wait for the active import or fusion before opening a dataset.")
     }
@@ -1010,17 +1048,27 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     _ = try await BorgVRCommandExecutionContext.$originOverride.withValue(origin) {
       try await router.callTool(name: "open_dataset", arguments: ["id": id], validateContext: validateContext,
         datasetDidBegin: { [self] in
-          try validateRequest()
-          guard let opened = applicationDatasetContext, opened.datasetID == id else { throw VoiceAgentError.contextChanged }
+          try validateRequest("datasetDidBegin")
+          let actual = applicationDatasetContext
+          guard let opened = actual, opened.datasetID == id else {
+            throw VoiceAgentError.contextMismatch("open_dataset.datasetDidBegin.datasetID",
+              "expected=\(id) actual=\(VoiceAgentContext.diagnostic(actual))")
+          }
           expected = opened
         })
     }
-    guard let expected else { throw VoiceAgentError.contextChanged }
+    guard let expected else {
+      throw VoiceAgentError.contextMismatch("open_dataset.datasetDidBegin", "missing callback for dataset=\(id)")
+    }
     let deadline = ContinuousClock.now + .seconds(300)
     while true {
-      try validateRequest()
+      try validateRequest("waitForRenderer")
       // The renderer can initialize an edit state without changing this opening.
-      guard let current = applicationDatasetContext, current.hasSameOpening(as: expected) else { throw VoiceAgentError.contextChanged }
+      let actual = applicationDatasetContext
+      guard let current = actual, current.hasSameOpening(as: expected) else {
+        throw VoiceAgentError.contextMismatch("open_dataset.waitForRenderer.sameOpening",
+          "expected=\(VoiceAgentContext.diagnostic(expected)) actual=\(VoiceAgentContext.diagnostic(actual))")
+      }
       if let ready = context, ready.hasSameOpening(as: expected) {
         return ["structuredContent": try stateSnapshot()]
       }

@@ -35,6 +35,14 @@ public enum VoiceAgentError: LocalizedError, Equatable {
   case modelRequestTimedOut, changesAppliedModelRequestTimedOut
   case contextLimit, changesAppliedContextLimit, changesAppliedVerificationFailed, completionUncertain
 
+  // Report at the failing check, even if a workflow catches the error for cleanup or retry.
+  @TaskLocal static var contextDiagnostic: (@MainActor @Sendable (String, UInt64?) -> Void)?
+
+  @MainActor public static func contextMismatch(_ check: String, _ detail: String, since revision: UInt64? = nil) -> Self {
+    contextDiagnostic?("check=\(check) \(detail)", revision)
+    return .contextChanged
+  }
+
   public var errorDescription: String? {
     let key: String
     switch self {

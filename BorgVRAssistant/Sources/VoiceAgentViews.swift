@@ -462,128 +462,185 @@ public struct VoiceAgentSettingsView: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Toggle(voiceAgentText("Enable AI assistant"), isOn: $settings.enabled)
+    settingsContent
+      .sheet(item: $editingProfile) { profile in
+        VoiceAgentModelProfileEditor(settings: settings, profile: profile)
+      }
+      .fileImporter(isPresented: $importsKnowledge, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
+        do {
+          guard let url = try result.get().first else { return }
+          let limit = 128 * 1024
+          let data = try VoiceAgentModelProfileEditor.readFile(url, limit: limit)
+          try settings.selectKnowledge(data)
+          errorText = nil
+        } catch { errorText = error.localizedDescription }
+      }
+  }
+
+  @ViewBuilder private var settingsContent: some View {
+    #if os(macOS)
+    VStack(alignment: .leading, spacing: 20) {
+      sections
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    #else
+    Form { sections }
+    #endif
+  }
+
+  @ViewBuilder private var sections: some View {
+    section("AI Assistant") {
+      toggle("Enable AI assistant", $settings.enabled)
+    }
+    section("Model profiles") {
       profileList
+      Button(voiceAgentText("Add model profile"), systemImage: "plus") {
+        editingProfile = .init(provider: .vllm, name: "")
+      }
+      .disabled(settings.profiles.count >= VoiceAgentSettings.maximumProfiles)
+    }
+    section("Assistant options") {
+      #if os(macOS)
+      HStack {
+        Text(voiceAgentText("Response length"))
+        Spacer()
+        responseLengthPicker.labelsHidden().pickerStyle(.segmented).fixedSize()
+      }
+      #else
+      responseLengthPicker
+      #endif
+      stepper("Maximum work time (minutes)", $settings.workMinutes, in: VoiceAgentSettings.workMinutesRange)
+      toggle("Confirm volume edits", $settings.confirmsVolumeEdits)
+      toggle("Save and restore the assistant conversation", $settings.savesConversation)
+      if let error = agent.conversationStorageError {
+        Text(error).font(.callout).foregroundStyle(.red)
+      }
+    }
+    section("Speech output") {
+      toggle("Speak responses", $settings.speaks)
+      toggle("Speak progress updates", $settings.speaksProgress)
+      stepper("Minimum interval (seconds)", $settings.progressIntervalSeconds,
+              in: VoiceAgentSettings.progressIntervalRange)
+        .disabled(!settings.speaksProgress)
+      speechRate
+    }
+    section("Speech recognition") {
+      toggle("On-device speech recognition only", $settings.onDeviceOnly)
+      Text(voiceAgentText("If on-device-only recognition is disabled, Apple may process microphone audio. Audio is never sent to the model server."))
+        .font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    section("Expert knowledge") {
       VoiceKnowledgeButton(agent: agent)
-        .buttonStyle(.bordered)
-      Divider()
-      DisclosureGroup(voiceAgentText("Assistant options")) {
-        Toggle(voiceAgentText("Save and restore the assistant conversation"), isOn: $settings.savesConversation)
-        if let error = agent.conversationStorageError {
-          Text(error).font(.callout).foregroundStyle(.red)
+      Button(voiceAgentText("Import knowledge package"), systemImage: "doc.badge.plus") {
+        importsKnowledge = true
+      }
+      if settings.customKnowledge != nil {
+        Button(voiceAgentText("Restore bundled knowledge"), systemImage: "arrow.counterclockwise") {
+          do { try settings.selectKnowledge(nil); errorText = nil }
+          catch { errorText = error.localizedDescription }
         }
-        Toggle(voiceAgentText("Confirm volume edits"), isOn: $settings.confirmsVolumeEdits)
-        Toggle(voiceAgentText("Speak responses"), isOn: $settings.speaks)
-        Toggle(voiceAgentText("Speak progress updates"), isOn: $settings.speaksProgress)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(voiceAgentText("Response length"))
-          Picker(voiceAgentText("Response length"), selection: $settings.responseLength) {
-            Text(voiceAgentText("Concise")).tag(VoiceAgentResponseLength.concise)
-            Text(voiceAgentText("Normal")).tag(VoiceAgentResponseLength.standard)
-            Text(voiceAgentText("Detailed")).tag(VoiceAgentResponseLength.detailed)
-          }
-          .pickerStyle(.segmented)
-          .labelsHidden()
-        }
-        Stepper(value: $settings.workMinutes, in: VoiceAgentSettings.workMinutesRange) {
-          HStack {
-            Text(voiceAgentText("Maximum work time (minutes)"))
-            Spacer()
-            Text(settings.workMinutes, format: .number).monospacedDigit()
-          }
-        }
-        VStack(alignment: .leading, spacing: 8) {
-          HStack {
-            Text(voiceAgentText("Speech rate"))
-            Spacer()
-            HStack(spacing: 4) {
-              Text(settings.speechRateMultiplier, format: .number.precision(.fractionLength(2))).monospacedDigit()
-              Text(verbatim: "\u{00D7}")
-            }
-            .fixedSize()
-            Button { settings.speechRateMultiplier = VoiceAgentSpeechRate.defaultMultiplier } label: {
-              Image(systemName: "arrow.counterclockwise")
-            }
-            .buttonStyle(.bordered)
-            .help(voiceAgentText("Default speech rate"))
-            .accessibilityLabel(voiceAgentText("Default speech rate"))
-          }
-          Slider(value: $settings.speechRateMultiplier, in: VoiceAgentSpeechRate.range, step: 0.05)
-            .accessibilityLabel(voiceAgentText("Speech rate"))
-        }
-        .disabled(!settings.speaks && !settings.speaksProgress)
-        Toggle(voiceAgentText("On-device speech recognition only"), isOn: $settings.onDeviceOnly)
-        HStack {
-          Button(voiceAgentText("Import knowledge package"), systemImage: "doc.badge.plus") {
-            importsKnowledge = true
-          }
-          .buttonStyle(.bordered)
-          if settings.customKnowledge != nil {
-            Button { try? settings.selectKnowledge(nil) } label: { Image(systemName: "arrow.counterclockwise") }
-              .buttonStyle(.bordered).help(voiceAgentText("Restore bundled knowledge"))
-              .accessibilityLabel(voiceAgentText("Restore bundled knowledge"))
-          }
-        }
-        Text(voiceAgentText("If on-device-only recognition is disabled, Apple may process microphone audio. Audio is never sent to the model server."))
-          .font(.caption).foregroundStyle(.secondary)
       }
       if let errorText { Text(errorText).foregroundStyle(.red).font(.callout) }
     }
-    .sheet(item: $editingProfile) { profile in
-      VoiceAgentModelProfileEditor(settings: settings, profile: profile)
+  }
+
+  private func section<Content: View>(_ key: String, @ViewBuilder content: () -> Content) -> some View {
+    #if os(macOS)
+    GroupBox {
+      VStack(alignment: .leading, spacing: 12, content: content)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+    } label: {
+      Text(voiceAgentText(key)).font(.title3.weight(.semibold))
     }
-    .fileImporter(isPresented: $importsKnowledge, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
-      do {
-        guard let url = try result.get().first else { return }
-        let limit = 128 * 1024
-        let data = try VoiceAgentModelProfileEditor.readFile(url, limit: limit)
-        try settings.selectKnowledge(data)
-        errorText = nil
-      } catch { errorText = error.localizedDescription }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    #else
+    Section(voiceAgentText(key), content: content)
+    #endif
+  }
+
+  private func toggle(_ key: String, _ value: Binding<Bool>) -> some View {
+    Toggle(isOn: value) {
+      Text(voiceAgentText(key))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .toggleStyle(.switch)
+  }
+
+  private func stepper(_ key: String, _ value: Binding<Int>, in range: ClosedRange<Int>) -> some View {
+    HStack(spacing: 12) {
+      Text(voiceAgentText(key))
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      Text(value.wrappedValue, format: .number)
+        .monospacedDigit().fixedSize()
+        .accessibilityHidden(true)
+      Stepper(voiceAgentText(key), value: value, in: range)
+        .labelsHidden()
+        .accessibilityValue(Text(value.wrappedValue, format: .number))
     }
   }
 
-  private var profileList: some View {
+  private var responseLengthPicker: some View {
+    Picker(voiceAgentText("Response length"), selection: $settings.responseLength) {
+      Text(voiceAgentText("Concise")).tag(VoiceAgentResponseLength.concise)
+      Text(voiceAgentText("Normal")).tag(VoiceAgentResponseLength.standard)
+      Text(voiceAgentText("Detailed")).tag(VoiceAgentResponseLength.detailed)
+    }
+  }
+
+  private var speechRate: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text(voiceAgentText("Model profiles")).font(.headline)
+        Text(voiceAgentText("Speech rate"))
         Spacer()
-        Button { editingProfile = .init(provider: .vllm, name: "") } label: {
-          Image(systemName: "plus")
+        HStack(spacing: 4) {
+          Text(settings.speechRateMultiplier, format: .number.precision(.fractionLength(2))).monospacedDigit()
+          Text(verbatim: "\u{00D7}")
+        }
+        .fixedSize()
+        Button { settings.speechRateMultiplier = VoiceAgentSpeechRate.defaultMultiplier } label: {
+          Image(systemName: "arrow.counterclockwise")
         }
         .buttonStyle(.bordered)
-        .help(voiceAgentText("Add model profile"))
-        .accessibilityLabel(voiceAgentText("Add model profile"))
-        .disabled(settings.profiles.count >= VoiceAgentSettings.maximumProfiles)
+        .help(voiceAgentText("Default speech rate"))
+        .accessibilityLabel(voiceAgentText("Default speech rate"))
       }
-      ForEach(settings.profiles) { profile in
-        let selected = settings.selectedProfileID == profile.id
-        HStack(spacing: 8) {
-          Button { settings.selectProfile(profile.id) } label: {
-            HStack(spacing: 8) {
-              Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-              Text(profile.title).lineLimit(1)
-              Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-            .frame(minHeight: 36)
+      Slider(value: $settings.speechRateMultiplier, in: VoiceAgentSpeechRate.range, step: 0.05)
+        .accessibilityLabel(voiceAgentText("Speech rate"))
+    }
+    .disabled(!settings.speaks && !settings.speaksProgress)
+  }
+
+  @ViewBuilder private var profileList: some View {
+    ForEach(settings.profiles) { profile in
+      let selected = settings.selectedProfileID == profile.id
+      HStack(spacing: 8) {
+        Button { settings.selectProfile(profile.id) } label: {
+          HStack(spacing: 8) {
+            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+              .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            Text(profile.title).lineLimit(2).multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
           }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(selected ? .isSelected : [])
-          Button { editingProfile = profile } label: { Image(systemName: "pencil") }
-            .buttonStyle(.bordered)
-            .help(voiceAgentText("Edit model profile"))
-            .accessibilityLabel(voiceAgentText("Edit model profile") + ": " + profile.title)
-          Button(role: .destructive) {
-            do { try settings.removeProfile(profile.id); errorText = nil }
-            catch { errorText = error.localizedDescription }
-          } label: { Image(systemName: "trash") }
-          .buttonStyle(.bordered)
-          .help(voiceAgentText("Remove model profile"))
-          .accessibilityLabel(voiceAgentText("Remove model profile") + ": " + profile.title)
+          .contentShape(Rectangle())
+          .frame(minHeight: 30)
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        Button { editingProfile = profile } label: { Image(systemName: "pencil") }
+          .buttonStyle(.bordered)
+          .help(voiceAgentText("Edit model profile"))
+          .accessibilityLabel(voiceAgentText("Edit model profile") + ": " + profile.title)
+        Button(role: .destructive) {
+          do { try settings.removeProfile(profile.id); errorText = nil }
+          catch { errorText = error.localizedDescription }
+        } label: { Image(systemName: "trash") }
+        .buttonStyle(.bordered)
+        .help(voiceAgentText("Remove model profile"))
+        .accessibilityLabel(voiceAgentText("Remove model profile") + ": " + profile.title)
       }
     }
   }

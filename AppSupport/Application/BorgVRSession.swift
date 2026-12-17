@@ -376,14 +376,16 @@ struct BorgVRCommandEvent: Sendable {
   let source: BorgVRCommandSource
   let timestamp: Date
   let phase: Phase
+  let inferred: Bool
 
   init(id: UUID = UUID(), command: BorgVRCommand, source: BorgVRCommandSource, timestamp: Date,
-       phase: Phase = .committed) {
+       phase: Phase = .committed, inferred: Bool = false) {
     self.id = id
     self.command = command
     self.source = source
     self.timestamp = timestamp
     self.phase = phase
+    self.inferred = inferred
   }
 }
 
@@ -850,7 +852,7 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
       let after = observedFrame ?? snapshotProvider()
       let changes = inferredCommands(from: lastObservedFrame.visualization, to: after.visualization, fallback: .visualization)
         + inferredSettingsCommands(from: lastObservedFrame.settings, to: after.settings)
-      for command in changes { publishCommandEvent(command, source: source) }
+      for command in changes { publishCommandEvent(command, source: source, inferred: true) }
       lastObservedFrame = after
       return
     }
@@ -861,7 +863,7 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
       + inferredSettingsCommands(from: before.settings, to: after.settings)
       + inferredAnnotationCommands(from: lastRecordedAnnotations, to: annotations, domain: .objects)
       + inferredAnnotationCommands(from: lastRecordedAnnotations, to: annotations, domain: .measurements)
-    for command in changes { emit(command, source: source) }
+    for command in changes { emit(command, source: source, inferred: true) }
     lastObservedFrame = after
     lastRecordedFrame = after
     lastRecordedAnnotations = annotations
@@ -1032,9 +1034,10 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
   }
 
   @discardableResult
-  private func emit(_ command: BorgVRCommand, source: BorgVRCommandSource, committed: Bool = true) -> UUID? {
+  private func emit(_ command: BorgVRCommand, source: BorgVRCommandSource, committed: Bool = true,
+                    inferred: Bool = false) -> UUID? {
     guard !BorgVRCommandExecutionContext.executingAction else { return nil }
-    if committed { publishCommandEvent(command, source: source) }
+    if committed { publishCommandEvent(command, source: source, inferred: inferred) }
     let event = BorgVRCommandEvent(command: command, source: source, timestamp: Date())
     if recordsCommands, source != .sharePlay {
       if let lastIndex = recordedEvents.indices.last,
@@ -1049,11 +1052,12 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
   }
 
   private func publishCommandEvent(_ command: BorgVRCommand, source: BorgVRCommandSource,
-                                   id: UUID = UUID(), phase: BorgVRCommandEvent.Phase = .committed) {
+                                   id: UUID = UUID(), phase: BorgVRCommandEvent.Phase = .committed,
+                                   inferred: Bool = false) {
     guard !suppressCommandEvents else { return }
     if phase != .began { lastObservedFrame = snapshotProvider() }
     let origin = BorgVRCommandExecutionContext.originOverride ?? source
-    commandEventSubject.send(.init(id: id, command: command, source: origin, timestamp: Date(), phase: phase))
+    commandEventSubject.send(.init(id: id, command: command, source: origin, timestamp: Date(), phase: phase, inferred: inferred))
   }
 
   private func inferredCommands(
@@ -1242,6 +1246,24 @@ typealias ScreenBorgVRSession = BorgVRSession<RenderingParameters, AppModel, App
 extension BorgVRSession where VisualizationState == RenderingParameters,
                               RuntimeState == AppModel,
                               SettingsState == AppSettings {
+  // Publish the reset before asynchronous renderer preparation, so observation
+  // doesn't attribute the new dataset's TF revisions to the user interface.
+  func initializeDatasetRendering(_ metadata: BORGVRMetaData) {
+    mutate(source: .stateRestore, domain: .visualization) {
+      visualizationState.reset()
+      visualizationState.updateRanges(
+        minValue: metadata.minValue,
+        maxValue: metadata.maxValue,
+        rangeMax: metadata.rangeMax,
+        componentCount: metadata.componentCount,
+        componentRanges: metadata.componentRanges
+      )
+      runtimeState.loadAutomaticallyManagedTransferFunctions(
+        appSettings: settingsState, metadata: metadata, renderingParameters: visualizationState
+      )
+    }
+  }
+
   @discardableResult
   func focus(on point: SIMD3<Float>, zoom: Float = 2, source: BorgVRCommandSource) throws -> Bool {
     guard let metadata = runtimeState.activeDatasetMetadata else { return false }

@@ -542,18 +542,8 @@ final class ScreenVolumeRendererCore {
       ? appModel.volumeBrush.open(newDataset, datasetURL: datasetURL, logger: appModel.logger) : newDataset
     dataset = editableDataset
     timer.reset()
-    renderingParameters.reset()
     let metadata = newDataset.getMetadata()
-    renderingParameters.updateRanges(
-      minValue: metadata.minValue,
-      maxValue: metadata.maxValue,
-      rangeMax: metadata.rangeMax,
-      componentCount: metadata.componentCount,
-      componentRanges: metadata.componentRanges
-    )
-    appModel.loadAutomaticallyManagedTransferFunctions(
-      appSettings: appSettings, metadata: metadata, renderingParameters: renderingParameters
-    )
+    session.initializeDatasetRendering(metadata)
 
     activeOversampling = Float(appSettings.oversampling)
     configurePerformanceTracking()

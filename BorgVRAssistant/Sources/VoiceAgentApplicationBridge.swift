@@ -6,6 +6,11 @@ public struct VoiceAgentContext: Hashable, Codable {
   public let openingID: UUID
   public let editStateID: UUID?
 
+  public static func diagnostic(_ context: Self?) -> String {
+    guard let context else { return "none" }
+    return "{dataset=\(context.datasetID) opening=\(context.openingID) edit=\(context.editStateID?.uuidString ?? "none")}"
+  }
+
   public func hasSameOpening(as other: VoiceAgentContext) -> Bool {
     datasetID == other.datasetID && openingID == other.openingID
   }
@@ -61,11 +66,13 @@ public struct VoiceAgentApplicationChange {
   public let id: UUID
   public let domain: String
   public let phase: Phase
+  public let origin: String
 
-  public init(id: UUID, domain: String, phase: Phase) {
+  public init(id: UUID, domain: String, phase: Phase, origin: String) {
     self.id = id
     self.domain = domain
     self.phase = phase
+    self.origin = origin
   }
 }
 
@@ -156,7 +163,7 @@ public protocol VoiceAgentApplicationBridge: AnyObject {
                          validateContext: @escaping () throws -> Void) async throws -> [String: Any]
   func volumeBrickStatus() -> VoiceAgentVolumeBrickStatus?
   func openDataset(id: String, validateContext: @escaping () throws -> Void,
-                   validateRequest: @escaping () throws -> Void) async throws -> [String: Any]
+                   validateRequest: @escaping (_ phase: String) throws -> Void) async throws -> [String: Any]
 }
 
 public extension VoiceAgentApplicationBridge {

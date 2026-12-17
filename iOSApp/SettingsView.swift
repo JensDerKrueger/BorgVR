@@ -350,7 +350,7 @@ struct SettingsView: View {
         }
 #if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent:
-        Form { Section(voiceAgentText("AI Assistant")) { VoiceAgentSettingsView(agent: voiceAgent) } }
+        VoiceAgentSettingsView(agent: voiceAgent)
 #endif
     }
   }

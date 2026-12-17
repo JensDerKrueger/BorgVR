@@ -47,6 +47,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   private var bridge: (any VoiceAgentApplicationBridge)?
   private var observedContext: VoiceAgentContext?
   private var revision: UInt64 = 0
+  private var revisionEvents: [(revision: UInt64, detail: String)] = []
   private var manualOperations = Set<UUID>()
   private var manualChangeRevisions: [String: UInt64] = [:]
   private var lastManualChangeAt: ContinuousClock.Instant?
@@ -111,7 +112,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     bridge.importUpdates.sink { [weak self] in self?.importStatus = $0 }.store(in: &subscriptions)
     bridge.changes.sink { [weak self] event in
       guard let self else { return }
-      self.revision &+= 1
+      self.advanceRevision("domain=\(event.domain) \(event.origin) phase=\(event.phase) event=\(event.id)")
       if event.phase == .began { self.manualOperations.insert(event.id) }
       else { self.manualOperations.remove(event.id) }
       if event.phase == .committed { self.recordManualChange(domain: event.domain) }
@@ -123,14 +124,35 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     refreshKnowledgeWorkspace()
     let next = bridge?.applicationDatasetContext
     guard observedContext != next else { return }
+    let previous = observedContext
     observedContext = next
     guard !scopeTransition else { return }
-    revision &+= 1
+    advanceRevision("dataset_or_edit_state from=\(VoiceAgentContext.diagnostic(previous)) to=\(VoiceAgentContext.diagnostic(next))")
     recordManualChange(domain: "dataset_or_edit_state")
     manualOperations.removeAll()
     bricks?.cancel()
     volumeBrickStatus = nil
     if approval != nil { resolveApproval(false) }
+  }
+
+  private func advanceRevision(_ detail: @autoclosure () -> String) {
+    revision &+= 1
+    guard busy else { return }
+    if revisionEvents.count == 16 { revisionEvents.removeFirst() }
+    revisionEvents.append((revision, detail()))
+  }
+
+  private func reportContextChange(_ check: String, since expected: UInt64?) {
+    var lines = [check, "scopeTransition=\(scopeTransition) current=\(VoiceAgentContext.diagnostic(bridge?.applicationDatasetContext))"]
+    if let expected, revision > expected {
+      let events = revisionEvents.filter { $0.revision > expected }
+      let omitted = revision - expected - UInt64(events.count)
+      if omitted > 0 { lines.append("earlier revisions omitted=\(omitted)") }
+      lines += events.map { "revision=\($0.revision) \($0.detail)" }
+    }
+    let detail = lines.joined(separator: "\n")
+    Self.log.error("Assistant contextChanged: \(detail, privacy: .public)")
+    communication.note("contextChanged", detail: detail)
   }
 
   private func refreshKnowledgeWorkspace() {
@@ -171,9 +193,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   func capturePreviewFrame(maxWidth: Int, previous: (any AssistantPreviewFrame)?, at version: AssistantEvidenceVersion) async throws
     -> (any AssistantPreviewFrame)? {
     let id = generation
-    try check(id, version)
+    try check(id, version, stage: "preview.beforeCapture")
     let preview = try await bridge?.capturePreviewFrame(maxWidth: maxWidth, previous: previous)
-    try check(id, version)
+    try check(id, version, stage: "preview.afterCapture")
     return preview
   }
 
@@ -240,6 +262,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     stepText = nil
     knowledgeActivity = nil
     knowledgeRunState = .running
+    revisionEvents.removeAll(keepingCapacity: true)
     communication.begin(id: id, prompt: prompt)
     errorText = nil
     status = voiceAgentText("Working…")
@@ -278,28 +301,34 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         assistant.onStep = { [weak communication = self.communication] name, outcome, error in
           communication?.step(name, outcome: outcome, error: error)
         }
-        let result = try await assistant.run(prompt, answering: previous?.question,
-          timeLimit: .seconds(self.settings.workMinutes * 60), responseLength: responseLength,
-          onConversationStateChange: { state in
-            guard self.generation == id, !Task.isCancelled, self.history.assistantState != state else { return }
-            self.history.assistantState = state
-            self.conversationDirty = true
-          }, onKnowledgeActivity: { state in
+        let report: @MainActor @Sendable (String, UInt64?) -> Void = { [weak self] check, revision in
+          self?.reportContextChange(check, since: revision)
+        }
+        let result = try await VoiceAgentError.$contextDiagnostic.withValue(report) {
+          try await assistant.run(prompt, answering: previous?.question,
+            timeLimit: .seconds(self.settings.workMinutes * 60), responseLength: responseLength,
+            onConversationStateChange: { state in
+              guard self.generation == id, !Task.isCancelled, self.history.assistantState != state else { return }
+              self.history.assistantState = state
+              self.conversationDirty = true
+            }, onKnowledgeActivity: { state in
+              guard self.generation == id, !Task.isCancelled else { return }
+              self.knowledgeActivity = (package, self.evidenceVersion.opening, state)
+              switch state.phase {
+              case .executing where state.progress != nil: break
+              case .capturingStart, .capturingResult, .executing:
+                self.communication.operation(state.operation ?? state.phase.rawValue)
+              default: self.communication.endOperation()
+              }
+            }) { operation, text in
             guard self.generation == id, !Task.isCancelled else { return }
-            self.knowledgeActivity = (package, self.evidenceVersion.opening, state)
-            switch state.phase {
-            case .executing where state.progress != nil: break
-            case .capturingStart, .capturingResult, .executing:
-              self.communication.operation(state.operation ?? state.phase.rawValue)
-            default: self.communication.endOperation()
+            self.stepText = text
+            if self.settings.speaksProgress, let text {
+              self.speech.speakProgress(text, rateMultiplier: self.settings.speechRateMultiplier,
+                minimumInterval: .seconds(self.settings.progressIntervalSeconds))
             }
-          }) { operation, text in
-          guard self.generation == id, !Task.isCancelled else { return }
-          self.stepText = text
-          if self.settings.speaksProgress, let text {
-            self.speech.speakProgress(text, rateMultiplier: self.settings.speechRateMultiplier)
+            if operation.hasPrefix("inspect.") { self.status = voiceAgentText("Comparing volume previews…") }
           }
-          if operation.hasPrefix("inspect.") { self.status = voiceAgentText("Comparing volume previews…") }
         }
         guard self.generation == id, !Task.isCancelled else { return }
         if !client.model.isEmpty { self.model = client.model }
@@ -373,28 +402,29 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     let id = generation
     let scope = bridge.applicationDatasetContext
     let transitions = VoiceAgentPolicy.datasetTransitions.contains(name)
-    try check(id, version)
+    try check(id, version, stage: "\(name).beforeExecution")
     if transitions { scopeTransition = true }
     defer {
       if transitions {
         scopeTransition = false
         observedContext = bridge.applicationDatasetContext
         refreshKnowledgeWorkspace()
-        revision &+= 1
+        advanceRevision("scopeTransition completed operation=\(name)")
         manualOperations.removeAll()
       }
     }
-    let validateRequest = {
-      try Task.checkCancellation()
-      guard self.generation == id, self.settingsIdentity == self.settings.identity,
-            self.manualOperations.isEmpty, self.revision == version.revision else { throw VoiceAgentError.contextChanged }
+    let validateRequest = { (phase: String) in
+      try self.check(id, version, stage: "\(name).\(phase)", checkOpening: false)
     }
     let validate = {
-      try validateRequest()
+      try validateRequest("validateContext")
       let now = bridge.applicationDatasetContext
       if name == "close_dataset", now == nil { return }
       if ["select_edit_state", "create_edit_state"].contains(name), let scope, now?.hasSameOpening(as: scope) == true { return }
-      guard now == scope else { throw VoiceAgentError.contextChanged }
+      guard now == scope else {
+        throw VoiceAgentError.contextMismatch("\(name).validateContext.scope",
+          "expected=\(VoiceAgentContext.diagnostic(scope)) actual=\(VoiceAgentContext.diagnostic(now))")
+      }
     }
     let result: [String: Any]
     if name == "open_dataset", let destination = arguments["id"] as? String {
@@ -459,10 +489,23 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     return result
   }
 
-  private func check(_ id: UUID, _ version: AssistantEvidenceVersion) throws {
+  private func check(_ id: UUID, _ version: AssistantEvidenceVersion, stage: String, checkOpening: Bool = true) throws {
     try Task.checkCancellation()
-    guard generation == id, settingsIdentity == settings.identity, manualOperations.isEmpty, evidenceVersion == version else {
-      throw VoiceAgentError.contextChanged
+    guard generation == id else {
+      throw VoiceAgentError.contextMismatch("\(stage).generation", "expected=\(id) actual=\(generation)")
+    }
+    guard settingsIdentity == settings.identity else {
+      throw VoiceAgentError.contextMismatch("\(stage).settingsIdentity", "connection settings changed")
+    }
+    guard manualOperations.isEmpty else {
+      throw VoiceAgentError.contextMismatch("\(stage).manualOperations",
+        "expected=empty active=\(manualOperations.map(\.uuidString).sorted())", since: version.revision)
+    }
+    if checkOpening {
+      try version.validate(evidenceVersion, stage: stage)
+    } else if revision != version.revision {
+      throw VoiceAgentError.contextMismatch("\(stage).revision",
+        "expected=\(version.revision) actual=\(revision)", since: version.revision)
     }
   }
 

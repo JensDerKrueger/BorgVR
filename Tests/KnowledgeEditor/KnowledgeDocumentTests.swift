@@ -87,15 +87,18 @@ final class KnowledgeDocumentTests: XCTestCase {
       log.endOperation("observed")
     }
     log.operation("open_dataset")
+    let diagnostic = "check=open_dataset.waitForRenderer.revision expected=2 actual=3\nrevision=3 domain=transform source=mouse"
+    log.note("contextChanged", detail: diagnostic)
     log.step("open_dataset", outcome: "operation_failed", error: TestError.contextChanged)
     log.finish(id: id)
     let run = try XCTUnwrap(log.runs.first)
-    let failed = try XCTUnwrap(run.entries.last)
+    let failed = try XCTUnwrap(run.entries.last(where: { $0.title == "open_dataset" }))
     XCTAssertEqual(failed.title, "open_dataset")
     XCTAssertTrue(failed.failed)
     XCTAssertNotNil(failed.duration)
     XCTAssertTrue(failed.response.contains("operation_failed: TestError.contextChanged\nDataset changed"))
     let text = run.transcript()
+    XCTAssertTrue(text.contains(diagnostic))
     XCTAssertTrue(text.contains("Status: failed\nResult:\n" + failed.response))
     for value in ["Show bones", "decision", "Qwen", "System\nrules", "Full context", "Model output", "observed",
                   "final_reply", "Model calls: 2", "Duration:", "Total:"] {
@@ -126,6 +129,7 @@ final class KnowledgeDocumentTests: XCTestCase {
     let root = String(transcript.dropLast("communication.txt".count))
     let archived = String(decoding: try unzip(["-p", url.path, String(transcript)]), as: UTF8.self)
     XCTAssertEqual(archived, run.transcript(includingImagePaths: true))
+    XCTAssertTrue(archived.contains(diagnostic))
     for path in ["images/001-01.png", "images/003-01.png"] {
       XCTAssertTrue(archived.contains("-> " + path))
       XCTAssertEqual(try unzip(["-p", url.path, root + path]), png)

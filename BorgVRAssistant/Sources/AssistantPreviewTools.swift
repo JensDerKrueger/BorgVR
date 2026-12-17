@@ -234,9 +234,14 @@ final class AssistantPreviewTools {
   }
 
   private func images(_ ids: [String], at version: AssistantEvidenceVersion) throws -> [(id: String, png: Data)] {
-    guard previewVersion == version else { throw VoiceAgentError.contextChanged }
+    guard previewVersion == version else {
+      throw VoiceAgentError.contextMismatch("preview.version",
+        "expected=\(previewVersion?.diagnostic ?? "none") actual=\(version.diagnostic)", since: previewVersion?.revision)
+    }
     return try ids.map { id in
-      guard let candidate = candidates.first(where: { $0.id == id }) else { throw VoiceAgentError.contextChanged }
+      guard let candidate = candidates.first(where: { $0.id == id }) else {
+        throw VoiceAgentError.contextMismatch("preview.candidate", "requested preview missing; available=\(candidates.count)")
+      }
       return (id, candidate.png)
     }
   }
