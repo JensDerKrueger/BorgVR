@@ -7,10 +7,13 @@ extension AssistantKnowledge {
     let assetName: String
     var source: String?
     private(set) var usesPreviews = false
+    private(set) var usesIsovalue = false
 
     @MainActor mutating func resolve(in sources: [String: String]?) throws {
       source = sources?[assetName] ?? Self.bundledSource(assetName)
-      usesPreviews = try compile().usesPreviews
+      let compiled = try compile()
+      usesPreviews = compiled.usesPreviews
+      usesIsovalue = compiled.usesIsovalue
     }
 
     init(from decoder: Decoder) throws {
@@ -35,7 +38,7 @@ extension AssistantKnowledge {
       var errorDescription: String? { "\(location): \(reason)" }
     }
 
-    @MainActor func compile() throws -> (program: CommandInterpreter, usesPreviews: Bool) {
+    @MainActor func compile() throws -> (program: CommandInterpreter, usesPreviews: Bool, usesIsovalue: Bool) {
       guard let text = source else {
         throw ScriptError(location: assetName, reason: CommandResultCode.fileOpenFailed.description)
       }
@@ -45,15 +48,22 @@ extension AssistantKnowledge {
       var publishes = false
       var emitsReport = false
       var usesImaging = false
+      var iso = false
+      var transfer = false
       if result == .success {
         result = program.validateInstructions { tokens in
-          if ["storetf", "restoretf", "smoothstep", "describe", "publish", "apply_preview", "apply_colored_preview"].contains(tokens[0]) {
-            usesImaging = true
+          switch tokens[0] {
+          case "storeiso", "restoreiso", "isovalue":
+            iso = true
+            return tokens.count == (tokens[0] == "isovalue" ? 2 : 1)
+          case "storetf", "restoretf", "smoothstep", "apply_colored_preview", "rendermode":
+            transfer = true
+          case "describe", "publish", "apply_preview": usesImaging = true
+          default: break
           }
           switch tokens[0] {
           case "storetf", "restoretf", "apply_preview", "apply_colored_preview": return tokens.count == 1
           case "rendermode":
-            usesImaging = true
             return tokens.count == 2 && VoiceAgentFeatures.Mode(rawValue: tokens[1]) != nil
           case "publish":
             publishes = true
@@ -86,13 +96,15 @@ extension AssistantKnowledge {
           }
         }
       }
-      let hasOutput = usesImaging || emitsPreview ? emitsPreview && publishes : emitsReport
-      guard result == .success, hasOutput else {
+      let hasOutput = iso || transfer || usesImaging || emitsPreview ? emitsPreview && publishes : emitsReport
+      guard result == .success, hasOutput, !(iso && transfer) else {
         let line = program.lastErrorLine.map { ":\($0)" } ?? ""
-        throw ScriptError(location: assetName + line, reason: result == .success ? "Expected a report or emit preview and publish" : result.description)
+        let reason = iso && transfer ? "Use separate scripts for isovalue and transfer function previews." :
+          (result == .success ? "Expected a report or emit preview and publish" : result.description)
+        throw ScriptError(location: assetName + line, reason: reason)
       }
       program.remainingInstructions = 50_000
-      return (program, emitsPreview)
+      return (program, emitsPreview, iso)
     }
   }
 
@@ -111,9 +123,12 @@ extension AssistantKnowledge {
     }
     var requiredTools: Set<String> {
       switch kind {
-        case .screenshot: ["capture_screenshot"]
-        case .script: script?.usesPreviews == true
-          ? ["get_transfer_function", "set_transfer_function", "wait_until_rendered", "capture_screenshot"] : []
+        case .screenshot: return ["capture_screenshot"]
+        case .script:
+          guard let script, script.usesPreviews else { return [] }
+          return script.usesIsovalue
+            ? ["set_iso_value", "wait_until_rendered", "capture_screenshot"]
+            : ["get_transfer_function", "set_transfer_function", "wait_until_rendered", "capture_screenshot"]
       }
     }
   }
@@ -121,19 +136,23 @@ extension AssistantKnowledge {
   struct Workflow: Decodable {
     let id: String
     let description: String
+    let onNoMatch: String?
     var steps: [Step]
 
+    var usesIsovalue: Bool { steps.contains { $0.script?.usesIsovalue == true } }
     var usesPreviews: Bool { steps.contains { $0.script?.usesPreviews == true } }
     var usesImages: Bool { usesPreviews || steps.contains { $0.kind == .screenshot } }
 
     func available(native: Set<String>, mode: VoiceAgentFeatures.Mode?, imagesAllowed: Bool) -> Bool {
       if usesImages && !imagesAllowed { return false }
+      if usesIsovalue && mode != .iso { return false }
+      if usesPreviews && !usesIsovalue && mode == .iso && !native.contains("set_render_mode") { return false }
       if usesPreviews && (mode == .unlit2D || mode == .lit2D) { return false }
       return steps.allSatisfy { $0.requiredTools.isSubset(of: native) }
     }
 
     var definition: [String: Any] {
-      let properties: [String: Any] = usesPreviews
+      let properties: [String: Any] = usesPreviews && !usesIsovalue
         ? ["channel": ["type": "integer", "minimum": 0, "maximum": 3]] : [:]
       return ["name": id, "description": description,
               "inputSchema": ["type": "object", "additionalProperties": false, "properties": properties]]
@@ -162,6 +181,7 @@ final class AssistantScriptRuntime {
     var images: [(id: String, png: Data)] = []
     var note: String?
     var decision: AssistantDecision?
+    var noMatch = false
   }
 
   init(workspace: any AssistantWorkspace, model: any AssistantDecisionModel) {
@@ -242,15 +262,14 @@ final class AssistantScriptRuntime {
 
   private struct Frame {
     let id: String
-    let opacity: GSCRamp
+    let setting: AssistantPreviewTools.Setting
     let image: any AssistantPreviewFrame
-    let palette: String
     let mode: VoiceAgentFeatures.Mode?
 
-    @MainActor func candidate(channel: Int) throws -> AssistantPreviewTools.Candidate {
+    @MainActor func candidate() throws -> AssistantPreviewTools.Candidate {
       let png = try image.png()
       if image.isRaw { AssistantScriptTiming.current?.encodedPreviews += 1 }
-      return .init(id: id, opacity: opacity, channel: channel, palette: palette, png: png, mode: mode)
+      return .init(id: id, setting: setting, png: png, mode: mode)
     }
   }
 
@@ -287,6 +306,7 @@ final class AssistantScriptRuntime {
       try await RenderOperationTiming.local.withValue(timing.render) {
         try await runImaging(script, asset: asset, channel: channel, at: version, request: request,
                              initialMode: (state["renderMode"] as? String).flatMap(VoiceAgentFeatures.Mode.init(rawValue:)),
+                             initialIso: (state["normalizedIsoValue"] as? NSNumber)?.floatValue,
                              dataset: dataset, deadline: deadline, timing: timing, progress: progress)
       }
     }
@@ -316,7 +336,7 @@ final class AssistantScriptRuntime {
 
   private func runImaging(_ script: CommandInterpreter, asset: AssistantKnowledge.Script,
                           channel: Int, at version: AssistantEvidenceVersion, request: String,
-                          initialMode: VoiceAgentFeatures.Mode?,
+                          initialMode: VoiceAgentFeatures.Mode?, initialIso: Float?,
                           dataset: [String: Any], deadline: ContinuousClock.Instant, timing: AssistantScriptTiming,
                           progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
     var output = Output()
@@ -342,13 +362,22 @@ final class AssistantScriptRuntime {
       try AssistantCommandRejection.check(result)
       return result
     }
-    var original: [[Int]]?
+    enum Original {
+      case transfer([[Int]])
+      case isovalue(Float)
+    }
+    var original: Original?
     var previewMode: VoiceAgentFeatures.Mode?
     var stored = false
     var useRaw = timing.prefersRawCapture
     func restore() async throws {
-      guard let samples = original else { throw VoiceAgentError.protocolViolation }
-      _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
+      switch original {
+      case .transfer(let samples):
+        _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
+      case .isovalue(let value):
+        _ = try await command("set_iso_value", ["value": value])
+      case nil: throw VoiceAgentError.protocolViolation
+      }
       if let initialMode, let previewMode, previewMode != initialMode {
         _ = try await command("set_render_mode", ["mode": initialMode.rawValue])
       }
@@ -363,7 +392,7 @@ final class AssistantScriptRuntime {
         let table = state["structuredContent"] as? [String: Any]
         guard let samples = table?["samples"] as? [[Int]], (2...65536).contains(samples.count),
               table?["samplesArePreview"] as? Bool != true else { throw VoiceAgentError.commandFailed }
-        original = samples
+        original = .transfer(samples)
         return ""
       }
     }
@@ -380,7 +409,15 @@ final class AssistantScriptRuntime {
         return ""
       }
     }
-    script.registerCommand("restoretf", []) { [weak script] _ in
+    script.registerCommand("storeiso", []) { _ in
+      guard !stored, !report.published, initialMode == .iso, enabledModes.contains(.iso),
+            let initialIso, (0...1).contains(initialIso) else { return .invalidArguments }
+      stored = true
+      original = .isovalue(initialIso)
+      previewMode = .iso
+      return .success
+    }
+    script.registerCommand(asset.usesIsovalue ? "restoreiso" : "restoretf", []) { [weak script] _ in
       guard let script else { return .invalidArguments }
       return script.suspend {
         try await restore()
@@ -412,22 +449,33 @@ final class AssistantScriptRuntime {
     let prefix = "scan-" + String(UUID().uuidString.prefix(8))
     var renders = 0
     var writes = 0
-    var current: (ramp: GSCRamp, palette: String)?
+    var current: AssistantPreviewTools.Setting?
     var pendingProgress: (Int, Int)?
+    script.registerCommand("isovalue", [.float]) { [weak script, self] args in
+      guard let script, case .isovalue = original, writes < 512,
+            case .float(let value) = args[0], (0...1).contains(value) else { return .invalidArguments }
+      return script.suspend { [self] in
+        writes += 1
+        effectInFlight = true
+        _ = try await command("set_iso_value", ["value": value])
+        current = .isovalue(value)
+        return ""
+      }
+    }
     imaging.register(in: script, smoothstep: { [self] target, ramp, palette in
-      guard target == channel, let original, writes < 512 else { throw VoiceAgentError.protocolViolation }
+      guard target == channel, case .transfer(let original) = original, writes < 512 else { throw VoiceAgentError.protocolViolation }
       writes += 1
       let samples = ramp.samples(count: original.count, rainbow: palette == "rainbow")
         .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
       effectInFlight = true
       _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
-      current = (ramp, palette)
+      current = .transfer(channel: channel, ramp: ramp, palette: palette)
     }, capture: { size, previous in
       guard let current, original != nil, renders < 512 else { throw VoiceAgentError.protocolViolation }
       let image = try await capture(size, previous?.image)
       renders += 1
       timing.captures += 1
-      return Frame(id: "\(prefix)-\(renders)", opacity: current.ramp, image: image, palette: current.palette, mode: previewMode)
+      return Frame(id: "\(prefix)-\(renders)", setting: current, image: image, mode: previewMode)
     }, difference: { before, after in
       try await AssistantScriptTiming.difference(before.image, after.image, color: true)
     }, progress: { pendingProgress = ($0, $1) })
@@ -439,7 +487,7 @@ final class AssistantScriptRuntime {
       return script.suspend { [self] in
         try check()
         let items = try AssistantScriptTiming.measure(.previewSelection) {
-          try report.previews.map { try $0.candidate(channel: channel) }
+          try report.previews.map { try $0.candidate() }
         }
         output.images = tools.publish(items, at: version, direct: direct)
         output.report = report.fields
@@ -476,7 +524,10 @@ final class AssistantScriptRuntime {
         let result = try await selectPreview(using: vision, request: request, instructions: instructions,
                                              descriptions: descriptions, check: check)
         selection = result
-        guard result.previewID != nil else { return "none" }
+        guard result.previewID != nil else {
+          output.noMatch = true
+          return "none"
+        }
         return result.rgb == nil ? "original" : "colored"
       })
     }
@@ -511,7 +562,7 @@ final class AssistantScriptRuntime {
       if output.decision != nil, let id = selection?.previewID { tools.provided(id) }
       return output
     } catch {
-      // Keep the frame on Stop or takeover. Otherwise unwind an unfinished TF scope.
+      // Keep the frame on Stop or takeover. Otherwise restore the original settings.
       if effectInFlight, original != nil, !Task.isCancelled, workspace.evidenceVersion == version { try await restore() }
       throw error
     }

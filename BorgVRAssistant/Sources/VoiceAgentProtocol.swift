@@ -592,7 +592,6 @@ struct AssistantConversationState: Codable, Equatable {
       let attempt: Int
       let status: String
       let finding: String
-      let isGoalCheck: Bool
     }
 
     func matches(datasetID: String?, opening: UUID?) -> Bool {

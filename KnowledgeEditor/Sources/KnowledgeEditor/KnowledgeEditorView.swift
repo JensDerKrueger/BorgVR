@@ -59,13 +59,14 @@ public struct KnowledgeStatus {
 
 public struct KnowledgeActivity: Equatable {
   public enum Phase: String {
-    case intake, updatingState, deciding, executing, reviewing, reviewingReply
+    case intake, updatingState, navigating, deciding, executing, reviewing, reviewingReply
     case capturingStart, capturingResult, describingPreviews, selectingPreview
 
     var title: String {
       switch self {
         case .intake: ke("Reading request")
         case .updatingState: ke("Updating state")
+        case .navigating: ke("Choosing path")
         case .deciding: ke("Choosing next step")
         case .executing: ke("Running operation")
         case .reviewing: ke("Checking result")
@@ -88,10 +89,11 @@ public struct KnowledgeActivity: Equatable {
   public let goal: String?
   public let previousOperation: String?
   public let progress: String?
+  public let choices: [KnowledgeChoice]
 
   public init(package: Data, path: [String], stepIDs: Set<String> = [], ruleIDs: Set<String> = [],
               operation: String? = nil, isRunning: Bool = true, phase: Phase = .executing,
-              goal: String? = nil, previousOperation: String? = nil, progress: String? = nil) {
+              goal: String? = nil, previousOperation: String? = nil, progress: String? = nil, choices: [KnowledgeChoice] = []) {
     self.package = package
     self.path = path
     self.stepIDs = stepIDs
@@ -102,6 +104,7 @@ public struct KnowledgeActivity: Equatable {
     self.goal = goal
     self.previousOperation = previousOperation
     self.progress = progress
+    self.choices = choices
   }
 
   var location: [String] { stepIDs.count == 1 ? path + stepIDs : path }
@@ -432,7 +435,7 @@ public struct KnowledgeEditorView: View {
 
   private func graph(_ document: KnowledgeDocument, asList: Bool, inline: Bool) -> some View {
     let workspaceKind = session.hasDraft ? nil : status?.workspace.nodeKind
-    let visible = document.nodes.filter { matches([$0.id, $0.description, $0.kind.title] + $0.operations + $0.ruleIDs + $0.methodNames) }
+    let visible = document.nodes.filter { matches([$0.id, $0.description, $0.capability, $0.kind.title] + $0.operations + $0.ruleIDs) }
     return Group {
       if document.nodes.isEmpty {
         VStack(spacing: 12) {
@@ -485,7 +488,7 @@ public struct KnowledgeEditorView: View {
       } else {
         List {
           ForEach(rules) { rule in
-            itemRow(rule.id, summary: rule.text, icon: "text.alignleft", active: live?.ruleIDs.contains(rule.id) == true,
+            itemRow(rule.id, summary: rule.text, icon: rule.icon, active: live?.ruleIDs.contains(rule.id) == true,
                     selection: .rule(rule.id), inline: inline)
           }
         }.listStyle(.plain)

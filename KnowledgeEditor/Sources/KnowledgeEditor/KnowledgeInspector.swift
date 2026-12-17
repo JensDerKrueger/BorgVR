@@ -43,7 +43,7 @@ struct KnowledgeInspector: View {
     let parents = document.parents(of: node.id)
     let candidates = document.nodes.filter {
       node.kind.childKinds.contains($0.kind) && !node.children.contains($0.id) &&
-        ($0.kind != .method || document.parents(of: $0.id).isEmpty)
+        (!$0.kind.isMethod || document.parents(of: $0.id).isEmpty)
     }
     return Group {
       identity(node.id, subtitle: node.kind.title, icon: node.kind.icon, active: activity?.contains(node.id) == true,
@@ -52,6 +52,13 @@ struct KnowledgeInspector: View {
         select(.node(id))
       }
       multiline("Description", text: nodeValue(node, \.description))
+      if node.kind.isMethod || node.kind.isStep {
+        multiline("Capability in parent summary", text: nodeValue(node, \.capability), height: 58)
+        if node.capability.isEmpty {
+          Text(ke("Uses the description when empty.")).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      navigationPreview(node)
       ForEach(node.operations.filter { document.scriptReferences[$0] != nil }, id: \.self) { operation in
         if let name = document.scriptReferences[operation] {
           section(operation) {
@@ -80,17 +87,51 @@ struct KnowledgeInspector: View {
         }
       }
       if node.kind.acceptsOperations {
-        let suggestions = (node.kind == .observe || node.kind == .verify)
-          ? operations?.observations.union(document.workflowIDs) : operations?.changes
+        let suggestions = operations?.allowed(for: node.kind, workflows: document.workflowIDs)
         TokenEditor(title: "Operations", values: nodeValue(node, \.operations), suggestions: suggestions)
       }
-      if node.kind == .method {
-        TokenEditor(title: "Method names", values: nodeValue(node, \.methodNames))
+      if node.kind == .automatic {
+        Toggle(ke("Skip if unavailable"), isOn: nodeValue(node, \.ifAvailable))
+      }
+      if node.kind == .apply && (!node.selection.isEmpty || parents.contains { $0.kind == .sequence }) {
+        section("Selection from previous read") {
+          TextField("list.field", text: nodeValue(node, \.selection))
+            .textFieldStyle(.roundedBorder)
+            .accessibilityLabel(ke("Selection from previous read"))
+          Text(ke("Optional: bind a string argument to the matching field of a returned row."))
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      if node.kind.isMethod {
+        Picker(ke("Method"), selection: nodeValue(node, \.kind)) {
+          ForEach([NodeKind.method, .sequence], id: \.self) { kind in
+            Text(kind.title).tag(kind)
+          }
+        }
+        .pickerStyle(.segmented)
+        .disabled(!node.operations.isEmpty || node.returnTo != nil || node.children.contains {
+          document.node($0)?.kind == .automatic || document.node($0)?.selection.isEmpty == false
+        })
       }
       if !node.kind.childKinds.isEmpty {
-        section("Child nodes") {
+        section(node.kind == .sequence ? "Execution order" : "Child nodes") {
           linkedItems(nodeValue(node, \.children), icon: { document.node($0)?.kind.icon ?? "questionmark.circle" },
-                      select: { select(.node($0)) })
+                      select: { select(.node($0)) }, numbered: node.kind == .sequence)
+          if node.kind == .sequence {
+            let targets = document.returnTargets(for: node)
+            Picker(selection: nodeValue(node, \.returnTo)) {
+              Text(ke("End sequence")).tag(String?.none)
+              ForEach(targets, id: \.self) { id in
+                Text(verbatim: id).tag(Optional(id))
+              }
+              if let current = node.returnTo, !targets.contains(current) {
+                Label(current, systemImage: "exclamationmark.triangle").tag(Optional(current)).disabled(true)
+              }
+            } label: {
+              Label(ke("After last step"), systemImage: "arrow.uturn.backward")
+            }
+            .pickerStyle(.menu)
+          }
           HStack {
             IdentifierButton(title: "Add child", icon: "plus", choices: node.kind.childKinds) { id, kind in
               guard let kind else { return }
@@ -107,11 +148,13 @@ struct KnowledgeInspector: View {
           }
         }
       }
-      if node.kind.acceptsRules {
-        let candidates = document.rules.filter { !node.ruleIDs.contains($0.id) }
+      if node.kind.acceptsExecutionRules || document.acceptsRule(at: node, navigation: true) {
+        let candidates = document.rules.filter {
+          !node.ruleIDs.contains($0.id) && document.acceptsRule(at: node, navigation: $0.navigation)
+        }
         section("Expert rules") {
           linkedItems(nodeValue(node, \.ruleIDs), icon: {
-            activity?.ruleIDs.contains($0) == true ? "record.circle" : "text.alignleft"
+            activity?.ruleIDs.contains($0) == true ? "record.circle" : (document.rule($0)?.icon ?? "text.alignleft")
           }, select: { select(.rule($0)) }, canReorder: false)
           HStack {
             IdentifierButton(title: "Add rule", icon: "plus") { id, _ in
@@ -131,17 +174,75 @@ struct KnowledgeInspector: View {
     }
   }
 
+  @ViewBuilder private func navigationPreview(_ node: KnowledgeNode) -> some View {
+    let live = activity?.path.last == node.id ? activity?.choices ?? [] : []
+    let options = document.configuredChoices(at: node)
+    if !live.isEmpty {
+      section("Options sent to the model") { numberedOptions(live) }
+    } else {
+      if node.kind == .goal || node.kind.isMethod, !node.children.isEmpty {
+        section("Capabilities") {
+          ForEach(node.children, id: \.self) { id in
+            if let child = document.node(id) {
+              Button { select(.node(id)) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                  Image(systemName: child.kind.icon).foregroundStyle(child.kind.tint)
+                  Text(verbatim: child.capability.isEmpty ? child.description : child.capability)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                  Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.leading).font(.callout)
+              }
+              .buttonStyle(.plain)
+              .help(child.id)
+            }
+          }
+        }
+      }
+      if options.count > 1 {
+        DisclosureGroup(ke("Configured options")) { numberedOptions(options) }
+      }
+    }
+  }
+
+  private func numberedOptions(_ options: [KnowledgeChoice]) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text("\(index + 1).").monospacedDigit().foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: option.description).font(.callout.weight(.medium))
+            ForEach(option.capabilities, id: \.self) { text in
+              Text(verbatim: text).font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .textSelection(.enabled)
+  }
+
   private func ruleInspector(_ rule: KnowledgeRule) -> some View {
     let linked = document.nodes(using: rule.id)
-    let candidates = document.nodes.filter { $0.kind.acceptsRules && !$0.ruleIDs.contains(rule.id) }
-    let scope = linked.isEmpty ? (rule.operations.isEmpty ? "General rule" : "Operation rule") : "Linked rule"
+    let candidates = document.nodes.filter {
+      document.acceptsRule(at: $0, navigation: rule.navigation) && !$0.ruleIDs.contains(rule.id)
+    }
+    let scope = !linked.isEmpty ? "Linked rule" : rule.navigation ? "Unlinked rule" :
+      (rule.operations.isEmpty ? "General rule" : "Operation rule")
     let suggestions = operations.map { $0.observations.union($0.changes).union(document.workflowIDs) }
     return Group {
-      identity(rule.id, subtitle: ke(scope), icon: "text.alignleft", active: activity?.ruleIDs.contains(rule.id) == true,
+      identity(rule.id, subtitle: ke(scope), icon: rule.icon, active: activity?.ruleIDs.contains(rule.id) == true,
                canDelete: true) { id in
         try session.edit { try $0.renameRule(rule.id, to: id) }
         select(.rule(id))
       }
+      Picker(ke("Rule use"), selection: ruleValue(rule, \.navigation)) {
+        Text(ke("Navigation")).tag(true)
+        Text(ke("Execution")).tag(false)
+      }
+      .pickerStyle(.segmented)
+      .disabled(!linked.allSatisfy { document.acceptsRule(at: $0, navigation: !rule.navigation) })
       multiline("Rule text", text: ruleValue(rule, \.text), height: 176)
       TokenEditor(title: "Operations", values: ruleValue(rule, \.operations), suggestions: suggestions)
       section("Linked nodes") {
@@ -201,9 +302,10 @@ struct KnowledgeInspector: View {
   }
 
   private func linkedItems(_ items: Binding<[String]>, icon: @escaping (String) -> String, select: @escaping (String) -> Void,
-                           canReorder: Bool = true) -> some View {
+                           canReorder: Bool = true, numbered: Bool = false) -> some View {
     ForEach(Array(items.wrappedValue.enumerated()), id: \.offset) { index, id in
       HStack(spacing: 7) {
+        if numbered { Text("\(index + 1).").monospacedDigit().foregroundStyle(.secondary) }
         linkRow(id, icon: icon(id)) { select(id) }
         if canReorder && items.wrappedValue.count > 1 {
           actionButton("arrow.up", "Move up") { move(items, from: index, to: index - 1) }.disabled(index == 0)

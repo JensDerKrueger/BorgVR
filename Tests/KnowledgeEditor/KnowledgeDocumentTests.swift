@@ -192,6 +192,108 @@ final class KnowledgeDocumentTests: XCTestCase {
        {"id":"check","kind":"verify","description":"Check","operations":["inspect.example"],"ruleIDs":["r"],"tag":42}]}}
     """.utf8)
 
+  func testOrderedSequencePreservesSelectionAndRejectsBrokenDependencies() throws {
+    var document = try KnowledgeDocument(data: fixture)
+    let tools = KnowledgeOperations(observations: ["list"], changes: ["rotate"])
+    try document.addNode(id: "ordered", kind: .sequence, parent: "goal")
+    try document.addNode(id: "fetch", kind: .automatic, parent: "ordered")
+    try document.addNode(id: "choose", kind: .apply, parent: "ordered")
+    for i in document.nodes.indices where document.nodes[i].description.isEmpty {
+      document.nodes[i].description = "Step"
+    }
+    let fetch = try XCTUnwrap(document.nodes.firstIndex { $0.id == "fetch" })
+    let choose = try XCTUnwrap(document.nodes.firstIndex { $0.id == "choose" })
+    document.nodes[fetch].operations = ["list"]
+    document.nodes[choose].operations = ["rotate"]
+    document.nodes[choose].selection = "rows.axis"
+    try document.renameNode("fetch", to: "read")
+    var saved = try KnowledgeDocument(data: document.data())
+    XCTAssertEqual(saved.issues(operations: tools), [])
+    XCTAssertEqual(saved.node("ordered")?.children, ["read", "choose"])
+    XCTAssertEqual(saved.node("choose")?.selection, "rows.axis")
+    XCTAssertThrowsError(try saved.link("read", to: "left"))
+    let ordered = try XCTUnwrap(saved.nodes.firstIndex { $0.id == "ordered" })
+    saved.nodes[ordered].children.reverse()
+    XCTAssertFalse(saved.issues(operations: tools).isEmpty)
+    saved.nodes[ordered].children.reverse()
+    saved.nodes[fetch].operations = ["rotate"]
+    XCTAssertFalse(saved.issues(operations: tools).isEmpty)
+  }
+
+  func testSequenceReturnEdgeTracksEditsAndRequiresAChange() throws {
+    var doc = try KnowledgeDocument(data: fixture)
+    try doc.addNode(id: "loop", kind: .sequence, parent: "goal")
+    try doc.addNode(id: "image", kind: .automatic, parent: "loop")
+    try doc.addNode(id: "adjust", kind: .apply, parent: "loop")
+    let loop = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "loop" })
+    let image = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "image" })
+    let adjust = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "adjust" })
+    doc.nodes[loop].description = "Inspect and adjust"
+    doc.nodes[image].description = "Render"
+    doc.nodes[image].operations = ["capture"]
+    doc.nodes[image].ifAvailable = true
+    doc.nodes[adjust].description = "Align"
+    doc.nodes[adjust].operations = ["rotate"]
+    doc.nodes[loop].returnTo = "image"
+    try doc.renameNode("image", to: "snapshot")
+    var saved = try KnowledgeDocument(data: doc.data())
+    XCTAssertEqual(saved.issues(operations: KnowledgeOperations(observations: ["capture"], changes: ["rotate"])), [])
+    XCTAssertEqual(saved.node("loop")?.returnTo, "snapshot")
+    XCTAssertEqual(saved.node("snapshot")?.ifAvailable, true)
+    let layout = GraphLayout(document: saved)
+    XCTAssertEqual(layout.returns.first?.from, "adjust")
+    XCTAssertEqual(layout.returns.first?.to, "snapshot")
+    saved.nodes[adjust].selection = "rows.id"
+    XCTAssertFalse(saved.issues(operations: nil).isEmpty)
+    saved.nodes[adjust].selection = ""
+    saved.nodes[adjust].kind = .automatic
+    XCTAssertTrue(saved.returnTargets(for: saved.nodes[loop]).isEmpty)
+    XCTAssertFalse(saved.issues(operations: nil).isEmpty)
+    saved.removeNode("snapshot")
+    XCTAssertNil(saved.node("loop")?.returnTo)
+  }
+
+  func testNumberedChoicesUseEditableCapabilitiesNotIdentifiers() throws {
+    var doc = try KnowledgeDocument(data: fixture)
+    let left = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "left" })
+    doc.nodes[left].capability = "Adjust orientation"
+    try doc.renameNode("left", to: "internal.branch")
+    let saved = try KnowledgeDocument(data: doc.data())
+    let root = try XCTUnwrap(saved.node("root"))
+    let goal = try XCTUnwrap(saved.configuredChoices(at: root).first)
+    XCTAssertEqual(goal.capabilities, ["Adjust orientation", "Right"])
+    let choices = saved.configuredChoices(at: try XCTUnwrap(saved.node("goal")))
+    XCTAssertEqual(choices.map(\.id), ["internal.branch", "right"])
+    let payload = choices[0].payload(number: 1)
+    XCTAssertEqual(Set(payload.keys), ["number", "description", "capabilities"])
+    XCTAssertEqual(payload["number"] as? Int, 1)
+    XCTAssertEqual(payload["description"] as? String, "Left")
+    XCTAssertEqual(payload["capabilities"] as? [String], ["Check"])
+    doc.nodes[left].capability = String(repeating: "x", count: 241)
+    XCTAssertFalse(doc.issues(operations: nil).isEmpty)
+  }
+
+  func testNavigationRulesRoundTripAndLinkScope() throws {
+    var doc = try KnowledgeDocument(data: fixture)
+    try doc.addRule(id: "choose", to: "goal")
+    let rule = try XCTUnwrap(doc.rules.firstIndex { $0.id == "choose" })
+    doc.rules[rule].text = "Choose a suitable route."
+    doc.rules[rule].operations = ["rotate"]
+    let method = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "left" })
+    doc.nodes[method].ruleIDs.append("choose")
+    let saved = try KnowledgeDocument(data: doc.data())
+    XCTAssertEqual(saved.rule("choose")?.navigation, true)
+    XCTAssertEqual(saved.rule("r")?.navigation, false)
+    XCTAssertEqual(saved.nodes(using: "choose").map(\.id), ["goal", "left"])
+    XCTAssertTrue(saved.issues(operations: nil).isEmpty)
+    doc.rules[rule].navigation = false
+    XCTAssertFalse(doc.issues(operations: nil).isEmpty)
+    doc = saved
+    let check = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "check" })
+    doc.nodes[check].ruleIDs.append("choose")
+    XCTAssertFalse(doc.issues(operations: nil).isEmpty)
+  }
+
   func testMethodRuleRoundTrip() throws {
     var document = try KnowledgeDocument(data: fixture)
     try document.addRule(id: "method.hint", to: "left")

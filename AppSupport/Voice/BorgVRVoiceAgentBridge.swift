@@ -130,9 +130,9 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     var tools = router.toolDefinitions
     if let index = tools.firstIndex(where: { $0["name"] as? String == "search_datasets" }) {
       tools[index]["description"] = """
-      Call with {} first for dataset IDs and short descriptions. Match the user's intent by meaning, not literal words. \
+      Use {} for dataset IDs and short descriptions. \
       If needed, pass ids from that list for metadata on just those candidates, with histogram=true for 32 first-channel bins. \
-      Use nextOffset as offset for more results. Open a clear match directly using open_dataset with its exact id.
+      Use nextOffset as offset for more results.
       """
       tools[index]["inputSchema"] = ["type": "object", "additionalProperties": false, "properties": [
         "offset": ["type": "integer", "minimum": 0, "maximum": BorgVRMCPCatalogBudget.maximumEntries],

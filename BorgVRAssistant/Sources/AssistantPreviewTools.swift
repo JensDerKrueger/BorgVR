@@ -155,11 +155,19 @@ extension AssistantKnowledge {
 
 @MainActor
 final class AssistantPreviewTools {
+  enum Setting {
+    case transfer(channel: Int, ramp: GSCRamp, palette: String)
+    case isovalue(Float)
+
+    var supportsTint: Bool {
+      if case .transfer = self { return true }
+      return false
+    }
+  }
+
   struct Candidate {
     let id: String
-    let opacity: GSCRamp
-    let channel: Int
-    let palette: String
+    let setting: Setting
     let png: Data
     let mode: VoiceAgentFeatures.Mode?
   }
@@ -190,8 +198,12 @@ final class AssistantPreviewTools {
   func offer(at version: AssistantEvidenceVersion, attached: Set<String>, direct: Bool) -> Offer {
     let eligible = previewVersion == version ? Set(candidates.map(\.id)) : []
     let delivered = deliveredPreviews.intersection(eligible)
-    var offer = Offer(tools: [Self.applyPreviewTool, Self.applyColoredPreviewTool],
-                      attached: eligible.intersection(attached))
+    let visible = eligible.intersection(attached)
+    // A report may list more IDs than the script selected or the model actually saw.
+    let writable = delivered.union(visible).sorted()
+    let tintable = candidates.filter { $0.setting.supportsTint && writable.contains($0.id) }.map(\.id)
+    var offer = Offer(tools: Self.applyPreviewTools(ids: writable, tintable: tintable), attached: visible)
+    if tintable.isEmpty { offer.unavailable.insert(AssistantKnowledge.coloredPreviewTool) }
     if direct {
       let unseen = remainingPreviews(at: version, excluding: attached)
       offer.tools.append(Self.nextPreviewsTool)
@@ -201,7 +213,7 @@ final class AssistantPreviewTools {
                           "status": unseen.isEmpty ? "no_unseen_previews_remain" : "more_previews_available"]
       }
     }
-    if eligible.isDisjoint(with: delivered.union(attached)) {
+    if writable.isEmpty {
       offer.unavailable.formUnion(AssistantKnowledge.previewWriteTools)
     }
     return offer
@@ -257,10 +269,14 @@ final class AssistantPreviewTools {
     let colored: Bool
     let mode: VoiceAgentFeatures.Mode?
     let commandArguments: [String: Any]
-    var operation: String { "set_transfer_function" }
+    let operation: String
     var receiptOperation: String { colored ? AssistantKnowledge.coloredPreviewTool : operation }
 
     func receipt(unchanged: Bool) -> String {
+      if operation == "set_iso_value" {
+        return unchanged ? "The selected isovalue for \(id) was already active." :
+          "Applied the isovalue from \(id). The render mode is still ISO. Judge the result from the live render."
+      }
       if colored {
         return unchanged
           ? "The selected alpha ramp and RGB tint are already active. No TF change. Verify the live render if it has not been checked."
@@ -277,20 +293,37 @@ final class AssistantPreviewTools {
     guard let id = arguments["id"] as? String, let candidate = candidates.first(where: { $0.id == id }),
           previewVersion == version, deliveredPreviews.contains(id) else { throw VoiceAgentError.protocolViolation }
     let colored = name == AssistantKnowledge.coloredPreviewTool
+    switch candidate.setting {
+    case .isovalue(let value):
+      guard !colored, workspace.features.modes.contains(.iso),
+            workspace.operations().contains(where: { $0["name"] as? String == "set_iso_value" }) else {
+        throw AssistantCommandRejection(detail: "This preview requires isovalue mode and cannot be tinted.")
+      }
+      return Write(id: id, modelArguments: arguments, colored: false, mode: .iso,
+                   commandArguments: ["value": value], operation: "set_iso_value")
+    case .transfer(let channel, let ramp, let palette):
+      return try await transferWrite(candidate, channel: channel, ramp: ramp, palette: palette, colored: colored,
+                                     arguments: arguments, at: version, workspace: workspace)
+    }
+  }
+
+  private func transferWrite(_ candidate: Candidate, channel: Int, ramp: GSCRamp, palette: String, colored: Bool,
+                             arguments: [String: Any], at version: AssistantEvidenceVersion,
+                             workspace: any AssistantWorkspace) async throws -> Write {
     let tint: SIMD3<UInt8>?
     if colored {
       guard let rgb = arguments["rgb"] as? [Double], rgb.count == 3, rgb.allSatisfy({ (0...1).contains($0) }) else { throw VoiceAgentError.protocolViolation }
       let bytes = rgb.map { UInt8(($0 * 255).rounded()) }
       tint = SIMD3(bytes[0], bytes[1], bytes[2])
     } else { tint = nil }
-    let table = try await workspace.execute("get_transfer_function", arguments: ["channel": candidate.channel], at: version)
+    let table = try await workspace.execute("get_transfer_function", arguments: ["channel": channel], at: version)
     let tf = table["structuredContent"] as? [String: Any] ?? [:]
     guard let count = tf["originalSampleCount"] as? Int ?? (tf["samples"] as? [[Int]])?.count,
           (2...65536).contains(count) else { throw VoiceAgentError.commandFailed }
-    let samples = candidate.opacity.samples(count: count, rainbow: candidate.palette == "rainbow", tint: tint)
+    let samples = ramp.samples(count: count, rainbow: palette == "rainbow", tint: tint)
       .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
-    return Write(id: id, modelArguments: arguments, colored: colored, mode: candidate.mode,
-                 commandArguments: ["channel": candidate.channel, "samples": samples])
+    return Write(id: candidate.id, modelArguments: arguments, colored: colored, mode: candidate.mode,
+                 commandArguments: ["channel": channel, "samples": samples], operation: "set_transfer_function")
   }
 
   static func addContext(to context: inout [String: Any], match matchingPreview: Match?, verifiesVisually: Bool) {
@@ -305,9 +338,9 @@ final class AssistantPreviewTools {
     let matchingPreviewAlreadyActive = !verifiesVisually && matchingPreview?.alreadyActive == true
     if names.contains(AssistantKnowledge.coloredPreviewTool) { notes.append(Self.previewApplicationInstructions) }
     if matchingPreviewAlreadyActive {
-      notes.append("The selected preview already matched the live RGBA before apply_preview. The matching view was already active, so no transfer function was written by this operation. Treat the preview goal as met. Finish or advance and say the matching view was already active; do not claim that you adjusted the transfer function or run another check for this outcome.")
+      notes.append("The selected preview already matched the active settings. Finish or advance and say the matching view was already active; do not claim a change or run another check for this outcome.")
     } else if matchingPreview != nil && !verifiesVisually {
-      notes.append("The current RGBA curve matches the preview selected for this goal. That image already establishes the preview's appearance. Finish or advance without another screenshot or adjustment for the same outcome.")
+      notes.append("The current settings match the preview selected for this goal. That image already establishes the preview's appearance. Finish or advance without another screenshot or adjustment for the same outcome.")
     }
     return notes
   }
@@ -318,21 +351,20 @@ final class AssistantPreviewTools {
                     "properties": ["ids": ["type": "array", "minItems": 1, "maxItems": previewPageSize, "items": ["type": "string"]]]],
   ]
 
-  private static let applyPreviewTool: [String: Any] = [
-    "name": "apply_preview", "description": "Copy an inspected preview's RGB, opacity and selected render mode.",
-    "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id"],
-                    "properties": ["id": ["type": "string"]]],
-  ]
-
-  private static let applyColoredPreviewTool: [String: Any] = [
-    "name": AssistantKnowledge.coloredPreviewTool,
-    "description": "Keep the preview's render mode and alpha ramp and ramp RGB from zero to the supplied color. Replaces all four components.",
-    "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id", "rgb"], "properties": [
-      "id": ["type": "string"],
-      "rgb": ["type": "array", "minItems": 3, "maxItems": 3,
-              "items": ["type": "number", "minimum": 0, "maximum": 1]],
-    ]] as [String: Any],
-  ]
+  private static func applyPreviewTools(ids: [String], tintable: [String]) -> [[String: Any]] {
+    let id: [String: Any] = ["type": "string", "enum": ids]
+    let rgb: [String: Any] = ["type": "array", "minItems": 3, "maxItems": 3,
+                              "items": ["type": "number", "minimum": 0, "maximum": 1]]
+    return [
+      ["name": "apply_preview", "description": "Apply the inspected preview's exact settings and render mode.",
+       "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id"],
+                       "properties": ["id": id]]],
+      ["name": AssistantKnowledge.coloredPreviewTool,
+       "description": "Keep the preview's render mode and alpha ramp and ramp RGB from zero to the supplied color. Replaces all four components.",
+       "inputSchema": ["type": "object", "additionalProperties": false, "required": ["id", "rgb"],
+                       "properties": ["id": ["type": "string", "enum": tintable], "rgb": rgb]]],
+    ]
+  }
 
   private static let previewApplicationInstructions = """
   A colored preview keeps the selected alpha ramp and ramps RGB to the chosen color. Verify the tint on the live render, not on the source image.

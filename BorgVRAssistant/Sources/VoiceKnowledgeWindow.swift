@@ -69,7 +69,7 @@ public struct VoiceKnowledgeWindow: View {
       return KnowledgeActivity(package: trace.package, path: trace.state.path, stepIDs: trace.state.stepIDs,
         ruleIDs: trace.state.ruleIDs, operation: trace.state.operation, isRunning: agent.knowledgeRunState == .running,
         phase: .init(rawValue: trace.state.phase.rawValue) ?? .deciding, goal: trace.state.goal,
-        previousOperation: trace.state.previousOperation, progress: trace.state.progress)
+        previousOperation: trace.state.previousOperation, progress: trace.state.progress, choices: trace.state.choices)
     }
     let workspace: KnowledgeStatus.Workspace = if let dataset = agent.knowledgeWorkspace.datasetTitle ?? agent.knowledgeWorkspace.datasetID {
       agent.knowledgeWorkspace.ready ? .rendering(dataset) : .loading(dataset)
@@ -88,7 +88,8 @@ public struct VoiceKnowledgeWindow: View {
       case .failed: .failed
     }
     KnowledgeEditorView(session: agent.knowledgeEditorSession, activePackage: settings.knowledgeData,
-      bundledPackage: VoiceAgentSettings.bundledKnowledge, operations: .init(observations: observations, changes: changes),
+      bundledPackage: VoiceAgentSettings.bundledKnowledge,
+      operations: .init(observations: observations, changes: changes, automaticReads: VoiceAgentPolicy.reads),
       activity: activity, status: KnowledgeStatus(workspace: workspace, request: request),
       communication: agent.communication,
       validate: { _ = try AssistantKnowledge.load($0) },

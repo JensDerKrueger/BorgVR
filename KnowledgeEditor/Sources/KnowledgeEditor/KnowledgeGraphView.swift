@@ -13,6 +13,13 @@ struct GraphLayout {
 
   private(set) var centers: [String: CGPoint]
   private(set) var headers: [(String, CGPoint)]
+  struct ReturnEdge {
+    let sequence: String
+    let from: String
+    let to: String
+    let lane: Int
+  }
+  private(set) var returns: [ReturnEdge] = []
   private(set) var size: CGSize
   private(set) var tileSize = nodeSize
 
@@ -117,8 +124,19 @@ struct GraphLayout {
     let origin = Self.padding + Self.headerWidth + Self.nodeSize.width / 2 - minX
     self.centers = centers.mapValues { CGPoint(x: $0.x + origin, y: $0.y) }
     headers = rows.enumerated().map { ($1.0, CGPoint(x: Self.headerWidth / 2, y: rowY($0))) }
+    // Keep back edges outside the hierarchy. Disjoint loops can share the same lane.
+    var lanes: [[ClosedRange<CGFloat>]] = []
+    for sequence in order where sequence.kind == .sequence {
+      guard let from = sequence.children.last, let to = sequence.returnTo, from != to,
+            let a = centers[from], let b = centers[to] else { continue }
+      let span = min(a.x, b.x)...max(a.x, b.x)
+      let lane = lanes.firstIndex { !$0.contains(where: span.overlaps) } ?? lanes.count
+      if lane == lanes.count { lanes.append([]) }
+      lanes[lane].append(span)
+      returns.append(ReturnEdge(sequence: sequence.id, from: from, to: to, lane: lane))
+    }
     size = CGSize(width: Self.headerWidth + 2 * Self.padding + Self.nodeSize.width + maxX - minX,
-                  height: 2 * Self.padding + Self.nodeSize.height + CGFloat(rows.count - 1) * pitch)
+                  height: 2 * Self.padding + Self.nodeSize.height + CGFloat(rows.count - 1) * pitch + CGFloat(lanes.count) * 38)
   }
 }
 
@@ -127,7 +145,8 @@ extension NodeKind {
     switch self {
       case .root, .goal, .method: .secondary
       case .noDataset, .datasetOpen: .indigo
-      case .observe: .blue
+      case .sequence: .purple
+      case .automatic, .observe: .blue
       case .apply: .orange
       case .verify: .green
     }
@@ -139,7 +158,9 @@ extension NodeKind {
       case .noDataset: "square.grid.2x2"
       case .datasetOpen: "cube"
       case .goal: "scope"
-      case .method: "point.topleft.down.to.point.bottomright.curvepath"
+      case .method: "arrow.triangle.branch"
+      case .sequence: "list.number"
+      case .automatic: "bolt.circle"
       case .observe: "eye"
       case .apply: "slider.horizontal.3"
       case .verify: "checkmark.circle"
@@ -176,8 +197,11 @@ struct KnowledgeGraphView: View {
                 grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y))
               }
               context.stroke(grid, with: .color(.secondary.opacity(0.10)), lineWidth: 0.5)
+              for edge in layout.returns {
+                drawReturn(edge, layout: layout, zoom: zoom, in: &context)
+              }
               for parent in document.nodes {
-                for child in parent.children {
+                for (index, child) in parent.children.enumerated() {
                   guard let begin = layout.centers[parent.id], let end = layout.centers[child] else { continue }
                   let y1 = begin.y + tileSize.height / 2, y2 = end.y - tileSize.height / 2
                   let x1 = layout.portX(at: begin, toward: end, neighbours: parent.children)
@@ -185,7 +209,7 @@ struct KnowledgeGraphView: View {
                   let arrow = 4 / min(1, zoom * 1.5)
                   let active = followsRoute(from: parent.id, to: child)
                   let picked = selected == parent.id || selected == child
-                  let color = active ? Color.teal : (picked ? .accentColor : .secondary)
+                  let color = active ? Color.teal : (picked ? .accentColor : parent.kind == .sequence ? parent.kind.tint : .secondary)
                   var path = Path()
                   path.move(to: CGPoint(x: x1, y: y1))
                   let mid = (y1 + y2) / 2
@@ -197,6 +221,13 @@ struct KnowledgeGraphView: View {
                   path.addLine(to: CGPoint(x: x2 + arrow, y: y2 - 3 - 1.5 * arrow))
                   context.stroke(path, with: .color(color.opacity(active || picked ? 0.9 : 0.47)),
                                  style: StrokeStyle(lineWidth: max(1, 0.65 / zoom) * (active ? 2.7 : 1.2), lineCap: .round, lineJoin: .round))
+                  if parent.kind == .sequence {
+                    let center = CGPoint(x: x2, y: y2 - 3 * arrow - 12)
+                    let radius = min(16, 10 / zoom)
+                    let badge = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                    context.fill(Path(ellipseIn: badge), with: .color(color))
+                    context.draw(Text("\(index + 1)").font(.system(size: radius * 1.2, weight: .bold)).foregroundColor(.white), at: center)
+                  }
                 }
               }
             }
@@ -240,6 +271,26 @@ struct KnowledgeGraphView: View {
     }
   }
 
+  private func drawReturn(_ edge: GraphLayout.ReturnEdge, layout: GraphLayout, zoom: CGFloat, in context: inout GraphicsContext) {
+    guard let a = layout.centers[edge.from], let b = layout.centers[edge.to] else { return }
+    let active = followsRoute(from: edge.sequence, to: edge.to)
+    let picked = selected == edge.sequence || selected == edge.to || selected == edge.from
+    let color = active ? Color.teal : picked ? .accentColor : NodeKind.sequence.tint
+    let bottom = a.y + layout.tileSize.height / 2
+    let y = bottom + 32 + CGFloat(edge.lane) * 38
+    let arrow = min(10, 5 / zoom)
+    var path = Path()
+    path.move(to: CGPoint(x: a.x, y: bottom + 3))
+    path.addArc(tangent1End: CGPoint(x: a.x, y: y), tangent2End: CGPoint(x: b.x, y: y), radius: 12)
+    path.addArc(tangent1End: CGPoint(x: b.x, y: y), tangent2End: CGPoint(x: b.x, y: bottom), radius: 12)
+    path.addLine(to: CGPoint(x: b.x, y: bottom + 3))
+    path.move(to: CGPoint(x: b.x - arrow, y: bottom + 3 + arrow * 1.5))
+    path.addLine(to: CGPoint(x: b.x, y: bottom + 3))
+    path.addLine(to: CGPoint(x: b.x + arrow, y: bottom + 3 + arrow * 1.5))
+    context.stroke(path, with: .color(color.opacity(active || picked ? 1 : 0.75)),
+                   style: StrokeStyle(lineWidth: max(1.5, (active ? 2.5 : 1.3) / zoom), lineCap: .round, lineJoin: .round))
+  }
+
   private func followsRoute(from start: String, to end: String) -> Bool {
     guard let activity else { return false }
     if activity.path.last == start && activity.stepIDs.contains(end) { return true }
@@ -268,7 +319,7 @@ struct KnowledgeGraphView: View {
             VStack(alignment: .leading, spacing: 4) {
               Text(verbatim: title(for: node)).font(.callout.weight(.semibold))
                 .lineLimit(1).minimumScaleFactor(0.84)
-              Text(verbatim: node.description.isEmpty ? node.kind.title : node.description)
+              Text(verbatim: node.kind.isMethod || node.kind == .automatic || node.description.isEmpty ? node.kind.title : node.description)
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)

@@ -9,18 +9,53 @@ func ke(_ key: String) -> String {
   return NSLocalizedString(key, tableName: "KnowledgeEditor", bundle: bundle, comment: "")
 }
 
+// The ID is local to the graph. Only the numbered payload crosses the model boundary.
+public struct KnowledgeChoice: Equatable {
+  let id: String
+  let description: String
+  let capabilities: [String]
+
+  init(id: String, description: String, children: [String]) {
+    self.id = id
+    self.description = description
+    var seen: Set<String> = [description]
+    capabilities = children.filter { !$0.isEmpty && seen.insert($0).inserted }
+  }
+
+  func payload(number: Int) -> [String: Any] {
+    var result: [String: Any] = ["number": number, "description": description]
+    if !capabilities.isEmpty { result["capabilities"] = capabilities }
+    return result
+  }
+}
+
 public struct KnowledgeOperations {
   let observations: Set<String>
   let changes: Set<String>
 
-  public init(observations: Set<String>, changes: Set<String>) {
+  let automaticReads: Set<String>
+
+  public init(observations: Set<String>, changes: Set<String>, automaticReads: Set<String>? = nil) {
     self.observations = observations
     self.changes = changes
+    self.automaticReads = automaticReads?.intersection(observations) ?? observations
+  }
+
+  func allowed(for kind: NodeKind, workflows: Set<String>) -> Set<String> {
+    switch kind {
+      case .method: observations.union(workflows).union(changes)
+      case .automatic: automaticReads
+      case .observe, .verify: observations.union(workflows)
+      case .apply: changes
+      default: []
+    }
   }
 }
 
 enum NodeKind: String, CaseIterable {
-  case root, noDataset, datasetOpen, goal, method, observe, apply, verify
+  case root, noDataset, datasetOpen, goal, method, sequence, automatic, observe, apply, verify
+
+  var isMethod: Bool { self == .method || self == .sequence }
 
   var isWorkspace: Bool { self == .noDataset || self == .datasetOpen }
 
@@ -30,7 +65,9 @@ enum NodeKind: String, CaseIterable {
       case .noDataset: ke("No dataset open")
       case .datasetOpen: ke("Dataset open")
       case .goal: ke("Goal")
-      case .method: ke("Method")
+      case .method: ke("Decision")
+      case .sequence: ke("Sequence")
+      case .automatic: ke("Automatic read")
       case .observe: ke("Observe")
       case .apply: ke("Apply step")
       case .verify: ke("Verify")
@@ -42,8 +79,8 @@ enum NodeKind: String, CaseIterable {
       case .root: 0
       case .noDataset, .datasetOpen: 1
       case .goal: 2
-      case .method: 3
-      case .observe, .apply, .verify: 4
+      case .method, .sequence: 3
+      case .automatic, .observe, .apply, .verify: 4
     }
   }
 
@@ -51,14 +88,15 @@ enum NodeKind: String, CaseIterable {
     switch self {
       case .root: [.noDataset, .datasetOpen, .goal]
       case .noDataset, .datasetOpen: [.goal]
-      case .goal: [.method]
+      case .goal: [.method, .sequence]
+      case .sequence: [.automatic, .observe, .apply, .verify]
       case .method: [.observe, .apply, .verify]
       default: []
     }
   }
 
-  var isStep: Bool { self == .observe || self == .apply || self == .verify }
-  var acceptsRules: Bool { self == .root || isWorkspace || self == .method || isStep }
+  var isStep: Bool { self == .automatic || self == .observe || self == .apply || self == .verify }
+  var acceptsExecutionRules: Bool { self == .root || isWorkspace || isMethod || (isStep && self != .automatic) }
   var acceptsOperations: Bool { self == .method || isStep }
 }
 
@@ -66,9 +104,16 @@ struct KnowledgeNode: Identifiable {
   var id: String
   var kind: NodeKind
   var description: String
-  var children: [String] = []
+  var capability = ""
+  var children: [String] = [] {
+    didSet {
+      if let target = returnTo, !children.contains(target) { returnTo = nil }
+    }
+  }
   var operations: [String] = []
-  var methodNames: [String] = []
+  var selection = ""
+  var returnTo: String?
+  var ifAvailable = false
   var ruleIDs: [String] = []
   fileprivate var fields: [String: Any] = [:]
 
@@ -76,8 +121,12 @@ struct KnowledgeNode: Identifiable {
     var result = fields
     result["id"] = id
     result["kind"] = kind.rawValue
+    result["capability"] = capability.isEmpty ? nil : capability
+    result["selection"] = selection.isEmpty ? nil : selection
+    result["returnTo"] = returnTo
+    result["ifAvailable"] = ifAvailable ? true : nil
     result["description"] = description
-    for (key, values) in [("children", children), ("operations", operations), ("methodNames", methodNames), ("ruleIDs", ruleIDs)] {
+    for (key, values) in [("children", children), ("operations", operations), ("ruleIDs", ruleIDs)] {
       if !values.isEmpty || fields[key] != nil { result[key] = values }
     }
     return result
@@ -88,6 +137,8 @@ struct KnowledgeRule: Identifiable {
   var id: String
   var text: String
   var operations: [String] = []
+  var navigation = false
+  var icon: String { navigation ? "arrow.triangle.branch" : "text.alignleft" }
   fileprivate var fields: [String: Any] = [:]
 
   fileprivate var json: [String: Any] {
@@ -95,6 +146,7 @@ struct KnowledgeRule: Identifiable {
     result["id"] = id
     result["text"] = text
     result["operations"] = operations
+    result["navigation"] = navigation ? true : nil
     return result
   }
 }
@@ -163,7 +215,7 @@ struct KnowledgeDocument {
     rules = try ruleFields.map { fields in
       guard let id = fields["id"] as? String, let text = fields["text"] as? String,
             let operations = fields["operations"] as? [String] else { throw KnowledgeDocumentError.invalidFile }
-      return .init(id: id, text: text, operations: operations, fields: fields)
+      return .init(id: id, text: text, operations: operations, navigation: fields["navigation"] as? Bool ?? false, fields: fields)
     }
     if let raw = package["decisionGraph"], !(raw is NSNull) {
       guard let object = raw as? [String: Any], let root = object["root"] as? String,
@@ -178,8 +230,11 @@ struct KnowledgeDocument {
           guard let strings = value as? [String] else { throw KnowledgeDocumentError.invalidFile }
           return strings
         }
-        return try .init(id: id, kind: kind, description: description, children: list("children"),
-                         operations: list("operations"), methodNames: list("methodNames"), ruleIDs: list("ruleIDs"), fields: fields)
+        return try .init(id: id, kind: kind, description: description, capability: fields["capability"] as? String ?? "",
+                         children: list("children"),
+                         operations: list("operations"),
+                         selection: fields["selection"] as? String ?? "", returnTo: fields["returnTo"] as? String,
+                         ifAvailable: fields["ifAvailable"] as? Bool ?? false, ruleIDs: list("ruleIDs"), fields: fields)
       }
     } else {
       rootID = nil
@@ -221,7 +276,31 @@ struct KnowledgeDocument {
   func node(_ id: String) -> KnowledgeNode? { nodes.first { $0.id == id } }
   func rule(_ id: String) -> KnowledgeRule? { rules.first { $0.id == id } }
   func parents(of id: String) -> [KnowledgeNode] { nodes.filter { $0.children.contains(id) } }
+
+  func configuredChoices(at parent: KnowledgeNode) -> [KnowledgeChoice] {
+    guard parent.kind != .sequence, !parent.kind.isStep else { return [] }
+    var options = parent.children.compactMap(node)
+    if parent.kind == .root && options.contains(where: { $0.kind.isWorkspace }) { return [] }
+    if parent.kind == .method && !parent.operations.isEmpty { options.insert(parent, at: 0) }
+    return options.map { option in
+      let children = parent.kind == .method ? [] : option.children.compactMap(node)
+      return KnowledgeChoice(id: option.id, description: option.description,
+        children: children.map { $0.capability.isEmpty ? $0.description : $0.capability })
+    }
+  }
+
+  func returnTargets(for sequence: KnowledgeNode) -> [String] {
+    guard sequence.kind == .sequence,
+          let lastChange = sequence.children.lastIndex(where: { node($0)?.kind == .apply }) else { return [] }
+    return sequence.children.dropLast().prefix(lastChange + 1).filter { node($0)?.selection.isEmpty == true }
+  }
   func nodes(using ruleID: String) -> [KnowledgeNode] { nodes.filter { $0.ruleIDs.contains(ruleID) } }
+
+  func acceptsRule(at node: KnowledgeNode, navigation: Bool) -> Bool {
+    if !navigation { return node.kind.acceptsExecutionRules }
+    return node.kind.isWorkspace || node.kind == .goal || node.kind == .method ||
+      (node.kind == .root && node.children.allSatisfy { self.node($0)?.kind == .goal })
+  }
 
   func data() throws -> Data {
     var result = package
@@ -273,7 +352,10 @@ struct KnowledgeDocument {
     guard node(id) == nil else { throw KnowledgeDocumentError.duplicateID }
     nodes[index].id = id
     if rootID == old { rootID = id }
-    for index in nodes.indices { nodes[index].children = nodes[index].children.map { $0 == old ? id : $0 } }
+    for index in nodes.indices {
+      if nodes[index].returnTo == old { nodes[index].returnTo = id }
+      nodes[index].children = nodes[index].children.map { $0 == old ? id : $0 }
+    }
   }
 
   mutating func removeNode(_ id: String) {
@@ -285,15 +367,16 @@ struct KnowledgeDocument {
   mutating func link(_ child: String, to parent: String) throws {
     guard let node = node(child), let index = nodes.firstIndex(where: { $0.id == parent }),
           nodes[index].kind.childKinds.contains(node.kind), !nodes[index].children.contains(child),
-          node.kind != .method || parents(of: child).isEmpty else { throw KnowledgeDocumentError.invalidLink }
+          !node.kind.isMethod || parents(of: child).isEmpty else { throw KnowledgeDocumentError.invalidLink }
     nodes[index].children.append(child)
   }
 
   mutating func addRule(id: String, to nodeID: String?) throws {
     try Self.validateID(id)
     guard rule(id) == nil, !workflowIDs.contains(id) else { throw KnowledgeDocumentError.duplicateID }
-    rules.append(.init(id: id, text: ""))
-    if let index = nodes.firstIndex(where: { $0.id == nodeID }), nodes[index].kind.acceptsRules {
+    let navigation = nodeID.flatMap(node)?.kind == .goal
+    rules.append(.init(id: id, text: "", navigation: navigation))
+    if let index = nodes.firstIndex(where: { $0.id == nodeID }), acceptsRule(at: nodes[index], navigation: navigation) {
       nodes[index].ruleIDs.append(id)
     }
   }
@@ -313,7 +396,6 @@ struct KnowledgeDocument {
 
   func issues(operations known: KnowledgeOperations?) -> [String] {
     var result: [String] = []
-    let ruleIDs = Set(rules.map(\.id))
     if rules.count > 64 { result.append(ke("A package can contain at most 64 rules.")) }
     for rule in rules {
       if (try? Self.validateID(rule.id)) == nil || workflowIDs.contains(rule.id) {
@@ -338,25 +420,44 @@ struct KnowledgeDocument {
       if (try? Self.validateID(value.id)) == nil { add("Invalid or reserved identifier.") }
       if !visited.contains(value.id) { add("This node is not reachable from the root.") }
       if !Self.validText(value.description, limit: 1200) { add("A description is required and must not exceed 1200 UTF-8 bytes.") }
+      if !value.capability.isEmpty && !Self.validText(value.capability, limit: 240) {
+        add("A capability must contain text and fit within 240 UTF-8 bytes.")
+      }
       if value.children.contains(where: { id in node(id).map { !value.kind.childKinds.contains($0.kind) } ?? true }) ||
          Set(value.children).count != value.children.count { add("A child connection is invalid or duplicated.") }
-      if value.kind == .method && parents(of: value.id).count != 1 { add("A method must belong to exactly one goal.") }
+      if value.kind.isMethod && parents(of: value.id).count != 1 { add("A method must belong to exactly one goal.") }
+      if let target = value.returnTo, !returnTargets(for: value).contains(target) {
+        add("Return to an earlier step that includes a change in the loop and does not skip a required read.")
+      }
+      if (value.ifAvailable && value.kind != .automatic) || (value.kind == .automatic && value.operations.count != 1) {
+        add("Select one read operation that accepts empty arguments.")
+      }
+      if !value.selection.isEmpty {
+        let validSource = parents(of: value.id).allSatisfy { parent in
+          guard parent.kind == .sequence, let i = parent.children.firstIndex(of: value.id), i > 0 else { return false }
+          guard let source = node(parent.children[i - 1]) else { return false }
+          return source.kind == .automatic && !source.ifAvailable
+        }
+        if value.kind != .apply || value.operations.count != 1 || !validSource ||
+           value.selection.range(of: #"\A[a-zA-Z_]\w{0,63}\.[a-zA-Z_]\w{0,63}\z"#, options: .regularExpression) == nil {
+          add("A selection requires an automatic read followed by one change and a list.field path.")
+        }
+      }
       if !value.kind.acceptsOperations && value.children.isEmpty { add("This node requires at least one child.") }
-      if value.kind == .method && value.operations.isEmpty && !value.children.contains(where: { node($0)?.kind == .apply }) {
-        add("A method requires a change operation or an Apply step.")
+      if value.kind == .method && value.operations.isEmpty && value.children.isEmpty {
+        add("This node requires at least one child.")
       }
       if value.kind.isStep && value.operations.isEmpty { add("This step requires at least one operation.") }
       if (!value.kind.acceptsOperations && !value.operations.isEmpty) || value.operations.count > 16 ||
           Set(value.operations).count != value.operations.count { add("The operation list is invalid for this node.") }
       if let known {
-        let allowed = (value.kind == .observe || value.kind == .verify) ? known.observations.union(workflowIDs) : known.changes
+        let allowed = known.allowed(for: value.kind, workflows: workflowIDs)
         if !Set(value.operations).isSubset(of: allowed) { add("An operation is unknown or not allowed for this type of node.") }
       }
-      if (!value.kind.acceptsRules && !value.ruleIDs.isEmpty) || !Set(value.ruleIDs).isSubset(of: ruleIDs) ||
-          Set(value.ruleIDs).count != value.ruleIDs.count { add("A rule link is invalid or duplicated.") }
-      if (!value.methodNames.isEmpty && value.kind != .method) || value.methodNames.count > 32 ||
-          value.methodNames.contains(where: { $0.utf8.count > 96 || !$0.contains(where: { $0.isLetter || $0.isNumber }) }) {
-        add("Method names must contain letters or digits and fit within 96 UTF-8 bytes each (maximum 32).")
+      let linked = value.ruleIDs.compactMap(rule)
+      if linked.count != value.ruleIDs.count || Set(value.ruleIDs).count != value.ruleIDs.count ||
+          !linked.allSatisfy({ acceptsRule(at: value, navigation: $0.navigation) }) {
+        add("A rule link is invalid or duplicated.")
       }
     }
     return result
