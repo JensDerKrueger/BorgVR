@@ -12,6 +12,6 @@ if ((EUID != 0)); then
   exec sudo -- "$DIR/switch-model.sh" "$@"
 fi
 case "${1:-}" in
-  --serve|--ai2|--single) exec python3 "$DIR/model_stack.py" "$@" ;;
+  --serve|--ai2|--ai2-qwen4|--single) exec python3 "$DIR/model_stack.py" "$@" ;;
 esac
 exec python3 "$DIR/switch_model.py" "$@"

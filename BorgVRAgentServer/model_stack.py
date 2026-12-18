@@ -24,6 +24,7 @@ SPECIALISTS = {
 }
 TEXT = "qwen3-4b-instruct"
 AI2 = [[TEXT, "8766", "0"], ["molmo3-8b", "8767", "1"], ["orient-anything-v2", "8768", "1"]]
+AI2_QWEN4 = [["qwen4-35b-nvfp4-text", *AI2[0][1:]], *AI2[1:]]
 NAMES = [name for name in PROFILES if name != "custom"] + [TEXT, *SPECIALISTS]
 SPECIALIST_IMAGE = "borgvr-vision:1"
 
@@ -136,19 +137,24 @@ def single(command):
 
 
 def switch(base, old, new):
-    if new:
-        prepare(base, new, pull=True)
+    outgoing = [row for row in old if row not in new]
+    incoming = [row for row in new if row not in old]
+    if not outgoing and not incoming:
+        print("Layout unchanged.")
+        return
+    if incoming:
+        prepare(base, incoming, pull=True)
     activated = False
     try:
         if old:
-            manage(base, old, "down")
+            manage(base, outgoing, "down")
         else:
             single("stop")
         save(new)
         activated = True
         if new:
-            manage(base, new, "start")
-            manage(base, new, "test")
+            manage(base, incoming, "start")
+            manage(base, incoming, "test")
         else:
             single("start")
             single("test")
@@ -156,12 +162,12 @@ def switch(base, old, new):
         print("Switch failed; restoring previous layout.", file=sys.stderr)
         if activated:
             if new:
-                manage(base, new, "down")
+                manage(base, incoming, "down")
             else:
                 single("stop")
             save(old)
         if old:
-            manage(base, old, "start")
+            manage(base, outgoing, "start")
         else:
             single("start")
         raise
@@ -172,6 +178,7 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--serve", nargs=3, action="append", metavar=("MODEL", "PORT", "GPUS"))
     action.add_argument("--ai2", action="store_true", help="Qwen3 on GPU 0; Molmo3 and Orient Anything V2 on GPU 1")
+    action.add_argument("--ai2-qwen4", action="store_true", help="Replace ai2's Qwen3 with text-only Qwen4 NVFP4 on GPU 0")
     action.add_argument("--single", action="store_true", help="Restore the original .env installation")
     action.add_argument("--list", action="store_true")
     action.add_argument("--manage", choices="status logs start stop restart test update doctor".split(), help=argparse.SUPPRESS)
@@ -181,7 +188,8 @@ def main():
         for name in NAMES:
             print(name, environment({}, [name, "8766", "0"])["BORGVR_MODEL"])
         return
-    rows = layout(AI2 if args.ai2 else args.serve) if args.serve or args.ai2 else []
+    requested = AI2 if args.ai2 else AI2_QWEN4 if args.ai2_qwen4 else args.serve
+    rows = layout(requested) if requested else []
     if args.dry_run:
         for row in rows:
             values = environment({}, row)

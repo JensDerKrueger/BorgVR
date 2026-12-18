@@ -9,7 +9,9 @@ ROCM_IMAGE = "vllm/vllm-openai-rocm:v0.34.0@sha256:3cb773d23f063afa86291ef75773c
 QWEN4_CUDA_IMAGE = "vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286"
 MODEL_REVISION = "345d467b117d1fd5eda9b879a5988de9ae5f47a7"
 QWEN4_MODEL = "Qwen/Qwen4-35B-A3B"
-QWEN4_MODELS = {QWEN4_MODEL, QWEN4_MODEL + "-FP8"}
+QWEN4_NVFP4_MODEL = "RedHatAI/Qwen4-35B-A3B-NVFP4"
+QWEN4_MODELS = {QWEN4_MODEL, QWEN4_MODEL + "-FP8", QWEN4_NVFP4_MODEL}
+TEXT_ONLY_MODELS = {"Qwen/Qwen3-4B-Instruct-2507", QWEN4_NVFP4_MODEL}
 QWEN4_DEFAULTS = {
     "TOOL_PARSER": "qwen4", "REASONING_PARSER": "qwen4", "THINKING_MODE": "off",
     "VISION_ENABLED": "true", "CONTEXT_LENGTH": "16384", "MAX_SEQS": "1",
@@ -44,6 +46,11 @@ PROFILES = {
         **QWEN4_DEFAULTS,
         "MODEL": QWEN4_MODEL, "MODEL_REVISION": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
         "DTYPE": "bfloat16", "MIN_FREE_GIB": "160",
+    },
+    "qwen4-35b-nvfp4-text": {
+        **QWEN4_DEFAULTS,
+        "MODEL": QWEN4_NVFP4_MODEL, "MODEL_REVISION": "151b6076f903ebae4044c9298e599ad7f8345619",
+        "VISION_ENABLED": "false", "MIN_FREE_GIB": "100",
     },
     "custom": {
         "MODEL": "", "MODEL_REVISION": "", "TOOL_PARSER": "",
@@ -120,7 +127,7 @@ class ModelConfig:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}", revision) or ".." in revision.split("/"):
             raise ValueError("Specify an explicit model revision (commit recommended, or main)")
         context = number(get("CONTEXT_LENGTH"), 2048, 1048576, True)
-        if not boolean(get("VISION_ENABLED")) and model != "Qwen/Qwen3-4B-Instruct-2507":
+        if not boolean(get("VISION_ENABLED")) and model not in TEXT_ONLY_MODELS:
             raise ValueError("Text-only inference requires a dedicated general model profile")
         return cls(model, revision, identifier(get("TOOL_PARSER")),
                    identifier(get("REASONING_PARSER"), True),
@@ -157,6 +164,8 @@ class ModelConfig:
             result += ["--disable-custom-all-reduce"]
         if self.vision:
             result += ["--limit-mm-per-prompt", '{"video":0}']
+        elif self.model in QWEN4_MODELS:
+            result += ["--language-model-only"]
         if self.quantization != "auto":
             result += ["--quantization", self.quantization]
         if self.eager:

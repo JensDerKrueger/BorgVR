@@ -49,6 +49,30 @@ sudo ./switch-model.sh \
 
 In BorgVR drei **vLLM**-Profile mit demselben Host, Zertifikat und Schlüssel, aber den jeweiligen Ports einrichten. Die Profile den drei Rollen zuordnen. Das allgemeine Modell ist hier **nur für Text**; für visuelle Aufgaben beide Spezialisten explizit auswählen. Ein Profilwechsel wird nicht automatisch in die App übertragen. Bei externem Zugriff nur die benötigten Ports für vertrauenswürdige Clients freigeben. Docker-Portfreigaben können Host-Firewallregeln umgehen. Die Bind-Adresse der bisherigen Installation gilt für alle Ports.
 
+## Qwen4 statt Qwen3 auf ai2
+
+`--ai2-qwen4` ersetzt das allgemeine Modell durch [RedHatAI/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RedHatAI/Qwen4-35B-A3B-NVFP4). Es läuft auf GPU 0 und Port 8766 mit 16.384 Token Kontext und ohne Bildencoder. Molmo3 und Orient Anything V2 behalten ihre Belegung. Wenn die ai2-Belegung bereits läuft, werden die beiden Bilddienste nicht neu gestartet. Die BorgVR-Profile bleiben gleich.
+
+**Belegung prüfen (optional):**
+
+```
+./switch-model.sh --dry-run --ai2-qwen4
+```
+
+**Qwen4 aktivieren:**
+
+```
+sudo ./switch-model.sh --ai2-qwen4
+```
+
+Der erste Start lädt die Modellgewichte. Bei einem Fehler versucht das Skript, den bisherigen Endpunkt wiederherzustellen. Die GPU-Speicherreserve muss auf ai2 beim Start geprüft werden.
+
+**Nur für den Rückwechsel** zu Qwen3 mit denselben Bilddiensten:
+
+```
+sudo ./switch-model.sh --ai2
+```
+
 ## Andere Belegungen und Betrieb
 
 Eine vLLM-Instanz auf zwei GPUs testen, ohne umzuschalten:
