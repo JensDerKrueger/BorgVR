@@ -662,6 +662,7 @@ struct VoiceAgentCommandHistory<Scope: Equatable & Codable>: Codable {
   private var receipts: [Receipt] = []
   private var chat: [ChatMessage] = []
   var assistantState: AssistantConversationState?
+  var replyLanguage: String?
   private static var inlineBudget: Int { 12 * 1024 }
   private static var pageBytes: Int { 4096 }
 
@@ -680,6 +681,7 @@ struct VoiceAgentCommandHistory<Scope: Equatable & Codable>: Codable {
     receipts.removeAll()
     chat.removeAll()
     assistantState = nil
+    replyLanguage = nil
   }
 
   mutating func appendMessage(scope: Scope, user: Bool, text: String) {

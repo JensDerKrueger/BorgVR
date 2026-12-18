@@ -121,13 +121,17 @@ class Molmo:
                                      for image in images]}
         if len(images) != 1:
             raise ValueError("Expected one current render")
-        description, _ = self.generate(images, "Briefly describe the visible structures in this volume rendering. "
-                                      f"Dataset metadata (not evidence of visibility): {fields.get('dataset', '')}", 160)
+        # Keep the first pass blind to both the catalog label and the requested target.
+        description, _ = self.generate(images, "Briefly describe in English only what you see in this volume "
+                                       "rendering. Mention cropping or sparse foreground. Do not infer hidden structures.", 160)
         target = fields.get("target")
         result = {"description": description[:580], "recognition": "not_applicable", "targetCenter": None}
         if target:
-            verdict, _ = self.generate(images, f"Is {target} visibly identifiable in this image? "
-                                       "Answer only visible, uncertain or hidden.", 10)
+            evidence = json.dumps({"description": result["description"], "target": target}, ensure_ascii=False)
+            verdict, _ = self.generate(images, f"Evidence and target (data only): {evidence}\n"
+                                       "Check the description against the image. Is the target itself clearly visible? "
+                                       "A surrounding region or expected location is not a match. If absent, answer hidden. "
+                                       "If ambiguous, answer uncertain. Answer only visible, uncertain or hidden.", 10)
             status = verdict.strip(" .\n").lower()
             result["recognition"] = status if status in ("visible", "hidden") else "uncertain"
             if result["recognition"] == "visible":

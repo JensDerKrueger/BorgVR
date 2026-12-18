@@ -21,8 +21,8 @@ private final class DeferredModel: AssistantImageModel, AssistantOrientationMode
     try await client.get().observeOrientation(images, dataset: dataset)
   }
 
-  func recognizeRender(_ png: Data, target: String?, dataset: String?, instructions: String) async throws -> AssistantRenderObservation {
-    try await client.get().recognizeRender(png, target: target, dataset: dataset, instructions: instructions)
+  func recognizeRender(_ png: Data, target: String?, instructions: String) async throws -> AssistantRenderObservation {
+    try await client.get().recognizeRender(png, target: target, instructions: instructions)
   }
 
   func describePreviews(_ images: [(id: String, png: Data)], context: AssistantPreviewDescriptionContext) async throws -> [String] {
@@ -364,7 +364,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         }
         let result = try await VoiceAgentError.$contextDiagnostic.withValue(report) {
           try await assistant.run(prompt, answering: previous?.question,
-            timeLimit: .seconds(self.settings.workMinutes * 60), responseLength: responseLength,
+            timeLimit: .seconds(self.settings.workMinutes * 60), previousLanguage: self.conversation.history.replyLanguage,
+            responseLength: responseLength,
             onConversationStateChange: { state in
               guard self.generation == id, !Task.isCancelled, self.conversation.history.assistantState != state else { return }
               self.conversation.history.assistantState = state
@@ -382,7 +383,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
             guard self.generation == id, !Task.isCancelled else { return }
             self.stepText = text
             if script?.speech ?? self.settings.speaksProgress, let text {
-              self.speech.speakProgress(text, rateMultiplier: self.settings.speechRateMultiplier,
+              self.speech.speakProgress(text, language: assistant.replyLanguage, rateMultiplier: self.settings.speechRateMultiplier,
                 minimumInterval: .seconds(self.settings.progressIntervalSeconds))
             }
             if operation.hasPrefix("inspect.") { self.status = voiceAgentText("Comparing volume previews…") }
@@ -393,6 +394,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           if !client.model.isEmpty { self.model = client.model }
           self.connectionState = .ready
         }
+        self.conversation.history.replyLanguage = assistant.replyLanguage
         if result.awaitingAnswer {
           self.conversation.continuation = (result.text, assistant, package)
         }
@@ -403,7 +405,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         self.communication.finish(id: id)
         if script?.speech ?? self.settings.speaks {
           if self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
-          await self.speech.speak(result.text, rateMultiplier: self.settings.speechRateMultiplier)
+          await self.speech.speak(result.text, language: assistant.replyLanguage, rateMultiplier: self.settings.speechRateMultiplier)
         }
       } catch is CancellationError { }
       catch {

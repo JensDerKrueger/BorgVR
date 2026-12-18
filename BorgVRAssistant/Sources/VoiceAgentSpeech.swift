@@ -157,33 +157,33 @@ final class VoiceAgentSpeech: ObservableObject {
     request = nil
   }
 
-  static func utterance(_ text: String, rateMultiplier: Double) -> AVSpeechUtterance {
+  static func utterance(_ text: String, language: String, rateMultiplier: Double) -> AVSpeechUtterance {
     let utterance = AVSpeechUtterance(string: VoiceAgentMarkdown(String(text.prefix(8192))).plainText)
-    utterance.voice = AVSpeechSynthesisVoice(language: Bundle.main.preferredLocalizations.first ?? "en")
+    utterance.voice = AVSpeechSynthesisVoice(language: language)
     utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate,
       AVSpeechUtteranceDefaultSpeechRate * Float(VoiceAgentSpeechRate.normalized(rateMultiplier))))
     return utterance
   }
 
-  func speakProgress(_ text: String, rateMultiplier: Double, minimumInterval: Duration) {
+  func speakProgress(_ text: String, language: String, rateMultiplier: Double, minimumInterval: Duration) {
     guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled, !synthesizer.isSpeaking else { return }
     // Drop intermediate updates rather than queueing stale narration behind the current step.
     if let lastProgressStart, lastProgressStart.duration(to: .now) < minimumInterval { return }
     // Audio setup must not delay dispatching the tool or outlive the current request.
     progressTask?.cancel()
     progressTask = Task { @MainActor [weak self] in
-      await self?.speak(text, rateMultiplier: rateMultiplier, isProgress: true)
+      await self?.speak(text, language: language, rateMultiplier: rateMultiplier, isProgress: true)
     }
   }
 
-  func speak(_ text: String, rateMultiplier: Double = VoiceAgentSpeechRate.defaultMultiplier,
+  func speak(_ text: String, language: String, rateMultiplier: Double = VoiceAgentSpeechRate.defaultMultiplier,
              isProgress: Bool = false) async {
     guard !isMicrophoneActive, !text.isEmpty, !Task.isCancelled else { return }
     #if !os(macOS)
     do { try await audioSession.prepare(.playback) }
     catch { return }
     #endif
-    let utterance = Self.utterance(text, rateMultiplier: rateMultiplier)
+    let utterance = Self.utterance(text, language: language, rateMultiplier: rateMultiplier)
     if isProgress { lastProgressStart = .now }
     synthesizer.speak(utterance)
   }
