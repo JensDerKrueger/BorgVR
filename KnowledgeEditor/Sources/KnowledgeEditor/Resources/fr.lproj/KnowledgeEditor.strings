@@ -112,6 +112,12 @@
 "Capturing initial view" = "Capture de la vue initiale";
 "Capturing result" = "Capture du résultat";
 "Analyzing previews" = "Analyse des aperçus";
+"On new render" = "À chaque nouveau rendu";
+"Once per subgoal" = "Une fois par sous-objectif";
+"Recognizing image" = "Reconnaissance de l’image";
+"Use $result.field for a value from the selected step." = "Utilisez $result.champ pour une valeur de l’étape sélectionnée.";
+"Only one method per goal can run on a new render." = "Une seule méthode par objectif peut être exécutée à chaque nouveau rendu.";
+"Render branches require automatic steps. Changes must run once per subgoal." = "Les branches de rendu nécessitent des étapes automatiques. Les modifications ne peuvent être exécutées qu’une fois par sous-objectif.";
 "Selecting preview" = "Sélection de l’aperçu";
 "Last operation" = "Dernière opération :";
 "%lld nodes · %lld rules" = "%lld nœuds · %lld règles";
@@ -156,7 +162,11 @@
 "Invalid or reserved identifier." = "Identifiant non valide ou réservé.";
 "Rule text is required and must not exceed 1600 UTF-8 bytes." = "Le texte de la règle est obligatoire et ne doit pas dépasser 1600 octets en UTF-8.";
 "Select at most 16 operations." = "Sélectionnez au maximum 16 opérations.";
-"A graph must contain between 3 and 64 nodes." = "Un graphe doit contenir entre 3 et 64 nœuds.";
+"A graph must contain between 3 and 128 nodes." = "Un graphe doit contenir entre 3 et 128 nœuds.";
+"Image analysis" = "Analyse d’image";
+"Image recognition model" = "Modèle de reconnaissance d’images";
+"Orientation model" = "Modèle d’orientation";
+"Recognizing orientation" = "Reconnaissance de l’orientation";
 "The graph has no valid root." = "Le graphe n’a pas de racine valide.";
 "This node is not reachable from the root." = "Ce nœud n’est pas accessible depuis la racine.";
 "A description is required and must not exceed 1200 UTF-8 bytes." = "Une description est obligatoire et ne doit pas dépasser 1200 octets en UTF-8.";

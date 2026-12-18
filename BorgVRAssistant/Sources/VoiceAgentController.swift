@@ -9,6 +9,27 @@ struct VoiceAgentMessage: Identifiable {
   var confirmedChanges: Int? = nil
 }
 
+// Only open a specialist's credentials when its branch is actually used.
+@MainActor
+private final class DeferredModel: AssistantImageModel, AssistantOrientationModel {
+  private let make: () throws -> VoiceAgentModelClient
+  private lazy var client = Result { try make() }
+
+  init(_ make: @escaping () throws -> VoiceAgentModelClient) { self.make = make }
+
+  func observeOrientation(_ images: [(id: String, png: Data)], dataset: String?) async throws -> [String] {
+    try await client.get().observeOrientation(images, dataset: dataset)
+  }
+
+  func recognizeRender(_ png: Data, target: String?, dataset: String?, instructions: String) async throws -> AssistantRenderObservation {
+    try await client.get().recognizeRender(png, target: target, dataset: dataset, instructions: instructions)
+  }
+
+  func describePreviews(_ images: [(id: String, png: Data)], context: AssistantPreviewDescriptionContext) async throws -> [String] {
+    try await client.get().describePreviews(images, context: context)
+  }
+}
+
 /// UI, speech and human consent. Planning and model context live in the assistant core.
 @MainActor
 public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
@@ -63,8 +84,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   private var declined: Set<String> = []
   private var approval: CheckedContinuation<Bool, Never>?
   private var selectedFile: CheckedContinuation<URL?, Never>?
-  private var continuation: (question: String, core: BorgVRAssistantCore, package: Data)?
-  private var history = VoiceAgentCommandHistory<VoiceAgentContext?>()
+  private let chat = AssistantConversation()
+  private var activeScript: AssistantScriptSession?
+  private var conversation: AssistantConversation { activeScript?.conversation ?? chat }
   private var conversationDirty = false
   private var saveAfterRun: UUID?
   private var storeOwner: UUID
@@ -85,7 +107,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     if settings.savesConversation {
       do {
         if let archive = try conversationStore.load(owner: storeOwner) {
-          history = archive
+          chat.history = archive
           messages = archive.transcript.map { .init(user: $0.user, text: $0.text) }
         }
       } catch { conversationStorageError = voiceAgentText("Could not save or restore the local conversation.") }
@@ -211,7 +233,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     let vision = false
     #endif
     return VoiceAgentPolicy.catalog(bridge.toolDefinitions, vision: vision, transferFunctions: bridge.hasTransferFunctions,
-      images: settings.sharesProviderImages, datasetReady: bridge.rendererReady && bridge.context != nil,
+      images: sharesImages(.imageRecognition) || sharesImages(.orientation),
+      datasetReady: bridge.rendererReady && bridge.context != nil,
       features: features)
   }
 
@@ -237,26 +260,44 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     }
   }
 
-  func submit(_ raw: String) async {
+  private func sharesImages(_ role: VoiceAgentSettings.ModelRole) -> Bool {
+    if let activeScript { return activeScript.profile(role)?.sharesImages == true }
+    return settings.profile(for: role)?.sharesImages == true
+  }
+
+  func stopScriptPrompt(_ owner: AssistantScriptSession) {
+    guard activeScript === owner else { return }
+    communication.note(owner.timedOut ? "timeout" : "cancelled", detail: "")
+    cancel()
+  }
+
+  func needsApproval(_ owner: AssistantScriptSession) -> Bool {
+    activeScript === owner && (approval != nil || presentedFileSelection != nil)
+  }
+
+  func submit(_ raw: String, script: AssistantScriptSession? = nil) async {
     let prompt = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard isAvailable, !prompt.isEmpty, prompt.utf8.count <= 8192 else { return }
     if let old = running {
-      cancel()
+      // A published question can still be finishing speech setup. Keep its continuation.
+      if script != nil { return }
+      if activeScript != nil || conversation.continuation == nil { cancel() }
       let wait = generation
       await old.value
       guard generation == wait else { return }
     }
     // A provider switch must discard the old transcript before building any network request.
     reconcileArchiveOwner()
+    activeScript = script
     speech.stopSpeaking()
     let id = UUID()
     generation = id
     runningID = id
     declined.removeAll()
     settingsIdentity = settings.identity
-    let previous = continuation
+    let previous = conversation.continuation
     let responseLength = settings.responseLength
-    continuation = nil
+    conversation.continuation = nil
     append(prompt, user: true)
     busy = true
     stepText = nil
@@ -270,11 +311,13 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
       guard let self else { return }
       defer {
         self.communication.finish(id: id)
+        if let script, let run = self.communication.runs.last, run.id == id { script.record(run) }
+        self.activeScript = nil
         if self.generation == id && self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
       }
       var core: BorgVRAssistantCore?
       do {
-        let client = try self.settings.modelClient()
+        let client = try self.settings.modelClient(for: script?.profile(nil))
         client.onRequest = { [weak communication = self.communication] phase, model, bytes, instructions, input in
           communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
                                  context: input.context, images: input.images) ?? { _, _, _ in }
@@ -285,9 +328,23 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           assistant = previous.core
         } else {
           guard let knowledge = try? AssistantKnowledge.load(package) else { throw AssistantRunFailure.knowledgeInvalid }
+          var specialists: [UUID: DeferredModel] = [:]
+          @MainActor func clientFor(_ role: VoiceAgentSettings.ModelRole) -> any AssistantImageModel & AssistantOrientationModel {
+            let profile = script.map { $0.profile(role) } ?? self.settings.profile(for: role)
+            guard let profile, profile.id != (script?.profile(nil)?.id ?? self.settings.selectedProfileID) else { return client }
+            if let existing = specialists[profile.id] { return existing }
+            let deferred = DeferredModel { [settings = self.settings] in
+              let specialist = try settings.modelClient(for: profile)
+              specialist.onRequest = client.onRequest
+              return specialist
+            }
+            specialists[profile.id] = deferred
+            return deferred
+          }
           assistant = BorgVRAssistantCore(workspace: self, model: client, knowledge: knowledge,
-            imagesAllowed: self.settings.sharesProviderImages,
-            conversationState: self.history.assistantState)
+            imagesAllowed: self.sharesImages(.imageRecognition),
+            conversationState: self.conversation.history.assistantState, imageModel: clientFor(.imageRecognition),
+            orientationModel: clientFor(.orientation), orientationImagesAllowed: self.sharesImages(.orientation))
         }
         core = assistant
         self.knowledgeEditorSession.executingLine(nil)
@@ -298,7 +355,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         assistant.onDiagnostic = { [weak communication = self.communication] title, detail in
           communication?.note(title, detail: detail)
         }
-        assistant.onStep = { [weak communication = self.communication] name, outcome, error in
+        assistant.onStep = { [weak communication = self.communication, weak session = script] name, outcome, error in
+          session?.recordStep(name)
           communication?.step(name, outcome: outcome, error: error)
         }
         let report: @MainActor @Sendable (String, UInt64?) -> Void = { [weak self] check, revision in
@@ -308,9 +366,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           try await assistant.run(prompt, answering: previous?.question,
             timeLimit: .seconds(self.settings.workMinutes * 60), responseLength: responseLength,
             onConversationStateChange: { state in
-              guard self.generation == id, !Task.isCancelled, self.history.assistantState != state else { return }
-              self.history.assistantState = state
-              self.conversationDirty = true
+              guard self.generation == id, !Task.isCancelled, self.conversation.history.assistantState != state else { return }
+              self.conversation.history.assistantState = state
+              if script == nil { self.conversationDirty = true }
             }, onKnowledgeActivity: { state in
               guard self.generation == id, !Task.isCancelled else { return }
               self.knowledgeActivity = (package, self.evidenceVersion.opening, state)
@@ -323,7 +381,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
             }) { operation, text in
             guard self.generation == id, !Task.isCancelled else { return }
             self.stepText = text
-            if self.settings.speaksProgress, let text {
+            if script?.speech ?? self.settings.speaksProgress, let text {
               self.speech.speakProgress(text, rateMultiplier: self.settings.speechRateMultiplier,
                 minimumInterval: .seconds(self.settings.progressIntervalSeconds))
             }
@@ -331,16 +389,19 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           }
         }
         guard self.generation == id, !Task.isCancelled else { return }
-        if !client.model.isEmpty { self.model = client.model }
-        self.connectionState = .ready
+        if script == nil {
+          if !client.model.isEmpty { self.model = client.model }
+          self.connectionState = .ready
+        }
         if result.awaitingAnswer {
-          self.continuation = (result.text, assistant, package)
+          self.conversation.continuation = (result.text, assistant, package)
         }
         self.knowledgeRunState = result.awaitingAnswer ? .awaitingReply : .completed
         self.append(result.text, user: false, confirmedChanges: result.applied)
+        script?.answer = result.text
         self.communication.note("assistant", detail: result.text)
         self.communication.finish(id: id)
-        if self.settings.speaks {
+        if script?.speech ?? self.settings.speaks {
           if self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
           await self.speech.speak(result.text, rateMultiplier: self.settings.speechRateMultiplier)
         }
@@ -352,7 +413,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         let networkError = error as? URLError
         let code = diagnostic?.rawValue ?? networkError.map { "url_\($0.code.rawValue)" } ??
           (error is VoiceAgentError ? "assistant_error" : "unexpected_error")
-        let provider = self.settings.identity.provider.rawValue
+        let provider = (script?.profile(nil)?.provider ?? self.settings.identity.provider).rawValue
         Self.log.error("Assistant request failed: provider=\(provider, privacy: .public) code=\(code, privacy: .public)")
         if core?.effectInFlight == true { self.errorText = VoiceAgentError.completionUncertain.localizedDescription }
         else if diagnostic == .contextLimit {
@@ -369,13 +430,20 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         else if (core?.applied ?? 0) > 0 { self.errorText = VoiceAgentError.changesAppliedVerificationFailed.localizedDescription }
         else if let diagnostic { self.errorText = diagnostic.localizedDescription }
         else { self.errorText = (error as? VoiceAgentError ?? .connection).localizedDescription }
+        if let script {
+          script.timedOut = (error as? VoiceAgentError) == .timedOut || networkError?.code == .timedOut
+          self.communication.note("failed", detail: self.errorText ?? code)
+        }
       }
     }
     let task = running
     deadline = Task { @MainActor [weak self] in
       guard let self else { return }
-      do { try await Task.sleep(for: .seconds(self.settings.workMinutes * 60)) } catch { return }
+      let limit = min(script?.timeout ?? Int.max, self.settings.workMinutes * 60)
+      do { try await Task.sleep(for: .seconds(limit)) } catch { return }
       guard self.generation == id else { return }
+      script?.timedOut = true
+      if script != nil { self.communication.note("timeout", detail: VoiceAgentError.timedOut.localizedDescription) }
       self.cancel()
       self.knowledgeRunState = .failed
       self.errorText = VoiceAgentError.timedOut.localizedDescription
@@ -403,6 +471,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     let scope = bridge.applicationDatasetContext
     let transitions = VoiceAgentPolicy.datasetTransitions.contains(name)
     try check(id, version, stage: "\(name).beforeExecution")
+    activeScript?.recordTool(name)
     if transitions { scopeTransition = true }
     defer {
       if transitions {
@@ -430,7 +499,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     if name == "open_dataset", let destination = arguments["id"] as? String {
       result = try await bridge.openDataset(id: destination, validateContext: validate, validateRequest: validateRequest)
     } else if name == VoiceAgentPolicy.commandHistoryTool {
-      result = ["structuredContent": history.lookup(scope: bridge.context, query: arguments)]
+      result = ["structuredContent": conversation.history.lookup(scope: bridge.context, query: arguments)]
     } else if VoiceAgentPolicy.fileTools.contains(name) {
       guard !declined.contains("file") else { return Self.notApplied("user_declined") }
       result = try await bridge.executeFileTool(name: name, arguments: arguments, select: { selection in
@@ -481,8 +550,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
        let summary = result["structuredContent"] as? [String: Any], summary["not_applied"] as? Bool != true,
        summary["ok"] as? Bool != false {
       AssistantScriptTiming.measure(.historyAppend) {
-        history.append(scope: bridge.context, tool: name, arguments: arguments, result: VoiceAgentPolicy.compactResult(summary, tool: name))
-        conversationDirty = true
+        conversation.history.append(scope: bridge.context, tool: name, arguments: arguments, result: VoiceAgentPolicy.compactResult(summary, tool: name))
+        if activeScript == nil { conversationDirty = true }
       }
     }
     if !Task.isCancelled { status = voiceAgentText("Working…") }
@@ -591,7 +660,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     if let selection = fileSelection { resolveFileSelection(id: selection.id, url: nil) }
     if let job = importStatus, job.active { bridge?.cancelImport(id: job.id) }
     speech.cancel()
-    continuation = nil
+    conversation.continuation = nil
     status = voiceAgentText(connectionState == .ready ? "Connected" : "Disconnected")
   }
 
@@ -609,7 +678,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     knowledgeActivity = nil
     knowledgeRunState = .idle
     messages.removeAll()
-    history.clear()
+    chat.history.clear()
+    chat.continuation = nil
     conversationDirty = false
     saveAfterRun = nil
     errorText = nil
@@ -634,9 +704,10 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   private func append(_ text: String, user: Bool, confirmedChanges: Int? = nil) {
+    conversation.history.appendMessage(scope: bridge?.context, user: user, text: text)
+    guard activeScript == nil else { return }
     messages.append(.init(user: user, text: text, confirmedChanges: confirmedChanges))
     if messages.count > 128 { messages.removeFirst() }
-    history.appendMessage(scope: bridge?.context, user: user, text: text)
     conversationDirty = true
   }
 
@@ -649,7 +720,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
       saveAfterRun = nil
       if FileManager.default.fileExists(atPath: conversationStore.file.path) {
         removeConversation()
-        conversationDirty = !history.isEmpty
+        conversationDirty = !chat.history.isEmpty
       }
     }
   }
@@ -660,16 +731,16 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     communication.clear()
     knowledgeActivity = nil
     knowledgeRunState = .idle
-    messages.removeAll(); history.clear(); removeConversation()
+    messages.removeAll(); chat.history.clear(); removeConversation()
     conversationDirty = false
     saveAfterRun = nil
-    continuation = nil
+    chat.continuation = nil
   }
 
   private func saveConversation() {
-    guard settings.savesConversation, storeOwner == settings.archiveOwnerID, conversationDirty, !history.isEmpty else { return }
+    guard settings.savesConversation, storeOwner == settings.archiveOwnerID, conversationDirty, !chat.history.isEmpty else { return }
     do {
-      try AssistantScriptTiming.measure(.historySave) { try conversationStore.save(history, owner: storeOwner) }
+      try AssistantScriptTiming.measure(.historySave) { try conversationStore.save(chat.history, owner: storeOwner) }
       conversationDirty = false
       conversationStorageError = nil
     }

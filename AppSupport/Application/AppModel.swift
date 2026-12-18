@@ -244,10 +244,8 @@ final class AppModel: ObservableObject {
   let atlasPagingModel = AtlasPagingGraphModel()
   let logger = GUILogger()
   var renderScreenshotHandler: RenderScreenshotHandler?
-#if os(macOS) || !BORGVR_DISABLE_ASSISTANT
   let renderPreviewCapture = RenderPreviewCapture()
   var wakeRenderPreview: (() -> Void)?
-#endif
   let screenshotCache = BorgVRScreenshotCache()
   var renderScreenshotCancelHandler: RenderScreenshotCancelHandler?
   var renderDisplaySyncHandler: RenderDisplaySyncHandler?

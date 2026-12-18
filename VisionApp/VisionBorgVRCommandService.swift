@@ -429,11 +429,9 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
     throw BorgVRMCPCommandError.isoSurfaceUnavailable
   }
 
-#if !BORGVR_DISABLE_ASSISTANT
   func captureRenderPreview(maxWidth: Int, previous: RenderPreviewFrame?) async throws -> RenderPreviewFrame? {
     try await session.runtimeState.renderPreviewCapture.next(maxWidth: maxWidth, previous: previous, wake: {})
   }
-#endif
 
   func captureScreenshot(includeAlpha: Bool, maxWidth: Int?) async throws -> BorgVRMCPImage {
     if !BorgVRCommandExecutionContext.executingAction {

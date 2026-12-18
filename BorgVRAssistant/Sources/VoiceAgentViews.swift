@@ -44,7 +44,7 @@ public struct VoiceAgentView: View {
   @ObservedObject private var settings: VoiceAgentSettings
   @Environment(\.dismiss) private var dismiss
   @State private var text = ""
-  @State private var pendingModelProfileID: UUID?
+  @State private var showsModelSelection = false
   @State private var pickerSelection: VoiceAgentFileSelection?
   @State private var filePickerPresented = false
 
@@ -65,7 +65,7 @@ public struct VoiceAgentView: View {
               agent.volumeEditApproval == nil) || agent.connectionState == .connecting {
             ProgressView().controlSize(.small)
           }
-          modelMenu
+          modelButton
           Button { agent.newConversation() } label: { Image(systemName: "arrow.counterclockwise") }
             .help(voiceAgentText("New conversation"))
             .accessibilityLabel(voiceAgentText("New conversation"))
@@ -220,16 +220,10 @@ public struct VoiceAgentView: View {
     .frame(width: 600, height: 580)
     #endif
     .task { await agent.connect() }
-    .alert(voiceAgentText("Switch to another model?"), isPresented: Binding(
-      get: { pendingModelProfileID != nil },
-      set: { visible in if !visible { pendingModelProfileID = nil } }), presenting: pendingModelProfileID) { id in
-        Button(voiceAgentText("Switch model"), role: .destructive) {
-          if canSwitchModel { settings.selectProfile(id) }
-        }
-        Button(voiceAgentText("Cancel"), role: .cancel) {}
-    } message: { _ in
-      Text(voiceAgentText("Switching models clears the current conversation."))
+    .sheet(isPresented: $showsModelSelection) {
+      VoiceModelSelectionDialog(settings: settings, hasMessages: !agent.messages.isEmpty)
     }
+    .onChange(of: canSwitchModel) { _, allowed in if !allowed { showsModelSelection = false } }
     .fileImporter(isPresented: $filePickerPresented,
                   allowedContentTypes: selectionContentTypes,
                   allowsMultipleSelection: false, onCompletion: { result in
@@ -301,38 +295,17 @@ public struct VoiceAgentView: View {
     !agent.busy && !speech.isMicrophoneActive && agent.connectionState != .connecting
   }
 
-  private var modelMenu: some View {
-    let title = settings.selectedProfile.map(modelProfileTitle) ?? voiceAgentText("No model profiles")
-    return Menu {
-      ForEach(settings.profiles) { profile in
-        Button {
-          guard canSwitchModel, profile.id != settings.selectedProfileID else { return }
-          if agent.messages.isEmpty { settings.selectProfile(profile.id) }
-          else { pendingModelProfileID = profile.id }
-        } label: {
-          if profile.id == settings.selectedProfileID {
-            Label(modelProfileTitle(profile), systemImage: "checkmark")
-              .accessibilityAddTraits(.isSelected)
-          } else {
-            Text(verbatim: modelProfileTitle(profile))
-          }
-        }
-      }
-    } label: {
+  private var modelButton: some View {
+    let title = settings.selectedProfile?.selectionTitle ?? voiceAgentText("No model profiles")
+    return Button { showsModelSelection = true } label: {
       Label(title, systemImage: "cpu").lineLimit(1)
     }
     .frame(maxWidth: 192)
     .layoutPriority(1)
     .disabled(settings.profiles.isEmpty || !canSwitchModel)
-    .help(agent.model.isEmpty ? title : agent.model)
-    .accessibilityLabel(voiceAgentText("Model profiles"))
+    .help(voiceAgentText("Model assignments") + ": " + (agent.model.isEmpty ? title : agent.model))
+    .accessibilityLabel(voiceAgentText("Model assignments"))
     .accessibilityValue(title)
-  }
-
-  private func modelProfileTitle(_ profile: VoiceAgentProfile) -> String {
-    let title = profile.title
-    guard profile.provider == .openAI, !profile.model.isEmpty, profile.model != title else { return title }
-    return "\(title) (\(profile.model))"
   }
 
   private var selectionContentTypes: [UTType] {
@@ -449,6 +422,86 @@ struct VoiceAgentMarkdownText: View {
   }
 }
 
+private struct VoiceModelPickers: View {
+  let profiles: [VoiceAgentProfile]
+  @Binding var selection: VoiceAgentSettings.ModelSelection
+
+  var body: some View {
+    Picker(voiceAgentText("General model"), selection: $selection.general) {
+      profileOptions
+    }
+    ForEach(VoiceAgentSettings.ModelRole.allCases, id: \.self) { role in
+      Picker(voiceAgentText(role == .orientation ? "Orientation model" : "Image recognition model"),
+             selection: $selection.assignments[role.rawValue]) {
+        Text(voiceAgentText("Use general model")).tag(UUID?.none)
+        profileOptions
+      }
+      if profiles.first(where: { $0.id == selection.profileID(for: role) })?.sharesImages != true {
+        Text(voiceAgentText(role == .orientation ? "Image sharing is disabled for the orientation profile." :
+                            "Image sharing is disabled for the image recognition profile."))
+          .font(.callout).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private var profileOptions: some View {
+    ForEach(profiles) { Text(verbatim: $0.selectionTitle).tag(Optional($0.id)) }
+  }
+}
+
+private struct VoiceModelSelectionDialog: View {
+  @Environment(\.dismiss) private var dismiss
+  @ObservedObject var settings: VoiceAgentSettings
+  let hasMessages: Bool
+  @State private var draft: VoiceAgentSettings.ModelSelection
+  @State private var confirmsSwitch = false
+
+  init(settings: VoiceAgentSettings, hasMessages: Bool) {
+    self.settings = settings
+    self.hasMessages = hasMessages
+    _draft = State(initialValue: settings.modelSelection)
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        VoiceModelPickers(profiles: settings.profiles, selection: $draft)
+      }
+      .formStyle(.grouped)
+      .navigationTitle(voiceAgentText("Model assignments"))
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(voiceAgentText("Cancel")) { dismiss() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(voiceAgentText("OK")) {
+            if hasMessages && draft.general != settings.selectedProfileID { confirmsSwitch = true }
+            else { apply() }
+          }
+          .disabled(draft == settings.modelSelection)
+        }
+      }
+    }
+    #if os(macOS)
+    .frame(minWidth: 460, idealWidth: 520, minHeight: 300, idealHeight: 340)
+    #elseif os(iOS)
+    .presentationDetents([.medium, .large])
+    #endif
+    .onChange(of: settings.modelSelection) { _, _ in dismiss() }
+    .alert(voiceAgentText("Switch to another model?"), isPresented: $confirmsSwitch) {
+      Button(voiceAgentText("Switch model"), role: .destructive, action: apply)
+      Button(voiceAgentText("Cancel"), role: .cancel) {}
+    } message: {
+      Text(voiceAgentText("Switching models clears the current conversation."))
+    }
+  }
+
+  private func apply() {
+    settings.modelSelection = draft
+    dismiss()
+  }
+}
+
 public struct VoiceAgentSettingsView: View {
   @ObservedObject var agent: VoiceAgentController
   @ObservedObject private var settings: VoiceAgentSettings
@@ -491,6 +544,11 @@ public struct VoiceAgentSettingsView: View {
   @ViewBuilder private var sections: some View {
     section("AI Assistant") {
       toggle("Enable AI assistant", $settings.enabled)
+    }
+    if !settings.profiles.isEmpty {
+      section("Model assignments") {
+        VoiceModelPickers(profiles: settings.profiles, selection: $settings.modelSelection)
+      }
     }
     section("Model profiles") {
       profileList
@@ -616,20 +674,9 @@ public struct VoiceAgentSettingsView: View {
 
   @ViewBuilder private var profileList: some View {
     ForEach(settings.profiles) { profile in
-      let selected = settings.selectedProfileID == profile.id
       HStack(spacing: 8) {
-        Button { settings.selectProfile(profile.id) } label: {
-          HStack(spacing: 8) {
-            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-              .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-            Text(profile.title).lineLimit(2).multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
-          }
-          .contentShape(Rectangle())
-          .frame(minHeight: 30)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        Text(profile.title).lineLimit(2).multilineTextAlignment(.leading)
+        Spacer(minLength: 0)
         Button { editingProfile = profile } label: { Image(systemName: "pencil") }
           .buttonStyle(.bordered)
           .help(voiceAgentText("Edit model profile"))

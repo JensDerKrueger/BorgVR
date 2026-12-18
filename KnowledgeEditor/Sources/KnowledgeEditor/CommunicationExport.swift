@@ -39,18 +39,19 @@ extension KnowledgeCommunication.Run {
   }
 
   func archive() throws -> Data {
+    try Self.archive([self])
+  }
+
+  static func archive(_ runs: [Self]) throws -> Data {
+    guard !runs.isEmpty else { throw CocoaError(.fileNoSuchFile) }
     let files = FileManager.default
     let folder = files.temporaryDirectory.appending(path: "BorgVR-" + UUID().uuidString, directoryHint: .isDirectory)
     try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     defer { try? files.removeItem(at: folder) }
-    try transcript(includingImagePaths: true).write(to: folder.appending(path: "communication.txt"), atomically: true, encoding: .utf8)
-    if entries.contains(where: { !$0.images.isEmpty }) {
-      try files.createDirectory(at: folder.appending(path: "images"), withIntermediateDirectories: false)
-      for (index, entry) in entries.enumerated() {
-        for (position, image) in entry.images.enumerated() {
-          try image.png.write(to: folder.appending(path: imagePath(index, position)))
-        }
-      }
+    for (index, run) in runs.enumerated() {
+      let destination = runs.count == 1 ? folder : folder.appending(path: String(format: "%03d", index + 1))
+      if runs.count > 1 { try files.createDirectory(at: destination, withIntermediateDirectories: false) }
+      try run.write(to: destination)
     }
 
     // Foundation supplies a temporary ZIP for a coordinated directory upload.
@@ -62,6 +63,20 @@ extension KnowledgeCommunication.Run {
     if let error { throw error }
     guard let result else { throw CocoaError(.fileReadUnknown) }
     return try result.get()
+  }
+
+  private func write(to folder: URL) throws {
+    let files = FileManager.default
+    try transcript(includingImagePaths: true).write(to: folder.appending(path: "communication.txt"), atomically: true, encoding: .utf8)
+    if entries.contains(where: { !$0.images.isEmpty }) {
+      try files.createDirectory(at: folder.appending(path: "images"), withIntermediateDirectories: false)
+      for (index, entry) in entries.enumerated() {
+        for (position, image) in entry.images.enumerated() {
+          try image.png.write(to: folder.appending(path: imagePath(index, position)))
+        }
+      }
+    }
+
   }
 }
 

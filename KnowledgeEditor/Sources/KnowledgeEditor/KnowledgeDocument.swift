@@ -38,13 +38,13 @@ public struct KnowledgeOperations {
   public init(observations: Set<String>, changes: Set<String>, automatic: Set<String>? = nil) {
     self.observations = observations
     self.changes = changes
-    self.automatic = automatic?.intersection(observations.union(changes)) ?? observations
+    self.automatic = automatic ?? observations
   }
 
-  func allowed(for kind: NodeKind, workflows: Set<String>) -> Set<String> {
+  func allowed(for kind: NodeKind, workflows: Set<String>, onRender: Bool = false) -> Set<String> {
     switch kind {
       case .method: observations.union(workflows).union(changes)
-      case .automatic: automatic.union(workflows)
+      case .automatic: onRender ? automatic : automatic.intersection(observations.union(changes)).union(workflows)
       case .observe, .verify: observations.union(workflows)
       case .apply: changes
       default: []
@@ -120,6 +120,8 @@ struct KnowledgeTransition: Codable, Equatable {
 }
 
 struct KnowledgeNode: Identifiable {
+  enum ObservationModel: String { case orientation }
+  var observationModel: ObservationModel?
   var id: String
   var kind: NodeKind
   var description: String
@@ -134,6 +136,8 @@ struct KnowledgeNode: Identifiable {
   var returnTo: String?
   var arguments = ""
   var argumentsFrom: String?
+  var onRender = false
+  var oncePerGoal = false
   var firstAvailable = false
   var transitions: [KnowledgeTransition] = []
   var ifAvailable = false
@@ -144,11 +148,14 @@ struct KnowledgeNode: Identifiable {
     var result = fields
     result["id"] = id
     result["kind"] = kind.rawValue
+    result["observationModel"] = observationModel?.rawValue
     result["capability"] = capability.isEmpty ? nil : capability
     result["selection"] = selection.isEmpty ? nil : selection
     result["returnTo"] = returnTo
     result["arguments"] = arguments.isEmpty ? nil : arguments
     result["argumentsFrom"] = argumentsFrom
+    result["onRender"] = onRender ? true : nil
+    result["oncePerGoal"] = oncePerGoal ? true : nil
     result["firstAvailable"] = firstAvailable ? true : nil
     result["transitions"] = transitions.isEmpty ? nil : transitions.map(\.json)
     result["ifAvailable"] = ifAvailable ? true : nil
@@ -259,11 +266,18 @@ struct KnowledgeDocument {
         }
         let transitions = try JSONDecoder().decode([KnowledgeTransition].self,
           from: JSONSerialization.data(withJSONObject: fields["transitions"] ?? [], options: .fragmentsAllowed))
-        return try .init(id: id, kind: kind, description: description, capability: fields["capability"] as? String ?? "",
+        var observationModel: KnowledgeNode.ObservationModel?
+        if let rawModel = fields["observationModel"] {
+          guard kind == .goal, let name = rawModel as? String, let role = KnowledgeNode.ObservationModel(rawValue: name)
+          else { throw KnowledgeDocumentError.invalidFile }
+          observationModel = role
+        }
+        return try .init(observationModel: observationModel, id: id, kind: kind, description: description, capability: fields["capability"] as? String ?? "",
                          children: list("children"),
                          operations: list("operations"),
                          selection: fields["selection"] as? String ?? "", returnTo: fields["returnTo"] as? String,
                          arguments: fields["arguments"] as? String ?? "", argumentsFrom: fields["argumentsFrom"] as? String,
+                         onRender: fields["onRender"] as? Bool ?? false, oncePerGoal: fields["oncePerGoal"] as? Bool ?? false,
                          firstAvailable: fields["firstAvailable"] as? Bool ?? false, transitions: transitions,
                          ifAvailable: fields["ifAvailable"] as? Bool ?? false, ruleIDs: list("ruleIDs"), fields: fields)
       }
@@ -310,12 +324,12 @@ struct KnowledgeDocument {
 
   func configuredChoices(at parent: KnowledgeNode) -> [KnowledgeChoice] {
     guard parent.kind != .sequence, !parent.kind.isStep else { return [] }
-    var options = parent.children.compactMap(node)
+    var options = parent.children.compactMap(node).filter { !$0.onRender }
     if parent.kind == .root && options.contains(where: { $0.kind.isWorkspace }) { return [] }
     if parent.kind == .method { options.removeAll { $0.kind == .automatic } }
     if parent.kind == .method && !parent.operations.isEmpty { options.insert(parent, at: 0) }
     return options.map { option in
-      let children = parent.kind == .method ? [] : option.children.compactMap(node).filter { option.kind != .method || $0.kind != .automatic }
+      let children = parent.kind == .method ? [] : option.children.compactMap(node).filter { !$0.onRender && (option.kind != .method || $0.kind != .automatic) }
       return KnowledgeChoice(id: option.id, description: option.description,
         children: children.map { $0.capability.isEmpty ? $0.description : $0.capability })
     }
@@ -461,7 +475,7 @@ struct KnowledgeDocument {
       if rule.operations.count > 16 { result.append(rule.id + ": " + ke("Select at most 16 operations.")) }
     }
     guard let rootID else { return result }
-    if !(3...64).contains(nodes.count) { result.append(ke("A graph must contain between 3 and 64 nodes.")) }
+    if !(3...128).contains(nodes.count) { result.append(ke("A graph must contain between 3 and 128 nodes.")) }
     if node(rootID)?.kind != .root { result.append(ke("The graph has no valid root.")) }
     let branches = node(rootID)?.children.compactMap { node($0)?.kind } ?? []
     if branches.contains(where: \.isWorkspace) && (branches.count != 2 || Set(branches) != [.noDataset, .datasetOpen]) {
@@ -482,6 +496,12 @@ struct KnowledgeDocument {
       if value.children.contains(where: { id in node(id).map { !value.kind.childKinds.contains($0.kind) } ?? true }) ||
          Set(value.children).count != value.children.count { add("A child connection is invalid or duplicated.") }
       if value.kind.isMethod && parents(of: value.id).count != 1 { add("A method must belong to exactly one goal.") }
+      if value.children.compactMap(node).filter({ $0.onRender }).count > 1 {
+        add("Only one method per goal can run on a new render.")
+      }
+      if value.onRender && (value.kind != .method || !value.operations.isEmpty || value.children.compactMap(node).contains {
+        $0.kind != .automatic || (!$0.oncePerGoal && !(known?.changes.isDisjoint(with: $0.operations) ?? true))
+      }) { add("Render branches require automatic steps. Changes must run once per subgoal.") }
       if let target = value.returnTo, !returnTargets(for: value).contains(target) {
         add("Return to an earlier step that includes a change in the loop and does not skip a required read.")
       }
@@ -499,7 +519,7 @@ struct KnowledgeDocument {
         add("Choose an earlier step as the source.")
       }
       if value.kind == .automatic && parents(of: value.id).contains(where: { owner in
-        owner.kind == .method && !owner.children.contains { id in
+        owner.kind == .method && !(owner.onRender && owner.children.first == value.id) && !owner.children.contains { id in
           node(id)?.transitions.contains { $0.target == value.id } == true
         }
       }) { add("Connect an incoming transition to this automatic operation.") }
@@ -530,7 +550,8 @@ struct KnowledgeDocument {
       if (!value.kind.acceptsOperations && !value.operations.isEmpty) || value.operations.count > 16 ||
           Set(value.operations).count != value.operations.count { add("The operation list is invalid for this node.") }
       if let known {
-        let allowed = known.allowed(for: value.kind, workflows: workflowIDs)
+        let allowed = known.allowed(for: value.kind, workflows: workflowIDs,
+                                    onRender: parents(of: value.id).contains(where: \.onRender))
         if !Set(value.operations).isSubset(of: allowed) { add("An operation is unknown or not allowed for this type of node.") }
       }
       let linked = value.ruleIDs.compactMap(rule)

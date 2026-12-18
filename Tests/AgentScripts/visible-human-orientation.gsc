@@ -1,0 +1,32 @@
+# borgvr.gsccommands
+# Uses the configured assistant profiles. Overwrites matching files below AgentTests.
+opendataset 368AF4AC-CD8F-46B5-8C94-1D771EA3FE25
+setdir AgentTests
+setspeech false
+setprompttimeout 300
+clearcontext
+reset
+rendermode tf
+resetrotation
+addrotationz 25
+waitloaded
+
+test "Bones and front view"
+set initial getstate transform.rotation
+prompt "Ändere die TF so dass die Knochen sichtbar werden und drehe den Datensatz so dass ich von vorne auf ihn schaue."
+set status promptstatus
+expect $status == completed
+set front getstate transform.rotation
+expect $front != $initial
+screenshot "front.png"
+
+test "Top view"
+prompt "Drehe den Datensatz so dass ich von oben auf ihn schaue."
+set status promptstatus
+expect $status == completed
+set top getstate transform.rotation
+expect $top != $front
+screenshot "top.png"
+
+savetestresults "orientation.csv"
+saveconversation "orientation.zip"

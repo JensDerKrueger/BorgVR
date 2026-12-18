@@ -266,6 +266,31 @@ setmeasurement "B2222222-2222-4222-8222-222222222222" length "Reference length" 
             <tr><td><code>dirinput &lt;prompt&gt;</code></td><td data-de="Öffnet eine Verzeichnisauswahl und liefert den Pfad. Nur mit <code>set</code> verwenden.">Opens a directory picker and returns its path. Use only with <code>set</code>.</td></tr>
           </tbody></table></div>
 
+          <h3 id="assistant-tests" data-de="KI-Assistent und Tests">AI assistant and tests</h3>
+          <p data-de="Nur normale macOS-Skripte können den aktivierten Assistenten steuern. Sie verwenden eine eigene Unterhaltung, ändern aber die echte Ansicht. Prompts und freigegebene Bilder gehen an die konfigurierten Modelle. ZIP und CSV enthalten unverschlüsselte Gesprächsdaten.">Only regular macOS scripts can control the enabled assistant. They use a separate conversation but change the live view. Prompts and permitted images go to the configured models. ZIP and CSV files contain unencrypted conversation data.</p>
+          <pre><code>setdir AgentTests
+setspeech false
+setprompttimeout 300
+test "Clipping"
+set answer prompt "Reset clipping."
+set status promptstatus
+expect $status == completed
+set near getstate clipMinimum.0
+expect $near == 0
+savetestresults "clipping.csv"
+saveconversation "clipping.zip"</code></pre>
+          <div class="table-wrap"><table class="command-table"><thead><tr><th>GSC</th><th data-de="Wirkung">Effect</th></tr></thead><tbody>
+            <tr><td><code>prompt "text"</code><br /><code>aprompt "text"</code></td><td data-de="prompt wartet und liefert mit set den Antworttext, auch ohne Sprachausgabe. aprompt startet asynchron. Nur ein laufender Auftrag.">prompt waits and returns the final text with set, even when muted. aprompt starts asynchronously. Only one request can run at a time.</td></tr>
+            <tr><td><code>waitprompt [seconds]</code><br /><code>stopprompt</code></td><td data-de="Wartet wie prompt, optional mit eigener Abbruchfrist. stopprompt bricht den Skriptauftrag ab, ohne Änderungen zurückzunehmen. Eine nötige Freigabe beendet das Warten, erteilt aber keine Zustimmung.">Wait like prompt, optionally cancelling on expiry. stopprompt cancels the script request without undoing changes. Pending approvals interrupt the wait but are never granted by the script.</td></tr>
+            <tr><td><code>setprompttimeout seconds</code><br /><code>setspeech bool</code></td><td data-de="Zeitlimit pro Auftrag (1–86400 Sekunden, höchstens das App-Limit) und Sprachausgabe nur für dieses Skript.">Set a per-request timeout (1–86400 seconds, capped by the app limit) and speech for this script only.</td></tr>
+            <tr><td><code>setmodel role "profile"</code></td><td data-de="Rolle general, recognition oder orientation. Eindeutiger Profilname oder UUID, bei Spezialisten auch fallback. Ein Wechsel beginnt einen neuen Modellkontext und ändert keine App-Einstellungen.">Use general, recognition or orientation with a unique profile name or UUID, or fallback for specialists. Changing profiles resets model context without changing app preferences.</td></tr>
+            <tr><td><code>clearcontext</code><br /><code>saveconversation "file.zip"</code></td><td data-de="Leert den Skriptkontext samt Rückfrage und Exportverlauf bzw. speichert die bisherigen Skriptaufträge mit Bildern und Laufzeiten. Vor dem Leeren exportieren.">Clear the script context, pending question and export history, or save the script requests with images and timings. Export before clearing.</td></tr>
+            <tr><td><code>set s promptstatus</code></td><td data-de="idle, running, completed, awaiting_reply, awaiting_approval, cancelled, timeout oder failed. Rückfragen mit dem nächsten prompt beantworten. completed bestätigt den Ablauf, nicht die Bildqualität.">idle, running, completed, awaiting_reply, awaiting_approval, cancelled, timeout or failed. Answer a question with the next prompt. completed confirms execution, not visual quality.</td></tr>
+            <tr><td><code>promptresult</code>, <code>prompterror</code>, <code>promptduration</code>, <code>promptcalls</code>, <code>promptsteps</code>, <code>promptused "tool"</code></td><td data-de="Mit set: Antwort, Fehlertext, Sekunden, Modellaufrufe, protokollierte Operationsschritte oder ob ein Werkzeug angefordert wurde.">Use with set for the answer, error, seconds, model calls, logged operation steps or whether a tool was requested.</td></tr>
+            <tr><td><code>set v getstate "path"</code></td><td data-de="Liest den Anwendungszustand, z. B. renderMode, transform.rotation oder clipMaximum.2. Array-Indizes beginnen bei 0.">Read application state such as renderMode, transform.rotation or clipMaximum.2. Array indices start at zero.</td></tr>
+            <tr><td><code>test "name"</code><br /><code>expect condition</code><br /><code>savetestresults "file.csv"</code></td><td data-de="Benennt einen Test, prüft wie if und schreibt eine CSV-Zeile je Prüfung. Fehlgeschlagene Prüfungen lassen das Skript weiterlaufen und zählen am Ende als Skriptfehler.">Name a test, check an if-style condition and export one CSV row per check. Failed checks continue execution and mark the script as failed at the end.</td></tr>
+          </tbody></table></div>
+
           <h3 data-de="Log und Anwendung">Logging and application</h3>
           <div class="table-wrap"><table class="command-table"><thead><tr><th data-de="Befehl">Command</th><th data-de="Wirkung">Effect</th></tr></thead><tbody>
             <tr><td><code>log &lt;text...&gt;</code></td><td data-de="Schreibt Text in das Skript-Log.">Writes text to the script log.</td></tr>

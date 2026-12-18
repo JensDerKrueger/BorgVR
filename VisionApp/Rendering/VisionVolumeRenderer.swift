@@ -2198,11 +2198,9 @@ extension VisionVolumeRenderer {
     guard !Task.isCancelled, layerRenderer.state == .running else { return true }
 
     let screenshotBridge = runtimeAppModel.mcpRenderBridge
-#if !BORGVR_DISABLE_ASSISTANT
     let previewCapture = runtimeAppModel.renderPreviewCapture
     let preview = previewCapture.encode(from: drawable.colorTextures[0], on: commandBuffer,
                                         pagingComplete: screenshotPagingComplete && volumeWasDrawn)
-#endif
     let mcpScreenshotRequest = screenshotBridge.screenshotRequest(pagingComplete: screenshotPagingComplete && volumeWasDrawn)
     var mcpScreenshotReadback: MetalPairedScreenshotReadback?
     var mcpScreenshotError: Error?
@@ -2226,9 +2224,7 @@ extension VisionVolumeRenderer {
 
     if let error = commandBuffer.error as NSError? {
       screenshotPagingComplete = false
-#if !BORGVR_DISABLE_ASSISTANT
       previewCapture.complete(preview, succeeded: false, pagingComplete: false)
-#endif
       if let id = mcpScreenshotRequest?.id {
         screenshotBridge.completeScreenshot(id: id)?.completion(.failure(error))
       }
@@ -2261,10 +2257,8 @@ extension VisionVolumeRenderer {
 
     let missingBrickCount = readBackHashTable(commandBuffer: commandBuffer)
     screenshotPagingComplete = commandBuffer.status == .completed && volumeWasDrawn && missingBrickCount == 0
-#if !BORGVR_DISABLE_ASSISTANT
     previewCapture.complete(preview, succeeded: commandBuffer.status == .completed,
                             pagingComplete: screenshotPagingComplete)
-#endif
     let z = lastOriginFromDevice.columns.2
     let completedFrame = screenshotBridge.recordFrame(
       eye: lastHeadPosition, forward: -SIMD3(z.x, z.y, z.z), worldToClip: currentWorldToClipMatrices

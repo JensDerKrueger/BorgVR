@@ -1,6 +1,4 @@
-#if !BORGVR_DISABLE_ASSISTANT
 import BorgVRAssistant
-#endif
 import SwiftUI
 
 struct HandInteractionControlsView: View {
@@ -11,9 +9,7 @@ struct HandInteractionControlsView: View {
   @Environment(\.dismissWindow) private var dismissWindow
 
   @EnvironmentObject var storedAppModel: StoredAppModel
-#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
-#endif
   @State private var showResetModelConfirmation = false
   @State private var showResetClippingConfirmation = false
   @State private var showDeleteAllObjectsConfirmation = false
@@ -72,13 +68,11 @@ struct HandInteractionControlsView: View {
         .frame(maxWidth: .infinity, alignment: .center)
       }
 
-#if !BORGVR_DISABLE_ASSISTANT
       HStack {
         VoiceAgentButton(agent: voiceAgent)
         VoiceKnowledgeButton(agent: voiceAgent, iconOnly: true)
           .buttonStyle(.bordered)
       }
-#endif
     }
     .alert("Reset Model?", isPresented: $showResetModelConfirmation) {
       Button("Cancel", role: .cancel) {}

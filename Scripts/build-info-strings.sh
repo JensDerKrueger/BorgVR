@@ -10,10 +10,5 @@ if [ "$TARGET_NAME" != VisionApp ]; then
   plutil -remove NSAccessoryTrackingUsageDescription "$localized"
   plutil -remove NSHandsTrackingUsageDescription "$localized"
 fi
-if [ "$BORGVR_VOICE_INPUT" = YES ]; then
-  plutil -insert NSMicrophoneUsageDescription -string "BorgVR uses the microphone when you ask the AI assistant a question." "$info"
-  plutil -insert NSSpeechRecognitionUsageDescription -string "BorgVR transcribes your spoken requests for the AI assistant." "$info"
-else
-  plutil -remove NSMicrophoneUsageDescription "$localized"
-  plutil -remove NSSpeechRecognitionUsageDescription "$localized"
-fi
+plutil -insert NSMicrophoneUsageDescription -string "BorgVR uses the microphone when you ask the AI assistant a question." "$info"
+plutil -insert NSSpeechRecognitionUsageDescription -string "BorgVR transcribes your spoken requests for the AI assistant." "$info"

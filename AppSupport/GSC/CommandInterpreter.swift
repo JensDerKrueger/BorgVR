@@ -914,7 +914,10 @@ final class CommandInterpreter {
         var cond = Array(ifInst.tokens.dropFirst())
         let subst = substituteVariablesInPlace(&cond)
         if subst != .success { return subst }
+        return evaluateCondition(cond, outValue: &outValue)
+    }
 
+    func evaluateCondition(_ cond: [String], outValue: inout Bool) -> CommandResultCode {
         if cond.count == 1 {
             let v = cond[0]
             if let i = parseIntStrict(v) {

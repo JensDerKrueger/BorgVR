@@ -1,20 +1,5 @@
-// Shared by the three viewer targets. Override BORGVR_ASSISTANT_FLAG to
-// switch locally without changing the project's Debug/Release configuration.
-#include "Assistant.xcconfig"
-// Only the knowledge editor shares a folder between library sources and viewer resources.
-BORGVR_ASSISTANT_FILES_ = */KnowledgeEditor/Sources/KnowledgeEditor/*.swift
-// The desktop GSC runner uses renderer previews even without the assistant.
-BORGVR_UNUSED_PREVIEW = */BORGVR-Render/Preview/RenderPreview.swift
-BORGVR_UNUSED_PREVIEW[sdk=macosx*] =
-BORGVR_ASSISTANT_FILES_BORGVR_DISABLE_ASSISTANT = */AppSupport/Voice/* */BorgVRAssistant/Resources/* $(BORGVR_UNUSED_PREVIEW) */KnowledgeEditor/Sources/KnowledgeEditor/* KnowledgeEditor.strings
-EXCLUDED_SOURCE_FILE_NAMES = $(inherited) $(BORGVR_ASSISTANT_FILES_$(BORGVR_ASSISTANT_FLAG))
-BORGVR_ASSISTANT_LINK_ = -lBorgVRAssistant
-OTHER_LDFLAGS = $(inherited) $(BORGVR_ASSISTANT_LINK_$(BORGVR_ASSISTANT_FLAG))
-
-// Empty INFOPLIST_KEY_* settings still produce empty privacy keys. Generate
-// the app's input plist and its German localization together instead.
-BORGVR_VOICE_INPUT_ = YES
-BORGVR_VOICE_INPUT_BORGVR_DISABLE_ASSISTANT = NO
-BORGVR_VOICE_INPUT = $(BORGVR_VOICE_INPUT_$(BORGVR_ASSISTANT_FLAG))
+// Shared by the three viewer targets. The library owns the editor sources.
+EXCLUDED_SOURCE_FILE_NAMES = $(inherited) */KnowledgeEditor/Sources/KnowledgeEditor/*.swift
+OTHER_LDFLAGS = $(inherited) -lBorgVRAssistant
 INFOPLIST_FILE = $(DERIVED_FILE_DIR)/BorgVR-Info.plist
-ENABLE_RESOURCE_ACCESS_AUDIO_INPUT[sdk=macosx*] = $(BORGVR_VOICE_INPUT)
+ENABLE_RESOURCE_ACCESS_AUDIO_INPUT[sdk=macosx*] = YES

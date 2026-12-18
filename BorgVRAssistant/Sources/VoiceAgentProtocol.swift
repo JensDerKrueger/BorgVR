@@ -559,6 +559,12 @@ struct AssistantConversationState: Codable, Equatable {
   static let maximumNotes = 8
   static let maximumNoteBytes = 640
   let notes: [String]
+  // Only for resolving references at intake. It is not evidence that the object is visible.
+  struct Subject: Codable, Equatable {
+    let name: String
+    let opening: UUID
+  }
+  let subject: Subject?
   // Kept separately from notes: pending evidence is for the updater, never the executor.
   struct Deferred: Codable, Equatable {
     let datasetID: String?
@@ -604,7 +610,7 @@ struct AssistantConversationState: Codable, Equatable {
   }
   let deferred: Deferred?
 
-  init?(_ proposed: [String], deferred: Deferred? = nil) {
+  init?(_ proposed: [String], deferred: Deferred? = nil, subject: Subject? = nil) {
     var seen: Set<String> = []
     var notes: [String] = []
     for entry in proposed {
@@ -613,9 +619,10 @@ struct AssistantConversationState: Codable, Equatable {
       notes.append(text)
       if notes.count == Self.maximumNotes { break }
     }
-    guard !notes.isEmpty || deferred != nil else { return nil }
+    guard !notes.isEmpty || deferred != nil || subject != nil else { return nil }
     self.notes = notes
     self.deferred = deferred
+    self.subject = subject
   }
 
   private static let standaloneToolReceipt = try? NSRegularExpression(
@@ -629,7 +636,7 @@ struct AssistantConversationState: Codable, Equatable {
       guard let match = receipt.firstMatch(in: note, range: NSRange(note.startIndex..., in: note)),
             let operation = Range(match.range(at: 1), in: note) else { return true }
       return !operations.contains(note[operation].lowercased())
-    }, deferred: deferred)
+    }, deferred: deferred, subject: subject)
   }
 }
 

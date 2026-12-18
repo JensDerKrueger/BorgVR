@@ -112,6 +112,12 @@
 "Capturing initial view" = "Startansicht aufnehmen";
 "Capturing result" = "Ergebnis aufnehmen";
 "Analyzing previews" = "Vorschauen analysieren";
+"On new render" = "Bei neuem Renderbild";
+"Once per subgoal" = "Einmal pro Teilziel";
+"Recognizing image" = "Bild erkennen";
+"Use $result.field for a value from the selected step." = "Mit $result.feld auf einen Wert des ausgewählten Schritts zugreifen.";
+"Only one method per goal can run on a new render." = "Pro Ziel kann nur eine Methode bei einem neuen Renderbild starten.";
+"Render branches require automatic steps. Changes must run once per subgoal." = "Bildzweige benötigen automatische Schritte. Änderungen dürfen nur einmal pro Teilziel ausgeführt werden.";
 "Selecting preview" = "Vorschau auswählen";
 "Last operation" = "Zuletzt:";
 "%lld nodes · %lld rules" = "%lld Knoten · %lld Regeln";
@@ -156,7 +162,11 @@
 "Invalid or reserved identifier." = "Ungültige oder reservierte Kennung.";
 "Rule text is required and must not exceed 1600 UTF-8 bytes." = "Der Regeltext ist erforderlich und darf höchstens 1600 UTF-8-Bytes enthalten.";
 "Select at most 16 operations." = "Wähle höchstens 16 Operationen.";
-"A graph must contain between 3 and 64 nodes." = "Ein Graph muss 3 bis 64 Knoten enthalten.";
+"A graph must contain between 3 and 128 nodes." = "Ein Graph muss 3 bis 128 Knoten enthalten.";
+"Image analysis" = "Bildanalyse";
+"Image recognition model" = "Bilderkennungsmodell";
+"Orientation model" = "Orientierungsmodell";
+"Recognizing orientation" = "Ausrichtung erkennen";
 "The graph has no valid root." = "Der Graph hat keine gültige Wurzel.";
 "This node is not reachable from the root." = "Dieser Knoten ist von der Wurzel aus nicht erreichbar.";
 "A description is required and must not exceed 1200 UTF-8 bytes." = "Eine Beschreibung ist erforderlich und darf höchstens 1200 UTF-8-Bytes enthalten.";

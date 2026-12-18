@@ -1,7 +1,0 @@
-// Shared by the optional assistant library and the viewers via AssistantAppIntegration.xcconfig.
-BORGVR_ASSISTANT_FLAG[config=Release] = BORGVR_DISABLE_ASSISTANT
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(BORGVR_ASSISTANT_FLAG)
-
-// Exclude the timing product from the disabled static library as well. The
-// viewer still links its own copy for ordinary screenshot timing.
-BORGVR_MODULE_EXCLUDES_BORGVR_DISABLE_ASSISTANT = *.swift BorgVRRenderTiming.o BorgVRRenderTiming libBorgVRRenderTiming.a

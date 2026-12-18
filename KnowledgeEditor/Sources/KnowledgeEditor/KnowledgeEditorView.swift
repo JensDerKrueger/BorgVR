@@ -60,7 +60,7 @@ public struct KnowledgeStatus {
 public struct KnowledgeActivity: Equatable {
   public enum Phase: String {
     case intake, updatingState, navigating, deciding, executing, reviewing, reviewingReply
-    case capturingStart, capturingResult, describingPreviews, selectingPreview
+    case capturingStart, capturingResult, recognizingRender, recognizingOrientation, describingPreviews, selectingPreview
 
     var title: String {
       switch self {
@@ -70,6 +70,8 @@ public struct KnowledgeActivity: Equatable {
         case .deciding: ke("Choosing next step")
         case .executing: ke("Running operation")
         case .reviewing: ke("Checking result")
+        case .recognizingRender: ke("Recognizing image")
+        case .recognizingOrientation: ke("Recognizing orientation")
         case .reviewingReply: ke("Checking reply")
         case .capturingStart: ke("Capturing initial view")
         case .capturingResult: ke("Capturing result")

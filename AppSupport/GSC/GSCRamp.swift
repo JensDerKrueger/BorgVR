@@ -9,7 +9,7 @@ struct GSCRamp: Sendable {
 
   init?(_ shape: Shape, low: Double, high: Double) {
     guard (0...1).contains(low), high > low, Float(high) > Float(low),
-          high <= (shape == .band ? 1 : 1.25) else { return nil }
+          high <= (shape == .band ? 1 : 1.5) else { return nil }
     self.shape = shape
     self.low = low
     self.high = high

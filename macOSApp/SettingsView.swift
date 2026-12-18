@@ -1,6 +1,4 @@
-#if !BORGVR_DISABLE_ASSISTANT
 import BorgVRAssistant
-#endif
 import SwiftUI
 
 private let portNumberFormatter: NumberFormatter = {
@@ -63,17 +61,13 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
   case servers
   case sharePlay
   case mcp
-#if !BORGVR_DISABLE_ASSISTANT
   case voiceAgent
-#endif
 
   var id: String { rawValue }
 
   var title: LocalizedStringKey {
     switch self {
-#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent: return LocalizedStringKey(voiceAgentText("AI Assistant"))
-#endif
       case .general: return "General"
       case .interface: return "User Interface"
       case .dataSource: return "Data source"
@@ -90,9 +84,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
 
   var systemImage: String {
     switch self {
-#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent: return "mic"
-#endif
       case .general: return "gearshape"
       case .interface: return "slider.horizontal.3"
       case .dataSource: return "externaldrive"
@@ -115,9 +107,7 @@ struct SettingsView: View {
   @EnvironmentObject private var storedAppModel: StoredAppModel
   @EnvironmentObject private var updateChecker: AppStoreUpdateChecker
   @EnvironmentObject private var mcpController: BorgVRMCPServerController
-#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
-#endif
 
   @State private var serverAddress = ""
   @State private var serverPort = String(BorgVRSharedDefaults.datasetServerPort)
@@ -229,10 +219,8 @@ struct SettingsView: View {
   @ViewBuilder
   private func settingsPageContent(_ page: SettingsPage) -> some View {
     switch page {
-#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent:
         VoiceAgentSettingsView(agent: voiceAgent)
-#endif
       case .general:
         generalSettings
       case .interface:
@@ -667,11 +655,7 @@ struct SettingsView: View {
     .padding(.horizontal, 24)
     .padding(.top, 16)
     .padding(.bottom, 24)
-    #if !BORGVR_DISABLE_ASSISTANT
     .frame(maxWidth: .infinity, alignment: selectedSettingsPage == .voiceAgent ? .topLeading : .top)
-    #else
-    .frame(maxWidth: .infinity, alignment: .top)
-    #endif
   }
 
   private func settingsGroup<Content: View>(

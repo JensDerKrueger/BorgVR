@@ -211,7 +211,7 @@ struct KnowledgeGraphView: View {
               }
               for parent in document.nodes {
                 for (index, child) in parent.children.enumerated() {
-                  if parent.kind == .method && document.node(child)?.kind == .automatic { continue }
+                  if parent.kind == .method && document.node(child)?.kind == .automatic && !(parent.onRender && index == 0) { continue }
                   guard let begin = layout.centers[parent.id], let end = layout.centers[child] else { continue }
                   let y1 = begin.y + tileSize.height / 2, y2 = end.y - tileSize.height / 2
                   let x1 = layout.portX(at: begin, toward: end, neighbours: parent.children)
@@ -336,7 +336,8 @@ struct KnowledgeGraphView: View {
             VStack(alignment: .leading, spacing: 4) {
               Text(verbatim: title(for: node)).font(.callout.weight(.semibold))
                 .lineLimit(1).minimumScaleFactor(0.84)
-              Text(verbatim: node.kind.isMethod || node.kind == .automatic || node.description.isEmpty ? node.kind.title : node.description)
+              Text(verbatim: node.onRender ? ke("On new render") :
+                (node.kind.isMethod || node.kind == .automatic || node.description.isEmpty ? node.kind.title : node.description))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)

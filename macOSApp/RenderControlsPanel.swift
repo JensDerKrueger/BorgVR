@@ -1,6 +1,4 @@
-#if !BORGVR_DISABLE_ASSISTANT
 import BorgVRAssistant
-#endif
 import AppKit
 import SwiftUI
 
@@ -13,9 +11,7 @@ struct RenderControlsPanel: View {
   @EnvironmentObject private var serverController: BackgroundServerController
   @EnvironmentObject private var sharePlay: SharePlayCoordinator
   @EnvironmentObject private var session: ScreenBorgVRSession
-#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
-#endif
   @EnvironmentObject private var docking: DockingController
   @Environment(\.openWindow) private var openWindow
   @Environment(\.dismissWindow) private var dismissWindow
@@ -130,11 +126,9 @@ struct RenderControlsPanel: View {
       }
 
       modeWindowButtons
-#if !BORGVR_DISABLE_ASSISTANT
       VoiceAgentButton(agent: voiceAgent)
       VoiceKnowledgeButton(agent: voiceAgent, iconOnly: true)
         .buttonStyle(.bordered)
-#endif
     }
     .panelActions(mainPanelConfiguration)
     .onChange(of: appSettings.showLogButton) { _, isVisible in

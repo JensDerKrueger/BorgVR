@@ -1,6 +1,4 @@
-#if !BORGVR_DISABLE_ASSISTANT
 import BorgVRAssistant
-#endif
 import SwiftUI
 
 struct ContentView: View {
@@ -37,9 +35,7 @@ struct ContentView: View {
 
   private func closeAuxiliaryWindows() {
     docking.closeDatasetPanels { dismissWindow(id: $0) }
-#if !BORGVR_DISABLE_ASSISTANT
     dismissWindow(id: VoiceAgentView.windowID)
-#endif
   }
 
   @ViewBuilder

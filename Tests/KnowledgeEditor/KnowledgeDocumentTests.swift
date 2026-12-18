@@ -134,6 +134,19 @@ final class KnowledgeDocumentTests: XCTestCase {
       XCTAssertTrue(archived.contains("-> " + path))
       XCTAssertEqual(try unzip(["-p", url.path, root + path]), png)
     }
+    let secondID = UUID()
+    log.begin(id: secondID, prompt: "Now skin")
+    let otherImage = Data([1, 2, 3])
+    let respond = log.request(phase: "decision", model: "Qwen", sent: 50, instructions: "",
+                              context: "", images: [("../same-name", otherImage)])
+    respond("Second answer", 13, false)
+    log.finish(id: secondID)
+    try KnowledgeCommunication.Run.archive(log.runs).write(to: url)
+    for (folder, data) in [("001", png), ("002", otherImage)] {
+      XCTAssertEqual(try unzip(["-p", url.path, "*/\(folder)/images/001-01.png"]), data)
+    }
+    let reply = try unzip(["-p", url.path, "*/002/communication.txt"])
+    XCTAssertEqual(String(decoding: reply, as: UTF8.self), log.runs[1].transcript(includingImagePaths: true))
     #endif
   }
 

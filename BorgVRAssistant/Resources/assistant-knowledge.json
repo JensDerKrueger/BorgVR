@@ -6,28 +6,40 @@
       "text": "Use confirmed state or fresh observations to resolve an open question. Distinguish the requested visual effect from the command that produces it. If a concrete command is already specified, no unnecessary visual investigation is needed."
     },
     {
+      "id": "choose.current_dataset", "navigation": true, "operations": ["open_dataset"],
+      "text": "A dataset is already open. For a request about a structure, work in this volume first. A structure name is not a request to find a different dataset. Choose the catalog only for an explicit dataset lookup or switch, or when evidence establishes that this volume is unsuitable. A structure hidden in one view is not evidence that it is absent."
+    },
+    {
       "id": "view.visibility", "operations": ["rotate_view", "set_transform", "set_clipping", "set_transfer_function_component", "set_transfer_function_2d", "set_render_mode", "set_lighting", "set_iso_value", "edit_volume"],
-      "text": "For a visibility goal in a loaded volume, inspect the current view before choosing a method. Honor explicit constraints. If already visible, only reframe if needed. If hidden, reveal the material before zooming. When lost, recover an uncropped overview."
+      "text": "For a visibility goal in a loaded volume, inspect the current view before choosing a method. Honor explicit constraints. Reframe a visible target only as needed. If its region is recognizable but lacks detail, zoom into that region. If opaque material blocks it, expose it first. Uncertain recognition alone does not imply occlusion or cropping."
     },
     {
       "id": "view.transform", "operations": ["rotate_view", "set_transform"],
-      "text": "If structures overlap, try a small change of viewing angle unless the view is fixed. Tilt or turn sideways; rolling or zooming will not separate them."
+      "text": "For overlapping visible structures, try a small tilt or sideways turn unless the view is fixed. Changing the angle cannot reveal a target enclosed by an opaque layer."
     },
     {
       "id": "view.fit", "operations": ["zoom_to_fit"],
-      "text": "Use zoom_to_fit for a missing overview, not a reset or guessed scale."
+      "text": "When locating a target, use zoom_to_fit only if the framing suggests its region may extend outside the image. Uncertain recognition or cropping elsewhere is not a reason to fit."
     },
     {
       "id": "view.focus", "operations": ["focus_at"],
-      "text": "Use focus_at only on a visible point on the target, never to search behind opaque material."
+      "text": "Use focus_at on the visible target when needed. If only its region is identifiable, zoom into that region once (zoom 2) and reassess the automatic recognition of the new image. For region_xy in the latest description, divide both coordinates by 1000 for focus_at. A region is not a confirmed target."
     },
     {
       "id": "view.roll", "operations": ["rotate_around_point"],
       "text": "rotate_around_point changes roll only. Positive angles turn clockwise."
     },
     {
+      "id": "choose.interior", "navigation": true, "operations": ["set_clipping"],
+      "text": "Infer whether the requested structure lies inside the volume. For a hidden internal target, choose clipping if intensity separation is unavailable (e.g. direct RGB/RGBA) or has failed. No explicit cut request is needed. Respect user constraints and check visibility before cutting."
+    },
+    {
+      "id": "view.expose_interior", "operations": ["set_clipping"],
+      "text": "If opaque material hides an internal target and intensity separation is unavailable or has failed, return kind navigate requesting a clipping plane to expose the target. Try this before asking for ideas. Do not repeat views or screenshots of the same exterior. Skip if clipping is forbidden or already proved ineffective."
+    },
+    {
       "id": "view.clipping", "operations": ["set_clipping"],
-      "text": "Clipping retains the volume between minimum and maximum in dataset [X,Y,Z]. To see inside from the current view, remove the near side, not the back. Unless the user specifies otherwise, use front_cut.midpoint_example as the starting set_clipping arguments. Adjust only the component named by front_cut.move for depth. Follow front_cut.far_side in the same call: a cut on the far side opens the back and cannot expose the interior by moving deeper. Preserve unrelated bounds. If the user needs to keep a back-facing cut, navigate to turn the opening toward the viewer (180 degrees around a screen-horizontal or vertical axis if directly opposite), if allowed. If the side is unknown, establish orientation first. Stop once the interior is visible."
+      "text": "Clipping retains the volume between minimum and maximum in dataset [X,Y,Z]. To see inside from the current view, remove the near side, not the back. Unless the user specifies otherwise, use front_cut.midpoint_example as the starting set_clipping arguments. Adjust only the component named by front_cut.move for depth. Follow front_cut.far_side in the same call: a cut on the far side opens the back and cannot expose the interior by moving deeper. Preserve unrelated bounds. If the user needs to keep a back-facing cut, navigate to turn the opening toward the viewer (180 degrees around a screen-horizontal or vertical axis if directly opposite), if allowed. If the side is unknown, establish orientation first. Stop when the requested structure or section is visible."
     },
     {
       "id": "view.transfer", "operations": ["set_transfer_function_component", "set_transfer_function_2d"],
@@ -47,7 +59,7 @@
     },
     {
       "id": "choose.iso_first", "navigation": true, "operations": ["inspect.iso_surfaces"],
-      "text": "ISO is active. For a visibility request by material or structure, choose the intensity sweep first, even for an internal structure. Keep ISO if a preview works. Do not change modes speculatively."
+      "text": "ISO is active. For a visibility request by material or structure, start with the intensity sweep unless a spatial cut is requested or intensity separation has already failed. Keep ISO if a preview works. Do not change modes speculatively."
     },
     {
       "id": "choose.tf", "navigation": true, "operations": ["set_transfer_function_component", "inspect.intensity_bands"],
@@ -66,8 +78,8 @@
       "text": "When one threshold separates the desired surface, switch to isovalue mode first if needed. Isovalue mode already uses lighting. A higher isovalue excludes more voxels. If the surface develops gaps, fragments or disappears, first lower the isovalue toward the last intact surface with set_iso_value. Keep the view fixed and inspect the result. The isovalue has no effect in transfer-function modes."
     },
     {
-      "id": "view.rendering", "operations": ["set_render_mode"],
-      "text": "For flat contours, try the matching _lighting variant of the active transfer function with set_render_mode, if offered. Keep the same curve and pose."
+      "id": "view.rendering", "operations": ["set_render_mode", "set_transfer_function_component"],
+      "text": "For cut-plane detail, prefer unlit rendering with distinguishable intensities across the requested region. If large areas of the cut surface saturate to white or black, try a wider RGBA ramp to restore detail. Ignore background. For distinct 3D surfaces revealed by the transfer function, prefer lighting to emphasize shape and depth, even when clipping is active."
     },
     {
       "id": "view.editing", "operations": ["edit_volume"],
@@ -75,11 +87,11 @@
     },
     {
       "id": "preview.review", "operations": ["apply_preview", "apply_colored_preview"],
-      "text": "Judge the live result against the request first. If it misses, compare the other preview descriptions. Try another ID only if the evidence supports it. A higher threshold is not automatically better. If none shows the requested structure, report the limitation or choose a different observation; do not keep guessing."
+      "text": "Judge the live result against the request first. If it misses, compare the other preview descriptions. Try another ID only if the evidence supports it. A higher threshold is not automatically better. If none shows the target, try another applicable method before reporting a limitation."
     },
     {
       "id": "intensity.component", "operations": ["inspect.intensity_bands", "inspect.previews", "get_transfer_function", "set_transfer_function_component", "apply_colored_preview", "apply_preview"],
-      "text": "If a sweep preview shows the requested structure, use it with the requested color or white. Without a specific target, choose the most informative preview. For the sweep's smoothstep ramp, prefer lighting when available and consistent with the request: shading makes surface relief easier to see. Honor explicit requests for partial edits or unchanged copies."
+      "text": "If a sweep preview shows the requested structure, use it with the requested color or white. Without a specific target, choose the most informative preview. Honor explicit requests for partial edits or unchanged copies."
     },
     {
       "id": "intensity.distribution", "operations": ["get_histogram_1d"],
@@ -98,12 +110,16 @@
       "text": "Use inspect.orientation whenever visual evidence is needed to determine or verify a named orientation. Do not assemble the comparison yourself with manual mode changes or separate screenshots. BorgVR captures the same pose and restores the original render mode. A clear match in any supplied image confirms the pose. If none confirms it, seek a better cue or make a justified correction, then run inspect.orientation again. Use an ordinary screenshot if the user explicitly disallows changing render mode. Exact rotations or poses established from reliable orientation metadata do not need a visual comparison."
     },
     {
+      "id": "annotation.sphere", "operations": ["upsert_sphere_marker"],
+      "text": "For an existing sphere, use the ID from the supplied list_objects result. To resize, multiply the listed radius by the requested factor, changing only radius; visibility is not evidence of resizing. For a new sphere on a structure, use the automatic pick on the visible target. If missing, reveal it first or ask. Omit radius unless a size was requested (default 0.01)."
+    },
+    {
       "id": "geometry.position", "operations": ["pick_screenshot_positions"],
       "text": "If the target is visible, use its pixel position and the position buffer belonging to the same screenshot to obtain dataset-local 3D coordinates. A miss or an ambiguous occluded point is not evidence of depth. Do not invent 3D coordinates from a screenshot."
     },
     {
       "id": "render.verify", "operations": ["capture_screenshot"],
-      "text": "If the target is recognizable and framing meets the request, finish. Do not require isolation or highlighting unless requested. A global threshold cannot separate regions with equal intensity. Restore lost detail before reframing. For flat contours try lighting; for overlap consider a small change of angle."
+      "text": "If the target is recognizable and framing meets the request, finish. Do not require isolation or highlighting unless requested. A global threshold cannot separate regions with equal intensity. Restore lost detail before reframing."
     }
   ],
   "decisionGraph": {
@@ -114,22 +130,43 @@
       {"id": "no_dataset", "kind": "noDataset", "description": "No dataset is open. Find or import a dataset when the task needs one.",
        "children": ["import", "catalog", "information"]},
       {"id": "dataset_open", "kind": "datasetOpen", "description": "A dataset is open. Use the current dataset unless the user wants a different one.",
-       "children": ["visibility", "catalog", "close", "information", "annotations", "files", "display"],
-       "ruleIDs": ["view.visibility", "view.focus", "view.editing"]},
+       "children": ["visibility", "orientation", "catalog", "close", "information", "annotations", "files", "display"],
+       "ruleIDs": ["choose.current_dataset", "view.visibility", "view.focus", "view.editing"]},
       {"id": "import", "kind": "goal", "description": "Import or combine volumes from local files, check progress or cancel an import.", "children": ["import.convert"]},
       {"id": "import.convert", "kind": "method", "capability": "Import or combine local volume files", "description": "Import or combine user-selected volumes or cancel an import.", "operations": ["import_volume", "fuse_volumes", "cancel_import"], "children": ["import.status"]},
       {"id": "import.status", "kind": "observe", "capability": "Check import progress", "description": "Check the progress of a volume import.", "operations": ["get_import_status"]},
-      {"id": "information", "kind": "goal", "description": "Describe what is already visible or answer questions about the app, dataset or conversation without changing the view.",
-       "children": ["information.read"]},
+      {"id": "information", "kind": "goal", "description": "Describe what is already visible or answer questions about the app, dataset or conversation without changing the view. Questions about viewing direction belong to the orientation branch.",
+       "children": ["information.read", "information.visual"]},
+      {"id": "information.visual", "kind": "method", "onRender": true, "description": "Inspect the current image without changing the view.", "children": ["information.describe"]},
+      {"id": "information.describe", "kind": "automatic", "operations": ["inspect.render"],
+       "description": "Describe visible structures, surface details, colors, pose and framing. Identify and locate the target if present. Distinguish visual evidence from expectations."},
       {"id": "information.read", "kind": "method", "capability": "Inspect app state, history, dataset details or the current image", "description": "Inspect state, history, a rendering, or coordinates.",
        "children": ["information.state", "information.image"]},
       {"id": "information.state", "kind": "observe", "capability": "Read app state and command history", "description": "Read current application state, dataset information or conversation history.",
        "operations": ["get_application_state", "get_command_history"]},
       {"id": "information.image", "kind": "observe", "capability": "Observe a rendering or locate points in it", "description": "Wait for rendering, observe the image or pick positions in it.",
        "operations": ["wait_until_rendered", "capture_screenshot", "pick_screenshot_positions"], "ruleIDs": ["geometry.position"]},
-      {"id": "annotations", "kind": "goal", "description": "Inspect, place, measure, show or remove annotations.", "children": ["annotations.edit"]},
-      {"id": "annotations.edit", "kind": "method", "capability": "Place, measure, show, hide or remove annotations", "description": "Add, change or remove markers, strokes and measurements or change annotation visibility.",
-       "operations": ["upsert_sphere_marker", "upsert_stroke_marker", "upsert_measurement", "set_annotation_visibility", "remove_object", "remove_measurement", "clear_annotations"],
+      {"id": "annotations", "kind": "goal", "description": "Inspect, place, resize, move or remove markers and measurements.", "children": ["annotations.sphere", "annotations.edit", "annotations.visual"]},
+      {"id": "annotations.visual", "kind": "method", "onRender": true, "description": "Locate annotation targets in the current image.", "children": ["annotations.locate", "annotations.pick"]},
+      {"id": "annotations.locate", "kind": "automatic", "operations": ["inspect.render"],
+       "description": "Briefly describe what is visible, including colors and where they appear. Identify the target structure if visible and locate a point inside it.",
+       "transitions": [{"field": "recognition", "equals": "visible", "target": "annotations.pick"}]},
+      {"id": "annotations.pick", "kind": "automatic", "description": "Read the visible dataset position at the recognized target.",
+       "operations": ["pick_screenshot_positions"], "argumentsFrom": "annotations.locate",
+       "arguments": "{\"screenshot_id\":\"$result.screenshot_id\",\"points\":[{\"x\":\"$result.x\",\"y\":\"$result.y\"}]}"},
+      {"id": "annotations.sphere", "kind": "sequence", "capability": "Place or edit a spherical marker on a structure", "description": "Locate a target, place or update one sphere marker, then check the result.",
+       "children": ["annotations.existing", "annotations.start", "annotations.place", "annotations.result", "annotations.verify"], "returnTo": "annotations.place"},
+      {"id": "annotations.existing", "kind": "automatic", "operations": ["list_objects"], "description": "Identify existing markers before placing or modifying one."},
+      {"id": "annotations.start", "kind": "automatic", "operations": ["capture_screenshot"], "ifAvailable": true,
+       "description": "Capture the current view for target recognition and 3D picking."},
+      {"id": "annotations.place", "kind": "apply", "operations": ["upsert_sphere_marker"], "ruleIDs": ["annotation.sphere"],
+       "description": "Use the current recognition and matching 3D pick for a visual placement. Update an existing marker by ID when correcting it. If the target cannot be located, do not guess."},
+      {"id": "annotations.result", "kind": "automatic", "operations": ["capture_screenshot"], "ifAvailable": true,
+       "description": "Capture the result for a fresh independent observation."},
+      {"id": "annotations.verify", "kind": "verify", "operations": ["list_objects"],
+       "description": "Compare the confirmed marker properties and, for visual placement, the new observation with the requested structure, position and color. A marker alone does not establish overlap. Finish when satisfied. If misplaced, read list_objects to return to placement and correct the same marker by ID. Report uncertainty if the result cannot be established."},
+      {"id": "annotations.edit", "kind": "method", "capability": "Draw strokes, measure, show, hide or remove annotations", "description": "Add or change strokes and measurements, remove objects or change annotation visibility.",
+       "operations": ["list_objects", "upsert_stroke_marker", "upsert_measurement", "set_annotation_visibility", "remove_object", "remove_measurement", "clear_annotations"],
        "children": ["annotations.list", "information.image"]},
       {"id": "annotations.list", "kind": "observe", "capability": "Inspect measurements and annotations", "description": "Inspect objects, measurements and annotation state.", "operations": ["list_objects", "list_measurements", "get_application_state"]},
       {"id": "files", "kind": "goal", "description": "Manage volume edit states, visualization files, brush settings, imports and exports.",
@@ -153,23 +190,44 @@
        "selection": "matches.id", "operations": ["open_dataset"]},
       {"id": "close", "kind": "goal", "description": "Return to the main menu.", "children": ["close.dataset"]},
       {"id": "close.dataset", "kind": "method", "capability": "Close the current dataset", "description": "Close the current dataset.", "operations": ["close_dataset"]},
-      {"id": "visibility", "kind": "goal", "description": "Show a structure or the interior of the loaded volume, or change how the volume itself is viewed and rendered.",
-       "ruleIDs": ["choose.mode", "choose.iso_first", "choose.iso", "choose.tf", "choose.tf2d"],
-       "children": ["visibility.transform", "visibility.clipping", "visibility.rendering", "visibility.tf", "visibility.tf2d", "visibility.editing"]},
-      {"id": "visibility.transform", "kind": "method", "capability": "Rotate, align, translate, center or zoom the volume", "description": "Fit the whole dataset, frame an identifiable target or change the viewing angle. Reveal hidden material before detail zoom. If a named view is uncertain and screenshots are available, show the XYZ bounding box if hidden. Check the pose before a correction and after any rotation. Do not infer anatomical front from the box alone.",
-       "operations": ["rotate_view", "set_transform", "zoom_to_fit", "focus_at", "rotate_around_point"], "ruleIDs": ["view.transform", "view.fit", "view.roll"], "children": ["transform.reference_box", "transform.observe_pose", "transform.verify_pose", "visibility.verify"]},
+      {"id": "orientation", "kind": "goal", "observationModel": "orientation", "description": "Determine the current viewing direction or change the dataset orientation: rotate, straighten, align axes, or show it from a particular direction.",
+       "children": ["orientation.read", "orientation.align"]},
+      {"id": "orientation.read", "kind": "method", "capability": "Identify pose or viewing direction without changing it", "description": "Describe the current orientation using visible landmarks and the transform. Do not rotate for a question about the current view.",
+       "operations": ["get_application_state", "inspect.orientation", "capture_screenshot"], "ruleIDs": ["geometry.pose_lighting"]},
+      {"id": "orientation.align", "kind": "method", "capability": "Rotate, straighten or align the dataset to a desired view", "description": "Change orientation. For an ambiguous alignment choose a natural axis-aligned view or ask which direction is desired. Use the XYZ box as needed. Verify the resulting pose.",
+       "operations": ["rotate_view", "set_transform", "rotate_around_point", "zoom_to_fit"], "ruleIDs": ["view.roll", "geometry.pose", "view.fit"],
+       "children": ["transform.reference_box", "transform.observe_pose", "transform.verify_pose", "visibility.verify"]},
+      {"id": "visibility", "kind": "goal", "description": "Reveal a structure or the interior, adjust the rendering, center or zoom.",
+       "ruleIDs": ["choose.interior", "choose.mode", "choose.iso_first", "choose.iso", "choose.tf", "choose.tf2d"],
+       "children": ["visibility.transform", "visibility.clipping", "visibility.rendering", "visibility.tf", "visibility.tf2d", "visibility.editing", "visibility.visual"]},
+      {"id": "visibility.visual", "kind": "method", "onRender": true, "description": "Inspect live renders and frame a located subject when requested.",
+       "children": ["visual.describe", "visual.focus", "visual.verify"]},
+      {"id": "visual.describe", "kind": "automatic", "operations": ["inspect.render"],
+       "description": "Briefly describe visible structures, colors, pose and framing. Locate the target if clearly visible. If only its surrounding region is identifiable from visible landmarks, report a point inside that region as region_xy=[x,y] in the description (0 to 1000, origin top left), with recognition uncertain and targetCenter null. Note visible evidence of cropping or occlusion. Do not guess from expected location alone.",
+       "transitions": [{"field": "frame_target", "equals": "true", "target": "visual.focus"}]},
+      {"id": "visual.focus", "kind": "automatic", "operations": ["focus_at"], "oncePerGoal": true,
+       "description": "Center the visible target and zoom in using the current screenshot.",
+       "argumentsFrom": "visual.describe", "arguments": "{\"screenshot_id\":\"$result.screenshot_id\",\"x\":\"$result.x\",\"y\":\"$result.y\",\"zoom\":2}",
+       "transitions": [{"field":"$status","equals":"applied","target":"visual.verify"}]},
+      {"id": "visual.verify", "kind": "automatic", "description": "Observe the reframed result.", "operations": ["capture_screenshot"]},
+      {"id": "visibility.transform", "kind": "sequence", "capability": "Translate, center or zoom the volume", "description": "Frame a visible target or zoom into an identifiable region for closer inspection. Fit the volume if requested or if the target region may be off-screen.",
+       "ruleIDs": ["view.fit", "view.focus", "view.expose_interior"], "children": ["framing.observe", "framing.adjust"], "returnTo": "framing.observe"},
+      {"id": "framing.observe", "kind": "automatic", "operations": ["capture_screenshot"], "ifAvailable": true,
+       "description": "Observe the current framing and refresh the position buffer after each view change."},
+      {"id": "framing.adjust", "kind": "apply", "operations": ["set_transform", "zoom_to_fit", "focus_at"], "ruleIDs": ["render.verify"],
+       "description": "Assess the latest recognition and framing. Finish when the request is met. If the region is visible but detail is insufficient, zoom into it and reassess. If occluded, navigate to expose it."},
       {"id": "visibility.clipping", "kind": "sequence", "capability": "Expose the interior with clipping or a cross-section", "description": "Use clipping to expose the inside or show a cross-section by removing foreground layers without editing the data.",
        "ruleIDs": ["view.clipping"], "children": ["clipping.observe", "clipping.adjust"], "returnTo": "clipping.observe"},
       {"id": "clipping.observe", "kind": "automatic", "capability": "Inspect the current image", "description": "Observe the current render before deciding about clipping.",
        "operations": ["capture_screenshot"], "ifAvailable": true},
-      {"id": "clipping.adjust", "kind": "apply", "capability": "Adjust the clipping bounds", "description": "If a cut is needed, choose the clipping bounds using the current view and previous results. Finish when the requested region is visible. Navigate if a different method is needed.",
-       "operations": ["set_clipping"], "ruleIDs": ["render.verify"]},
+      {"id": "clipping.adjust", "kind": "apply", "capability": "Adjust the clipping bounds", "description": "If the target is already visible, do not cut unless explicitly requested. Otherwise expose it from the viewer's side and inspect the result. A cross-section alone is not success when a specific structure was requested. Finish when the requested target is recognizable. Navigate if a different method is needed.",
+       "operations": ["set_clipping"], "ruleIDs": ["view.rendering", "render.verify"]},
       {"id": "visibility.tf", "kind": "method", "capability": "Reveal structures by voxel intensity", "description": "Reveal structures by intensity using the available sweep or direct intensity adjustments.",
-       "ruleIDs": ["choose.iso_first", "view.sweep"], "children": ["tf.observe_bands", "tf.alternative", "tf.fit", "tf.fitted", "tf.turn", "tf.turned", "preview.inspect", "tf.distribution", "tf.read_curve", "preview.apply", "preview.check", "tf.adjust", "visibility.verify"]},
+       "ruleIDs": ["choose.iso_first", "view.sweep", "view.expose_interior"], "children": ["tf.observe_bands", "tf.alternative", "tf.fit", "tf.fitted", "tf.turn", "tf.turned", "preview.inspect", "tf.distribution", "tf.read_curve", "preview.apply", "preview.check", "tf.adjust", "visibility.verify"]},
       {"id": "visibility.tf2d", "kind": "method", "capability": "Adjust color and opacity by intensity and gradient (2D TF)", "description": "Use a 2D transfer function to distinguish structures by both intensity and gradient.",
-       "ruleIDs": ["view.transfer"], "children": ["tf.distribution_2d", "tf.adjust_2d", "visibility.verify"]},
+       "ruleIDs": ["view.transfer", "view.expose_interior"], "children": ["tf.distribution_2d", "tf.adjust_2d", "visibility.verify"]},
       {"id": "visibility.rendering", "kind": "method", "capability": "Adjust rendering controls", "description": "Use rendering controls to adjust the active mode, its parameters or shading.",
-       "operations": ["set_render_mode", "set_lighting", "set_iso_value"], "ruleIDs": ["view.iso", "view.rendering"], "children": ["visibility.verify"]},
+       "operations": ["set_render_mode", "set_lighting", "set_iso_value"], "ruleIDs": ["view.iso", "view.rendering", "view.expose_interior"], "children": ["visibility.verify"]},
       {"id": "visibility.editing", "kind": "method", "capability": "Modify the voxel data itself only on explicit request", "description": "Change voxel data only if the user requests editing the volume itself. Local approvals still apply.",
        "operations": ["edit_volume"], "children": ["edit.locate", "visibility.verify"]},
       {"id": "transform.reference_box", "kind": "apply", "capability": "Use the bounding box as an orientation reference", "description": "When needed for a visual pose check, temporarily show the dataset XYZ bounding box; preserve the user's original visibility.",
@@ -206,18 +264,18 @@
        "transitions": [{"field": "selection", "equals": "none", "target": "tf.turn"}]},
       {"id": "tf.turn", "kind": "automatic", "description": "Try a perpendicular view.",
        "operations": ["rotate_view"], "arguments": "{\"axis\":[1,0,0],\"degrees\":90}", "transitions": [{"target": "tf.turned"}]},
-      {"id": "tf.turned", "kind": "automatic", "description": "Compare the last set of previews. If none fits, explain the limitation or choose another approach.",
+      {"id": "tf.turned", "kind": "automatic", "description": "Compare the last set of previews. If none fits, navigate to another suitable method before reporting a limitation.",
        "operations": ["inspect.intensity_bands", "inspect.iso_surfaces"], "firstAvailable": true, "argumentsFrom": "tf.observe_bands"},
       {"id": "preview.inspect", "kind": "observe", "description": "Examine individual candidate images.", "operations": ["inspect.previews"]},
       {"id": "tf.read_curve", "kind": "observe", "capability": "Inspect a transfer function curve", "description": "Read the current transfer function.",
        "operations": ["get_transfer_function"], "ruleIDs": ["view.transfer", "intensity.component", "view.alpha_threshold"]},
       {"id": "preview.apply", "kind": "apply", "capability": "Apply a selected preview", "description": "Apply the selected preview. Keep a successful result unless the requested goal still requires another action.",
-       "operations": ["apply_colored_preview", "apply_preview"], "ruleIDs": ["preview.review"],
+       "operations": ["apply_colored_preview", "apply_preview"], "ruleIDs": ["preview.review", "view.rendering"],
        "transitions": [{"target": "preview.check", "visualOnly": true}]},
       {"id": "preview.check", "kind": "automatic", "description": "Check the applied result against the visual request.",
        "operations": ["capture_screenshot"], "arguments": "{\"max_width\":1024}", "transitions": [{"target": "preview.apply"}]},
       {"id": "tf.adjust", "kind": "apply", "capability": "Edit color and opacity curves (1D TF)", "description": "Edit individual components of the 1D transfer function.",
-       "operations": ["set_transfer_function_component"], "ruleIDs": ["view.transfer", "intensity.component", "view.alpha_threshold"]},
+       "operations": ["set_transfer_function_component"], "ruleIDs": ["view.transfer", "view.rendering", "intensity.component", "view.alpha_threshold"]},
       {"id": "visibility.verify", "kind": "verify", "capability": "Check the current rendering against the requested result", "description": "Compare the live result with the goal. Use a mismatch to choose the next justified action or observation.",
        "operations": ["capture_screenshot"], "ruleIDs": ["render.verify"]}
     ]

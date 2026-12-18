@@ -52,6 +52,12 @@ struct KnowledgeInspector: View {
         select(.node(id))
       }
       multiline("Description", text: nodeValue(node, \.description))
+      if node.kind == .goal {
+        Picker(ke("Image analysis"), selection: nodeValue(node, \.observationModel)) {
+          Text(ke("Image recognition model")).tag(KnowledgeNode.ObservationModel?.none)
+          Text(ke("Orientation model")).tag(Optional(KnowledgeNode.ObservationModel.orientation))
+        }
+      }
       if node.kind.isMethod || node.kind.isStep {
         multiline("Capability in parent summary", text: nodeValue(node, \.capability), height: 58)
         if node.capability.isEmpty {
@@ -87,16 +93,21 @@ struct KnowledgeInspector: View {
         }
       }
       if node.kind.acceptsOperations {
-        let suggestions = operations?.allowed(for: node.kind, workflows: document.workflowIDs)
+        let suggestions = operations?.allowed(for: node.kind, workflows: document.workflowIDs,
+                                               onRender: parents.contains(where: \.onRender))
         TokenEditor(title: "Operations", values: nodeValue(node, \.operations), suggestions: suggestions)
       }
       if node.kind == .automatic {
+        Toggle(ke("Once per subgoal"), isOn: nodeValue(node, \.oncePerGoal))
         if parents.contains(where: { $0.kind == .sequence }) {
           Toggle(ke("Skip if unavailable"), isOn: nodeValue(node, \.ifAvailable))
         }
         optionalChoice("Reuse arguments from", empty: "None", selection: nodeValue(node, \.argumentsFrom),
                        options: document.relatedSteps(node, earlier: true))
         multiline("Arguments (JSON)", text: nodeValue(node, \.arguments), height: 66)
+        if node.argumentsFrom != nil {
+          Text(ke("Use $result.field for a value from the selected step.")).font(.caption).foregroundStyle(.secondary)
+        }
       }
       if node.kind.acceptsOperations && (node.operations.count > 1 || node.firstAvailable) {
         Toggle(ke("First available operation"), isOn: nodeValue(node, \.firstAvailable))
@@ -114,13 +125,16 @@ struct KnowledgeInspector: View {
         }
       }
       if node.kind.isMethod {
+        if node.kind == .method {
+          Toggle(ke("On new render"), isOn: nodeValue(node, \.onRender))
+        }
         Picker(ke("Method"), selection: nodeValue(node, \.kind)) {
           ForEach([NodeKind.method, .sequence], id: \.self) { kind in
             Text(kind.title).tag(kind)
           }
         }
         .pickerStyle(.segmented)
-        .disabled(!node.operations.isEmpty || node.returnTo != nil || node.children.contains {
+        .disabled(node.onRender || !node.operations.isEmpty || node.returnTo != nil || node.children.contains {
           document.node($0)?.kind == .automatic || document.node($0)?.selection.isEmpty == false
         })
       }

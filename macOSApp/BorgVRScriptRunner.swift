@@ -84,6 +84,7 @@ final class BorgVRScriptRunner: ObservableObject {
   @Published private(set) var scriptLogWindowRequest = 0
 
   private let interpreter = CommandInterpreter()
+  private let tests = ScriptTestCommands()
   private let imaging = GSCImaging<RenderPreviewImage>()
   private var executionTask: Task<Void, Never>?
   private var commandsRegistered = false
@@ -156,7 +157,8 @@ final class BorgVRScriptRunner: ObservableObject {
     storedAppModel: StoredAppModel,
     sharePlay: SharePlayCoordinator,
     docking: DockingController,
-    commandService: BorgVRScreenCommandService
+    commandService: BorgVRScreenCommandService,
+    automation: (any ScriptAutomation)? = nil
   ) {
     self.appModel = appModel
     self.renderingParameters = renderingParameters
@@ -168,6 +170,13 @@ final class BorgVRScriptRunner: ObservableObject {
     self.commandService = commandService
 
     if !commandsRegistered {
+      tests.automation = automation
+      tests.register(in: interpreter, state: { [weak self] in
+        guard let service = self?.commandService else { throw BorgVRMCPCommandError.noDataset }
+        return try JSONEncoder().encode(service.applicationState())
+      }, output: { [weak self] name, ext in
+        self?.scriptFileURL(filename: name, defaultExtension: ext)
+      }, log: { [weak self] message in _ = self?.logInfo(message) })
       registerCommands()
       commandsRegistered = true
     }
@@ -197,6 +206,7 @@ final class BorgVRScriptRunner: ObservableObject {
 
   func runScript(at url: URL) {
     stopScript()
+    interpreter.clearVariables()
     lastScriptResult = nil
     scriptURL = url
     scriptLogText = ""
@@ -226,6 +236,7 @@ final class BorgVRScriptRunner: ObservableObject {
     }
 
     initialRenderDisplaySyncEnabled = appModel?.renderDisplaySyncEnabled
+    tests.begin()
     isRunning = true
     statusText = String(format: String(localized: "Script running: %@"), url.lastPathComponent)
     logInfo("Script started: \(url.lastPathComponent)")
@@ -236,6 +247,7 @@ final class BorgVRScriptRunner: ObservableObject {
   }
 
   func stopScript() {
+    tests.stop()
     imaging.clear()
     windowCommandTask?.cancel()
     windowCommandTask = nil
@@ -297,15 +309,18 @@ final class BorgVRScriptRunner: ObservableObject {
         case .waitingNoop:
           try? await Task.sleep(nanoseconds: 16_000_000)
         case .finished:
-          lastScriptResult = result
+          guard let passed = try? await tests.finish(), !Task.isCancelled else { return }
+          lastScriptResult = passed ? result : .callbackError
           imaging.clear()
-          logInfo("Script finished")
+          if passed { logInfo("Script finished") }
+          else { logError("Script finished with failed expectations") }
           releaseOutputDirectoryAccess()
           restoreRenderDisplaySync()
           isRunning = false
           statusText = String(localized: "No script active")
           return
         default:
+          tests.stop()
           lastScriptResult = result
           imaging.clear()
           let lineText = interpreter.lastErrorLine.map { " in Zeile \($0)" } ?? ""
@@ -2848,7 +2863,7 @@ private final class ScriptExecutionLogger: LoggerBase, @unchecked Sendable {
   }
 }
 
-private extension Array where Element == CommandArg {
+extension Array where Element == CommandArg {
   var restString: String {
     guard case let .strings(values) = self.first else { return "" }
     return values.joined(separator: " ")

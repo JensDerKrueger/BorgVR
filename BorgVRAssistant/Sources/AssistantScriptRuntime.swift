@@ -58,11 +58,11 @@ extension AssistantKnowledge {
             return tokens.count == (tokens[0] == "isovalue" ? 2 : 1)
           case "storetf", "restoretf", "smoothstep", "apply_colored_preview", "rendermode":
             transfer = true
-          case "describe", "publish", "apply_preview": usesImaging = true
+          case "describe", "publish", "refine", "apply_preview": usesImaging = true
           default: break
           }
           switch tokens[0] {
-          case "storetf", "restoretf", "apply_preview", "apply_colored_preview": return tokens.count == 1
+          case "storetf", "restoretf", "refine", "apply_preview", "apply_colored_preview": return tokens.count == 1
           case "rendermode":
             return tokens.count == 2 && VoiceAgentFeatures.Mode(rawValue: tokens[1]) != nil
           case "publish":
@@ -73,9 +73,9 @@ extension AssistantKnowledge {
           case "progress": return tokens.count == 3
           case "set":
             guard tokens.count >= 3 else { return false }
-            if ["capture", "difference", "select"].contains(tokens[2]) { usesImaging = true }
+            if ["capture", "difference", "select", "selected"].contains(tokens[2]) { usesImaging = true }
             switch tokens[2] {
-            case "select": return tokens.count == 4
+            case "select", "selected": return tokens.count == 4
             case "capture": return (4...5).contains(tokens.count)
             case "difference": return tokens.count == 5
             default:
@@ -166,6 +166,7 @@ final class AssistantScriptRuntime {
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
   private unowned let workspace: any AssistantWorkspace
   private let model: any AssistantDecisionModel
+  private let imageModel: any AssistantImageModel
   let tools = AssistantPreviewTools()
   private(set) var effectInFlight = false
   var onDiagnostic: ((String, String) -> Void)?
@@ -181,9 +182,10 @@ final class AssistantScriptRuntime {
     var decision: AssistantDecision?
   }
 
-  init(workspace: any AssistantWorkspace, model: any AssistantDecisionModel) {
+  init(workspace: any AssistantWorkspace, model: any AssistantDecisionModel, imageModel: any AssistantImageModel) {
     self.workspace = workspace
     self.model = model
+    self.imageModel = imageModel
   }
 
   // Script-owned report fields are observations, never commands. Only explicitly
@@ -194,6 +196,7 @@ final class AssistantScriptRuntime {
     var note: String?
     var published = false
     var previews: [Frame] = []
+    var previewRows: [[String: Any]] { fields["previews"] as? [[String: Any]] ?? [] }
     private var rowCount = 0
 
     func register(in script: CommandInterpreter, imaging: GSCImaging<Frame>? = nil) {
@@ -236,8 +239,8 @@ final class AssistantScriptRuntime {
           }
           let table: String
           if kind == "preview" {
-            guard let frame = imaging?.frame(key), row["id"] == nil, previews.count < 32,
-                  !previews.contains(where: { $0.id == frame.id }) else { return .invalidArguments }
+            guard let frame = imaging?.frame(key), row["id"] == nil, previewRows.count < 32,
+                  !previewRows.contains(where: { $0["id"] as? String == frame.id }) else { return .invalidArguments }
             previews.append(frame)
             row["id"] = frame.id
             table = "previews"
@@ -364,7 +367,7 @@ final class AssistantScriptRuntime {
       case isovalue(Float)
     }
     var original: Original?
-    var previewMode: VoiceAgentFeatures.Mode?
+    var previewMode = initialMode
     var stored = false
     var useRaw = timing.prefersRawCapture
     func restore() async throws {
@@ -378,6 +381,7 @@ final class AssistantScriptRuntime {
       if let initialMode, let previewMode, previewMode != initialMode {
         _ = try await command("set_render_mode", ["mode": initialMode.rawValue])
       }
+      previewMode = initialMode
       effectInFlight = false
       original = nil
     }
@@ -393,16 +397,16 @@ final class AssistantScriptRuntime {
         return ""
       }
     }
-    // Keep one rendering setup for the series, scoped to the stored TF.
+    // Each capture retains its own mode; restoretf returns to the pre-script mode.
     script.registerCommand("rendermode", [.string]) { [weak script, self] args in
-      guard let script, original != nil, !effectInFlight, previewMode == nil,
+      guard let script, case .transfer = original,
             case .string(let value) = args[0], let mode = VoiceAgentFeatures.Mode(rawValue: value),
             enabledModes.contains(mode), mode == initialMode || canSwitch else { return .invalidArguments }
-      previewMode = mode
-      guard mode != initialMode else { return .success }
+      guard mode != previewMode else { return .success }
       return script.suspend { [self] in
         effectInFlight = true
         _ = try await command("set_render_mode", ["mode": mode.rawValue])
+        previewMode = mode
         return ""
       }
     }
@@ -478,6 +482,29 @@ final class AssistantScriptRuntime {
     }, progress: { pendingProgress = ($0, $1) })
 
     report.register(in: script, imaging: imaging)
+    var seriesStart = 0
+    var descriptions: [AssistantPreviewDescription] = []
+    var selection: AssistantPreviewSelection?
+    var parentSelection: AssistantPreviewSelection?
+    script.registerValueCommand("selected", [.string]) { args in
+      guard case .string(let key) = args[0], let id = selection?.previewID,
+            let row = report.previewRows.first(where: { $0["id"] as? String == id }),
+            let value = row[key] else { return .status(.invalidArguments) }
+      return .value(String(describing: value))
+    }
+    // Keep earlier IDs usable, but describe and select only the new series.
+    script.registerCommand("refine", []) { [self] _ in
+      guard report.published, let selectionID = selection?.previewID, output.decision == nil,
+            report.previewRows.count < 32 else { return .invalidArguments }
+      traceState("preview refinement", ["id": selectionID])
+      seriesStart = descriptions.count
+      parentSelection = selection
+      selection = nil
+      stored = false
+      current = nil
+      report.published = false
+      return .success
+    }
     script.registerCommand("publish", [.string]) { [weak script, self] args in
       guard let script, case .string(let note) = args[0], !report.published,
             !report.previews.isEmpty, original == nil else { return .invalidArguments }
@@ -486,7 +513,8 @@ final class AssistantScriptRuntime {
         let items = try AssistantScriptTiming.measure(.previewSelection) {
           try report.previews.map { try $0.candidate() }
         }
-        output.images = tools.publish(items, at: version, direct: direct)
+        let previous = tools.candidates.prefix(seriesStart)
+        output.images = tools.publish(Array(previous) + items, at: version, direct: direct)
         output.report = report.fields
         output.report["note"] = note
         output.report["previews_rendered"] = renders
@@ -500,26 +528,33 @@ final class AssistantScriptRuntime {
       }
     }
 
-    var descriptions: [AssistantPreviewDescription]?
-    var selection: AssistantPreviewSelection?
     script.registerCommand("describe", [.int, .string]) { [weak script, self] args in
-      guard let script, report.published, let vision, descriptions == nil,
+      guard let script, report.published, descriptions.count == seriesStart,
             case .int(let size) = args[0], (1...32).contains(size), case .string(let instructions) = args[1]
       else { return .invalidArguments }
       return script.suspend { [self] in
         try check()
-        descriptions = try await describePreviews(tools.candidates, using: vision, dataset: dataset,
+        let series = Array(tools.candidates.dropFirst(seriesStart))
+        let start = ContinuousClock.now
+        defer { timing.recordModelTime(since: start) }
+        descriptions += try await describePreviews(series, using: imageModel, dataset: dataset,
           instructions: instructions, batchSize: size, check: check, progress: progress)
         return ""
       }
     }
     script.registerValueCommand("select", [.string]) { [weak script, self] args in
-      guard let script, let vision, let descriptions, selection == nil, case .string(let instructions) = args[0]
+      guard let script, let vision, descriptions.count > seriesStart, selection == nil, case .string(let instructions) = args[0]
       else { return .status(.invalidArguments) }
       return .status(script.suspend { [self] in
         progress(.selectingPreview, nil)
-        let result = try await selectPreview(using: vision, request: request, instructions: instructions,
-                                             descriptions: descriptions, check: check)
+        let start = ContinuousClock.now
+        defer { timing.recordModelTime(since: start) }
+        var result = try await selectPreview(using: vision, request: request, instructions: instructions,
+                                             descriptions: Array(descriptions.dropFirst(seriesStart)), check: check)
+        if let parentSelection {
+          // Refinement changes only the preview, not the requested tint.
+          result = .init(previewID: result.previewID ?? parentSelection.previewID, rgb: parentSelection.rgb)
+        }
         selection = result
         guard result.previewID != nil else {
           return result.allowFallback ? "none" : "stop"
@@ -556,7 +591,7 @@ final class AssistantScriptRuntime {
       guard report.published else { throw VoiceAgentError.commandFailed }
       output.report.merge(report.fields) { original, _ in original }
       output.note = report.note
-      if let descriptions { tools.described(descriptions) }
+      if !descriptions.isEmpty { tools.described(descriptions) }
       return output
     } catch {
       // Keep the frame on Stop or takeover. Otherwise restore the original settings.
@@ -565,7 +600,7 @@ final class AssistantScriptRuntime {
     }
   }
 
-  private func describePreviews(_ series: [AssistantPreviewTools.Candidate], using model: any AssistantPreviewModel,
+  private func describePreviews(_ series: [AssistantPreviewTools.Candidate], using model: any AssistantImageModel,
                                 dataset: [String: Any], instructions: String, batchSize: Int, check: () throws -> Void,
                                 progress: (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> [AssistantPreviewDescription] {
     var descriptions: [AssistantPreviewDescription] = []

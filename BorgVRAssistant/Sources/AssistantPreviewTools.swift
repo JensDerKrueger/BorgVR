@@ -12,6 +12,7 @@ struct AssistantPreviewDescriptionContext {
   let firstPreviewIndex: Int
   let previousDescription: String?
   let instructions: String
+  var target: String? = nil
 }
 
 struct AssistantPreviewSelection: Decodable {
@@ -28,7 +29,6 @@ struct AssistantPreviewSelection: Decodable {
 
 @MainActor
 protocol AssistantPreviewModel: AssistantDecisionModel {
-  func describePreviews(_ images: [(id: String, png: Data)], context: AssistantPreviewDescriptionContext) async throws -> [String]
   func selectPreview(request: String, instructions: String, descriptions: [AssistantPreviewDescription]) async throws -> AssistantPreviewSelection
 }
 
@@ -75,6 +75,7 @@ final class AssistantScriptTiming {
   static var current: AssistantScriptTiming? { local.get() }
   let render = RenderOperationTiming()
   private let started = ContinuousClock.now
+  private var modelTime: Duration = .zero
   private var durations: [Phase: Duration] = [:]
   private var historySaves = 0
   private var metalPairs = 0
@@ -97,6 +98,10 @@ final class AssistantScriptTiming {
   var captures = 0
   var rawFrames = 0
   var encodedPreviews = 0
+
+  func recordModelTime(since start: ContinuousClock.Instant) {
+    modelTime += start.duration(to: .now)
+  }
 
   func record(_ phase: Phase, duration: Duration) {
     durations[phase, default: .zero] += duration
@@ -126,7 +131,7 @@ final class AssistantScriptTiming {
   }
 
   func summary(channel: Int, completed: Bool) -> String {
-    let total = started.duration(to: .now)
+    let total = started.duration(to: .now) - modelTime
     let measured = durations.values.reduce(.zero, +) + render.totalMeasured
     func milliseconds(_ duration: Duration) -> Int {
       let (seconds, attoseconds) = duration.components

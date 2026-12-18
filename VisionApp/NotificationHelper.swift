@@ -3,14 +3,10 @@ import UserNotifications
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
   @MainActor var saveOpenDatasetState: (() -> Void)?
-#if !BORGVR_DISABLE_ASSISTANT
   @MainActor var saveAssistantConversation: (() -> Void)?
-#endif
 
   func applicationWillTerminate(_ application: UIApplication) {
-#if !BORGVR_DISABLE_ASSISTANT
     saveAssistantConversation?()
-#endif
     saveOpenDatasetState?()
   }
 

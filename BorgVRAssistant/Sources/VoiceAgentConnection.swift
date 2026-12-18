@@ -14,6 +14,7 @@ struct VoiceAgentConnectionIdentity: Equatable {
   let revision: UUID
   let enabled: Bool
   let images: Bool
+  let orientationImages: Bool
   let workMinutes: Int
 }
 
@@ -34,6 +35,11 @@ struct VoiceAgentProfile: Codable, Identifiable {
     if !trimmed.isEmpty { return trimmed }
     if provider == .openAI { return model.isEmpty ? "OpenAI" : model }
     return (try? VoiceAgentEndpoint(address))?.host ?? "vLLM"
+  }
+
+  var selectionTitle: String {
+    guard provider == .openAI, !model.isEmpty, model != title else { return title }
+    return "\(title) (\(model))"
   }
 
   var isConfigured: Bool {
@@ -60,9 +66,21 @@ final class VoiceAgentSettings: ObservableObject {
   static let defaultProgressInterval = 30
   static let maximumProfiles = 32
 
+  enum ModelRole: String, CaseIterable {
+    case imageRecognition, orientation
+  }
+
+  struct ModelSelection: Equatable {
+    var general: UUID?
+    var assignments: [String: UUID]
+
+    func profileID(for role: ModelRole) -> UUID? { assignments[role.rawValue] ?? general }
+  }
+
   private struct ProfileStore: Codable {
     var profiles: [VoiceAgentProfile]
     var selected: UUID?
+    var assignments: [String: UUID]?
   }
 
   private let defaults: UserDefaults
@@ -70,6 +88,7 @@ final class VoiceAgentSettings: ObservableObject {
   @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: "voiceAgent.enabled") } }
   @Published private(set) var profiles: [VoiceAgentProfile]
   @Published private(set) var selectedProfileID: UUID?
+  @Published private var assignments: [String: UUID]
   @Published var speaks: Bool { didSet { defaults.set(speaks, forKey: "voiceAgent.speaks") } }
   @Published var speaksProgress: Bool { didSet { defaults.set(speaksProgress, forKey: "voiceAgent.speaksProgress") } }
   @Published var progressIntervalSeconds: Int {
@@ -105,12 +124,38 @@ final class VoiceAgentSettings: ObservableObject {
   private(set) var archiveOwnerID: UUID
 
   var selectedProfile: VoiceAgentProfile? { profiles.first { $0.id == selectedProfileID } }
-  var sharesProviderImages: Bool { selectedProfile?.sharesImages ?? false }
+
+  func profile(for role: ModelRole) -> VoiceAgentProfile? {
+    let id = modelSelection.profileID(for: role)
+    return profiles.first { $0.id == id }
+  }
+
+  var modelSelection: ModelSelection {
+    get { .init(general: selectedProfileID, assignments: assignments) }
+    set {
+      let ids = Set(profiles.map(\.id))
+      guard let general = newValue.general, ids.contains(general),
+            newValue.assignments.values.allSatisfy(ids.contains), newValue != modelSelection else { return }
+      if general != selectedProfileID {
+        selectedProfileID = general
+        changeArchiveOwner()
+        refreshTokenState()
+      }
+      if assignments != newValue.assignments {
+        assignments = newValue.assignments
+        revision = UUID()
+      }
+      saveProfiles()
+    }
+  }
+
+  var sharesProviderImages: Bool { profile(for: .imageRecognition)?.sharesImages ?? false }
+  var sharesOrientationImages: Bool { profile(for: .orientation)?.sharesImages ?? false }
 
   var identity: VoiceAgentConnectionIdentity {
     .init(profileID: selectedProfileID, provider: selectedProfile?.provider ?? .vllm,
           model: selectedProfile?.model ?? "", address: selectedProfile?.address ?? "", revision: revision,
-          enabled: enabled, images: sharesProviderImages, workMinutes: workMinutes)
+          enabled: enabled, images: sharesProviderImages, orientationImages: sharesOrientationImages, workMinutes: workMinutes)
   }
 
   let secrets: any AssistantSecretStore.Type
@@ -124,6 +169,7 @@ final class VoiceAgentSettings: ObservableObject {
     let stored = Self.loadProfiles(defaults, tokenAccount: tokenAccount, secrets: secrets)
     profiles = stored.profiles
     selectedProfileID = stored.selected
+    assignments = (stored.assignments ?? [:]).filter { _, id in stored.profiles.contains { $0.id == id } }
     speaks = defaults.object(forKey: "voiceAgent.speaks") as? Bool ?? true
     speaksProgress = defaults.bool(forKey: "voiceAgent.speaksProgress")
     progressIntervalSeconds = Self.normalizedProgressInterval(
@@ -175,16 +221,8 @@ final class VoiceAgentSettings: ObservableObject {
   }
 
   private func saveProfiles() {
-    defaults.set(try? JSONEncoder().encode(ProfileStore(profiles: profiles, selected: selectedProfileID)),
+    defaults.set(try? JSONEncoder().encode(ProfileStore(profiles: profiles, selected: selectedProfileID, assignments: assignments)),
                  forKey: "assistant.modelProfiles")
-  }
-
-  func selectProfile(_ id: UUID) {
-    guard id != selectedProfileID, profiles.contains(where: { $0.id == id }) else { return }
-    selectedProfileID = id
-    changeArchiveOwner()
-    refreshTokenState()
-    saveProfiles()
   }
 
   func saveProfile(_ draft: VoiceAgentProfile, token newToken: String?) throws {
@@ -220,6 +258,7 @@ final class VoiceAgentSettings: ObservableObject {
     }
     if let index { profiles[index] = profile } else { profiles.append(profile) }
     if selectedProfileID == nil { selectedProfileID = profile.id }
+    if assignments.values.contains(profile.id) { revision = UUID() }
     if selectedProfileID == profile.id {
       if previous?.origin != origin || previous?.model != profile.model || previous?.certificate != profile.certificate || newToken != nil {
         changeArchiveOwner()
@@ -234,6 +273,10 @@ final class VoiceAgentSettings: ObservableObject {
     guard let profile = profiles.first(where: { $0.id == id }) else { return }
     try secrets.delete(account: keychainAccount(for: profile))
     profiles.removeAll { $0.id == id }
+    if assignments.values.contains(id) {
+      assignments = assignments.filter { $0.value != id }
+      revision = UUID()
+    }
     if selectedProfileID == id {
       selectedProfileID = profiles.first?.id
       changeArchiveOwner()

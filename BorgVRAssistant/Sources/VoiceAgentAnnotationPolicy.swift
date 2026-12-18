@@ -2,6 +2,87 @@ import Foundation
 
 /// Agent-facing bounds only; BorgVR's annotation types and execution stay in the bridge.
 public enum VoiceAgentAnnotationPolicy {
+  // One sphere per subgoal. The bridge still receives a complete, validated MCP upsert.
+  struct SphereEdit {
+    static let operation = "upsert_sphere_marker"
+    private var id: String?
+    private var last: [String: Any]?
+
+    var subject: String? {
+      guard let last else { return nil }
+      let label = (last["name"] as? String ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+      return label.isEmpty ? "sphere marker" : "sphere marker: \(label.prefix(80))"
+    }
+
+    mutating func invalidateSnapshot() { last = nil }
+
+    mutating func confirm(_ result: [String: Any]) {
+      guard let marker = result["marker"] as? [String: Any], let id = marker["id"] as? String else { return }
+      self.id = id
+      last = marker
+    }
+
+    func definition(_ original: [String: Any], visual: Bool) -> [String: Any] {
+      guard original["name"] as? String == Self.operation,
+            var schema = original["inputSchema"] as? [String: Any],
+            var fields = schema["properties"] as? [String: Any] else { return original }
+      var tool = original
+      var description = "Create one sphere or edit a listed sphere by id. Supply only changed fields. Omit radius for the default (0.01). Color is normalized RGBA."
+      if let id { description += " Corrections update the same sphere \(id); never recreate it." }
+      if visual {
+        fields.removeValue(forKey: "position")
+        fields["move_to_pick"] = ["type": "boolean"]
+        description += " New spheres use the current screenshot pick. For an existing sphere set move_to_pick=true only to reposition it at a fresh pick. Do not send coordinates."
+      } else {
+        description += " For a new position use only explicit dataset-local XYZ in [0,1]. Never guess XYZ."
+      }
+      schema["properties"] = fields
+      schema["required"] = [String]()
+      tool["inputSchema"] = schema
+      tool["description"] = description
+      return tool
+    }
+
+    func resolve(_ input: [String: Any], visual: Bool, screenshot: String?, events: [[String: Any]]) throws -> [String: Any] {
+      func issue(_ reason: String) -> VoiceAgentPolicy.ArgumentIssue { .init(path: "marker", reason: reason) }
+      var args = input
+      let requested = input["id"] as? String
+      if let id, let requested, requested.lowercased() != id.lowercased() {
+        throw issue("This subgoal is already editing \(id). Use that sphere for corrections.")
+      }
+      if let target = id ?? requested {
+        let rows = events.reversed().lazy.filter { $0["operation"] as? String == "list_objects" }
+          .flatMap { ($0["result"] as? [String: Any])?["objects"] as? [[String: Any]] ?? [] }
+        guard let marker = last ?? rows.compactMap({ $0["marker"] as? [String: Any] }).first(where: {
+          ($0["id"] as? String)?.lowercased() == target.lowercased()
+        }), marker["kind"] as? String == "sphere", let point = (marker["points"] as? [[String: Any]])?.first else {
+          throw issue("Read list_objects and select a current sphere ID before editing.")
+        }
+        args["id"] = target
+        for key in ["name", "color"] where args[key] == nil { args[key] = marker[key] }
+        for key in ["radius", "position"] where args[key] == nil { args[key] = point[key] }
+        if args["shows_direction"] == nil { args["shows_direction"] = marker["showsDirection"] }
+        if args["direction_origin"] == nil { args["direction_origin"] = marker["directionOrigin"] }
+      }
+      let move = args.removeValue(forKey: "move_to_pick") as? Bool == true
+      if visual && (args["id"] == nil || move) {
+        guard let screenshot, let pick = events.last(where: {
+          $0["operation"] as? String == "pick_screenshot_positions" &&
+            ($0["arguments"] as? [String: Any])?["screenshot_id"] as? String == screenshot
+        }), let result = pick["result"] as? [String: Any], result["available"] as? Bool == true,
+              let positions = result["positions"] as? [[NSNumber]], positions.count == 1 else {
+          throw issue("No unique hit on the current render. Reveal and locate the target or ask for clarification.")
+        }
+        args["position"] = positions[0]
+      }
+      guard args["position"] != nil else { throw issue("Specify a listed sphere ID to edit or a known position to create.") }
+      if let problem = VoiceAgentAnnotationPolicy.validationError(name: Self.operation, arguments: args) {
+        throw issue(problem)
+      }
+      return args
+    }
+  }
+
   public static let maximumPoints = 256
   static let guidance = " Read application state and list existing annotations before changes. Coordinates are dataset-local [x,y,z] in [0,1], not pixels, world positions or patient axes. Omit id when creating; use a listed UUID when editing. Upsert replaces the complete item: preserve unmodified fields and measurement point IDs. Colors are normalized RGBA in [0,1], not bytes. Lists are paginated; check totalCount and truncated. Never invent anatomical orientation or precise 3D points from an ambiguous 2D view."
 

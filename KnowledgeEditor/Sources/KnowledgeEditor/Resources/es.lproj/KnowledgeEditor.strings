@@ -112,6 +112,12 @@
 "Capturing initial view" = "Capturando la vista inicial";
 "Capturing result" = "Capturando el resultado";
 "Analyzing previews" = "Analizando vistas previas";
+"On new render" = "Con cada imagen nueva";
+"Once per subgoal" = "Una vez por subobjetivo";
+"Recognizing image" = "Reconociendo la imagen";
+"Use $result.field for a value from the selected step." = "Usa $result.campo para un valor del paso seleccionado.";
+"Only one method per goal can run on a new render." = "Solo un método por objetivo puede ejecutarse con cada imagen nueva.";
+"Render branches require automatic steps. Changes must run once per subgoal." = "Las ramas de imagen requieren pasos automáticos. Los cambios solo se pueden ejecutar una vez por subobjetivo.";
 "Selecting preview" = "Seleccionando vista previa";
 "Last operation" = "Última operación:";
 "%lld nodes · %lld rules" = "%lld nodos · %lld reglas";
@@ -156,7 +162,11 @@
 "Invalid or reserved identifier." = "Identificador no válido o reservado.";
 "Rule text is required and must not exceed 1600 UTF-8 bytes." = "El texto de la regla es obligatorio y no puede superar los 1600 bytes en UTF-8.";
 "Select at most 16 operations." = "Selecciona un máximo de 16 operaciones.";
-"A graph must contain between 3 and 64 nodes." = "Un grafo debe contener entre 3 y 64 nodos.";
+"A graph must contain between 3 and 128 nodes." = "Un grafo debe contener entre 3 y 128 nodos.";
+"Image analysis" = "Análisis de imagen";
+"Image recognition model" = "Modelo de reconocimiento de imágenes";
+"Orientation model" = "Modelo de orientación";
+"Recognizing orientation" = "Reconociendo la orientación";
 "The graph has no valid root." = "El grafo no tiene una raíz válida.";
 "This node is not reachable from the root." = "No se puede llegar a este nodo desde la raíz.";
 "A description is required and must not exceed 1200 UTF-8 bytes." = "La descripción es obligatoria y no puede superar los 1200 bytes en UTF-8.";

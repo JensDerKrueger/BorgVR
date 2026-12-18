@@ -404,13 +404,11 @@ final class BorgVRScreenCommandService: BorgVRMCPCommandService {
     }
   }
 
-#if os(macOS) || !BORGVR_DISABLE_ASSISTANT
   func captureRenderPreview(maxWidth: Int, previous: RenderPreviewFrame?) async throws -> RenderPreviewFrame? {
     let model = session.runtimeState
     guard let wake = model.wakeRenderPreview else { return nil }
     return try await model.renderPreviewCapture.next(maxWidth: maxWidth, previous: previous, wake: wake)
   }
-#endif
 
   func captureScreenshot(includeAlpha: Bool, maxWidth: Int?) async throws -> BorgVRMCPImage {
     if !BorgVRCommandExecutionContext.executingAction {

@@ -1,6 +1,4 @@
-#if !BORGVR_DISABLE_ASSISTANT
 import BorgVRAssistant
-#endif
 import SwiftUI
 
 private let portNumberFormatter: NumberFormatter = {
@@ -57,17 +55,13 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
   case localServer
   case sharePlay
   case mcp
-#if !BORGVR_DISABLE_ASSISTANT
   case voiceAgent
-#endif
 
   var id: String { rawValue }
 
   var title: LocalizedStringKey {
     switch self {
-#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent: LocalizedStringKey(voiceAgentText("AI Assistant"))
-#endif
       case .general: "General"
       case .interface: "User Interface"
       case .rendering: "Rendering"
@@ -82,9 +76,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
 
   var systemImage: String {
     switch self {
-#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent: "mic"
-#endif
       case .general: "gearshape"
       case .interface: "slider.horizontal.3"
       case .rendering: "paintpalette"
@@ -106,9 +98,7 @@ struct SettingsView: View {
   @EnvironmentObject var appSettings: AppSettings
   @EnvironmentObject private var updateChecker: AppStoreUpdateChecker
   @EnvironmentObject private var mcpController: BorgVRMCPServerController
-#if !BORGVR_DISABLE_ASSISTANT
   @EnvironmentObject private var voiceAgent: VoiceAgentController
-#endif
 
   @State private var tempPort = ""
   @State private var tempServerAddress = ""
@@ -348,10 +338,8 @@ struct SettingsView: View {
           }
           resetButton(for: .mcp)
         }
-#if !BORGVR_DISABLE_ASSISTANT
       case .voiceAgent:
         VoiceAgentSettingsView(agent: voiceAgent)
-#endif
     }
   }
 

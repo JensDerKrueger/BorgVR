@@ -14,6 +14,32 @@ input(string) -> string
 fileinput(string) -> string
 dirinput(string) -> string
 
+# Assistant automation (desktop scripts only). Model roles: general, recognition, orientation.
+prompt(string)
+prompt(string) -> string
+aprompt(string)
+waitprompt()
+waitprompt(int)
+waitprompt() -> string
+waitprompt(int) -> string
+stopprompt()
+clearcontext()
+setmodel(string,string)
+setprompttimeout(int)
+setspeech(bool)
+saveconversation(string)
+promptstatus() -> string
+promptresult() -> string
+prompterror() -> string
+promptduration() -> double
+promptcalls() -> int
+promptsteps() -> int
+promptused(string) -> bool
+getstate(string) -> string
+test(string)
+expect(restString)
+savetestresults(string)
+
 # Versioned, lossless command payload emitted by the shared recorder (Base64 JSON).
 sessioncommand(string)
 
