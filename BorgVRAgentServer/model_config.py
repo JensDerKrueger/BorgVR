@@ -120,8 +120,8 @@ class ModelConfig:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}", revision) or ".." in revision.split("/"):
             raise ValueError("Specify an explicit model revision (commit recommended, or main)")
         context = number(get("CONTEXT_LENGTH"), 2048, 1048576, True)
-        if not boolean(get("VISION_ENABLED")):
-            raise ValueError("BorgVR requires an image-capable model with tool calling; text-only models are not supported")
+        if not boolean(get("VISION_ENABLED")) and model != "Qwen/Qwen3-4B-Instruct-2507":
+            raise ValueError("Text-only inference requires a dedicated general model profile")
         return cls(model, revision, identifier(get("TOOL_PARSER")),
                    identifier(get("REASONING_PARSER"), True),
                    choice(get("THINKING_MODE"), ("default", "off", "on")), boolean(get("VISION_ENABLED")),

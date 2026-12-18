@@ -177,6 +177,16 @@ test_server() {
 }
 
 command -v python3 >/dev/null || die 'Python 3 is missing. Run sudo ./setup-host.sh.'
+if [[ -f "$DIR/runtime/models.json" ]]; then
+  case "$COMMAND" in
+    status|start|stop|restart|logs|test|doctor|update)
+      ((OPEN_FIREWALL == 0)) || die 'Configure multi-model firewall rules separately.'
+      ((${#MODEL_ARGS[@]} == 0)) || die 'Change the active layout with switch-model.sh --serve.'
+      exec python3 "$DIR/model_stack.py" --manage "$COMMAND" ;;
+    profiles) ;;
+    *) die 'Multiple endpoints configured. Use switch-model.sh --single first.' ;;
+  esac
+fi
 if [[ "$COMMAND" == profiles ]]; then exec python3 "$DIR/configure.py" profiles; fi
 if [[ "$COMMAND" == model ]]; then
   if ((${#MODEL_ARGS[@]} == 0)); then

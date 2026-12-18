@@ -1,5 +1,7 @@
 # BorgVR model server
 
+For one to three CUDA endpoints, see [multi-model setup](MULTI.de.md) (German). Use `./switch-model.sh --dry-run --ai2` to preview the three-role layout, `sudo ./switch-model.sh --ai2` to activate it and `sudo ./switch-model.sh --single` to restore the previous single server.
+
 [Deutsch](README.de.md) · [Windows with WSL 2](WINDOWS.md)
 
 The AI assistant runs in BorgVR. This optional GPU deployment serves a vision-capable model through vLLM. Container `vllm` performs inference. `model-gateway` provides HTTPS and only forwards `GET /v1/models` and `POST /v1/chat/completions`. It has no prompts, tools or BorgVR sessions. If you select **OpenAI** in BorgVR, no local model server is required.

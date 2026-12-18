@@ -22,8 +22,8 @@ def solid_png(rgb):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def test(root=ROOT, *, five_images=False):
-    values = read_configuration(root)
+def test(root=ROOT, *, five_images=False, values=None, profile=None):
+    values = values or read_configuration(root)
     bind = values["BORGVR_BIND_ADDRESS"]
     address = "127.0.0.1" if bind == "0.0.0.0" else bind
     port = int(values["BORGVR_PORT"])
@@ -55,6 +55,23 @@ def test(root=ROOT, *, five_images=False):
     request("/invocations", {}, authenticated=False, expected=404)
     models = request("/v1/models")
     model = models["data"][0]["id"]
+    if profile and model != values["BORGVR_MODEL"]:
+        raise ValueError(f"Unexpected model on port {port}")
+    if profile in ("molmo3-8b", "orient-anything-v2"):
+        image = "data:image/png;base64," + base64.b64encode(solid_png((255, 0, 0))).decode("ascii")
+        # Exercise the actual model, not just the app's text-only connection probe.
+        content = [{"type": "text", "text": "{}"}, {"type": "image_url", "image_url": {"url": image}}]
+        body = {"model": model, "messages": [
+            {"role": "system", "content": "Describe the current orientation." if profile == "orient-anything-v2"
+             else "Describe the image briefly."},
+            {"role": "user", "content": content}],
+            "structured_outputs": {"grammar": 'root ::= "descriptions"'}}
+        message = request("/v1/chat/completions", body)["choices"][0]["message"]
+        descriptions = json.loads(message["content"])["descriptions"]
+        if not isinstance(descriptions, list) or len(descriptions) != 1 or not descriptions[0].strip():
+            raise ValueError("Missing visual description")
+        print(f"{model}: TLS, authentication and visual inference OK.")
+        return
     colors = {
         "green": (0, 255, 0), "red": (255, 0, 0), "white": (255, 255, 255),
         "blue": (0, 0, 255), "yellow": (255, 255, 0),
@@ -79,11 +96,13 @@ def test(root=ROOT, *, five_images=False):
             "type": "object", "required": list(properties), "additionalProperties": False, "properties": properties,
         }}},
     }
+    if values.get("BORGVR_VISION_ENABLED") == "false":
+        body["messages"] = [{"role": "user", "content": "Return JSON with color set to red."}]
     result = request("/v1/chat/completions", body)["choices"][0]
     if result.get("finish_reason") == "length" or json.loads(result["message"]["content"]) != expected:
         raise ValueError("Model did not return the expected ordered colors for the synthetic images"
                          if five_images else "Model did not return the expected structured result for the synthetic image")
-    vision = "five-image vision" if five_images else "vision"
+    vision = "text" if values.get("BORGVR_VISION_ENABLED") == "false" else ("five-image vision" if five_images else "vision")
     print(f"{model}: TLS, authentication, endpoint restrictions, {vision} and structured JSON OK.")
 
 

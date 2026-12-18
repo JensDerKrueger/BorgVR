@@ -139,6 +139,8 @@ def main():
     flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW
     with os.fdopen(os.open(runtime / "model-switch.lock", flags, 0o600), "wb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if (runtime / "models.json").exists():
+            raise ValueError("Mehrmodellbetrieb aktiv: --serve verwenden oder mit --single zurückwechseln")
         switch(ROOT, profile, context_length=args.context_length)
 
 

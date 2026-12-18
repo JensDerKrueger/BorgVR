@@ -4,6 +4,8 @@
 
 Der KI-Assistent läuft in BorgVR. Diese optionale Installation stellt ein bildfähiges Modell über vLLM bereit. Der Container `vllm` rechnet auf der GPU, `model-gateway` stellt HTTPS bereit. Er leitet nur `GET /v1/models` und `POST /v1/chat/completions` weiter und führt keine BorgVR-Aufträge aus. Für **OpenAI** braucht BorgVR diesen Server nicht.
 
+Für mehrere Modelle auf einem CUDA-Rechner: [Umschalten, ai2-Belegung und Einrichtung in BorgVR](MULTI.de.md).
+
 ## Voraussetzungen prüfen
 
 Benötigt werden Linux x86-64, ein funktionierender NVIDIA/CUDA- oder AMD/ROCm-Treiber, Docker Engine, Docker Compose v2, Python 3 und OpenSSL. VRAM und Plattenplatz hängen von Modell und Kontextlänge ab. `./setup.sh profiles` zeigt die Modellprofile. Fehlt auf Ubuntu Docker oder die GPU-Anbindung, hilft `sudo ./setup-host.sh --backend cuda` beziehungsweise `--backend rocm`. Die Registrierung der NVIDIA-Laufzeit braucht ausdrücklich `--allow-docker-restart`. Dabei können andere Container unterbrochen werden.

@@ -1,0 +1,54 @@
+# Bis zu drei Modellserver auf einem CUDA-Host
+
+Voraussetzung ist eine bestehende funktionierende BorgVR-Installation mit Linux, NVIDIA, Docker Compose v2, .env, Zertifikat und Token. Nicht für WSL/ROCm. Es werden keine Firewall-Regeln geändert. Der Wechsel unterbricht aktive Aufträge. Der erste Build und die Downloads können lange dauern; vorab freien Plattenplatz, Host-RAM und GPU-Speicher prüfen.
+
+## Beispiel ai2
+
+Im aktualisierten Verzeichnis BorgVRAgentServer:
+
+```bash
+./switch-model.sh --list
+./switch-model.sh --dry-run --ai2
+sudo ./switch-model.sh --ai2
+sudo ./setup.sh status
+```
+
+Der letzte Wechsel entspricht genau diesem Aufruf. **Ein Aufruf beschreibt immer die gesamte gewünschte Belegung**; Einträge aus früheren Aufrufen werden nicht ergänzt. Auch bei anderen Portnummern bleibt der interne Port 8000 privat.
+
+```bash
+sudo ./switch-model.sh \
+  --serve qwen3-4b-instruct   8766 0 \
+  --serve molmo3-8b           8767 1 \
+  --serve orient-anything-v2 8768 1
+```
+
+| BorgVR-Rolle | Modell | HTTPS-Port | GPU |
+|---|---|---:|---:|
+| Allgemein | Qwen/Qwen3-4B-Instruct-2507, BF16, 32K Kontext | 8766 | 0 |
+| Bilderkennung | allenai/Molmo3-8B, BF16 | 8767 | 1 |
+| Orientierung | Orient Anything V2, BF16-Autocast | 8768 | 1 |
+
+In BorgVR drei **vLLM**-Profile mit demselben Host, Zertifikat und Schlüssel, aber den jeweiligen Ports einrichten. Die Profile den drei Rollen zuordnen. Das allgemeine Modell ist hier **nur für Text**; für visuelle Aufgaben beide Spezialisten explizit auswählen. Ein Profilwechsel wird nicht automatisch in die App übertragen. Bei externem Zugriff nur die benötigten Ports für vertrauenswürdige Clients freigeben. Docker-Portfreigaben können Host-Firewallregeln umgehen. Die Bind-Adresse der bisherigen Installation gilt für alle Ports.
+
+## Andere Belegungen und Betrieb
+
+```bash
+# Eine vLLM-Instanz mit Tensorparallelismus auf zwei GPUs statt drei Diensten:
+./switch-model.sh --dry-run --serve qwen4-35b-fp8 8766 0,1
+sudo ./setup.sh doctor
+sudo ./setup.sh test
+sudo ./setup.sh logs
+# Ursprüngliches Einzelmodell samt bisheriger GPU- und Portauswahl reaktivieren:
+sudo ./switch-model.sh --single
+```
+
+- --serve akzeptiert ein bis drei Tripel aus Profil, eindeutigem Port (1024–65535) und GPU-Indizes ohne Leerzeichen. Bei vLLM ist die Zahl der GPUs der Tensorparallelismus; das Modell muss die Aufteilung unterstützen. Jeder Spezialist nutzt genau eine GPU. Bei gemeinsamen GPUs muss die Summe aus Gewichten, Laufzeit und Cache passen. Die Speicheraufteilung ist nicht garantiert; vLLM-Profile reservieren standardmäßig einen Großteil einer GPU.
+- Der Wechsel prüft die Compose-Konfiguration und lädt die Container-Images vor dem Stoppen. Gewichte werden beim ersten Start in den gemeinsamen Cache geladen. Nach dem Start werden alle Ports über HTTPS getestet. Bei Fehlern versucht das Skript die vorherige Belegung wiederherzustellen. Unterbrochene Aufträge werden nicht fortgesetzt.
+- Die Belegung liegt in runtime/models.json; .env bleibt die Basis für --single. Je Port läuft ein isoliertes Compose-Projekt mit eigenem Gateway. Im Mehrmodellbetrieb gelten setup.sh start, stop, restart, status, logs (letzte 100 Zeilen), doctor, test und update für alle. Vor Installation, Einzelmodellwechsel, Änderungen an .env oder Deinstallation zuerst --single verwenden.
+- Die Spezialisten implementieren nur die BorgVR-Bildanfragen und den Verbindungscheck, keinen beliebigen Chat. Für den Verbindungscheck erzeugt der Adapter ein Testbild (rotes Dreieck), lässt es vom Modell verarbeiten und meldet erst bei einer nicht leeren Antwort „ready“. Das ist keine Qualitätsprüfung. Die Erkennung und Orientierung an echten Volumendaten separat prüfen.
+
+## Modelladapter
+
+[Molmo3](https://huggingface.co/allenai/Molmo3-8B) beschreibt die Vorschauen in Reihenfolge. Bei einem aktuellen Bild werden Beschreibung und Sichtbarkeit getrennt abgefragt. Für ein sichtbares Ziel wird ein einzelner eindeutiger Bildpunkt auf 0–1000 normiert. Bei mehreren Punkten gibt es kein erfundenes Zentrum.
+
+[Orient Anything V2](https://github.com/SpatialVision/Orient-Anything-V2) liefert Objektwinkel und eine Symmetrieschätzung, keine anatomische Klassifikation oder Drehbefehle. Beleuchtungsvarianten derselben Pose werden unabhängig ausgewertet. Das allgemeine Modell beurteilt den Befund und entscheidet über Transformationen. Die Achsenkonvention und Modellgüte an bekannten Ansichten überprüfen, bevor man sich auf die Schätzung verlässt.
