@@ -4,18 +4,37 @@ Voraussetzung ist eine bestehende funktionierende BorgVR-Installation mit Linux,
 
 ## Beispiel ai2
 
-Im aktualisierten Verzeichnis BorgVRAgentServer:
+Führe die Befehle im aktualisierten Verzeichnis `BorgVRAgentServer` **einzeln und nacheinander** aus. Die ersten beiden Schritte sind optional.
 
-```bash
+**1. Verfügbare Modellprofile anzeigen (optional)**
+
+```
 ./switch-model.sh --list
+```
+
+**2. Port- und GPU-Belegung ohne Änderungen prüfen (optional)**
+
+```
 ./switch-model.sh --dry-run --ai2
+```
+
+**3. Auf die drei Modelle umschalten**
+
+```
 sudo ./switch-model.sh --ai2
+```
+
+**4. Nach Abschluss des Wechsels den Status prüfen**
+
+```
 sudo ./setup.sh status
 ```
 
-Der letzte Wechsel entspricht genau diesem Aufruf. **Ein Aufruf beschreibt immer die gesamte gewünschte Belegung**; Einträge aus früheren Aufrufen werden nicht ergänzt. Auch bei anderen Portnummern bleibt der interne Port 8000 privat.
+### Alternative zu Schritt 3
 
-```bash
+Der folgende Befehl entspricht `--ai2`. Wer Schritt 3 ausgeführt hat, muss ihn nicht erneut ausführen. **Ein Aufruf beschreibt immer die gesamte gewünschte Belegung**; Einträge aus früheren Aufrufen werden nicht ergänzt. Auch bei anderen Portnummern bleibt der interne Port 8000 privat.
+
+```
 sudo ./switch-model.sh \
   --serve qwen3-4b-instruct   8766 0 \
   --serve molmo3-8b           8767 1 \
@@ -32,13 +51,33 @@ In BorgVR drei **vLLM**-Profile mit demselben Host, Zertifikat und Schlüssel, a
 
 ## Andere Belegungen und Betrieb
 
-```bash
-# Eine vLLM-Instanz mit Tensorparallelismus auf zwei GPUs statt drei Diensten:
+Eine vLLM-Instanz auf zwei GPUs testen, ohne umzuschalten:
+
+```
 ./switch-model.sh --dry-run --serve qwen4-35b-fp8 8766 0,1
+```
+
+GPU-Auswahl und Compose-Konfiguration prüfen:
+
+```
 sudo ./setup.sh doctor
+```
+
+Alle aktiven Endpunkte testen:
+
+```
 sudo ./setup.sh test
+```
+
+Protokolle anzeigen:
+
+```
 sudo ./setup.sh logs
-# Ursprüngliches Einzelmodell samt bisheriger GPU- und Portauswahl reaktivieren:
+```
+
+**Nur für den Rückwechsel:** Ursprüngliches Einzelmodell samt bisheriger GPU- und Portauswahl reaktivieren:
+
+```
 sudo ./switch-model.sh --single
 ```
 
