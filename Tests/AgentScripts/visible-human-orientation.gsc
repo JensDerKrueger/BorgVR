@@ -5,11 +5,20 @@ setdir AgentTests
 setspeech false
 setprompttimeout 300
 clearcontext
+set prevParallel getstate renderingOptions.parallelProjection
+set prevFov getstate renderingOptions.screenFieldOfViewDegrees
+set prevBox getstate renderingOptions.datasetBoundingBoxVisible
 reset
-rendermode tf
-resetrotation
-addrotationz 25
+setparallelprojection false
+setfieldofview 45
+showboundingbox false
+rendermode lighting
+smoothstep 0 0.10 0.06
+setrotationquaternion -0.27059805 0.65328148 -0.65328148 -0.27059805
+setscale 1.48
+settranslation 0 0
 waitloaded
+screenshot "orientation-start.png"
 
 test "Bones and front view"
 set initial getstate transform.rotation
@@ -27,6 +36,10 @@ expect $status == completed
 set top getstate transform.rotation
 expect $top != $front
 screenshot "top.png"
+
+setparallelprojection $prevParallel
+setfieldofview $prevFov
+showboundingbox $prevBox
 
 savetestresults "orientation.csv"
 saveconversation "orientation.zip"

@@ -104,9 +104,6 @@ final class BorgVRScriptRunner: ObservableObject {
   private var logFileURL: URL?
   private var logFileAccessURL: URL?
 
-  private var pendingDatasetID: String?
-  private var pendingDatasetDescription: String?
-  private var pendingDatasetResult: CommandResultCode?
   private var pendingScreenshotKey: String?
   private var pendingScreenshotResult: CommandResultCode?
   private var windowCommandTask: Task<Void, Never>?
@@ -263,9 +260,6 @@ final class BorgVRScriptRunner: ObservableObject {
     scriptImportCancellationToken = nil
     isoSurfaceExportTask?.cancel()
     isoSurfaceExportTask = nil
-    pendingDatasetID = nil
-    pendingDatasetDescription = nil
-    pendingDatasetResult = nil
     pendingScreenshotKey = nil
     pendingScreenshotResult = nil
     pendingWaitFrameTarget = nil
@@ -635,7 +629,12 @@ final class BorgVRScriptRunner: ObservableObject {
     }
 
     register("opendataset", [.string]) { [weak self] args in
-      self?.openDataset(id: args.string(0)) ?? .callbackError
+      guard let self else { return .callbackError }
+      let id = args.string(0)
+      return self.interpreter.suspend {
+        try await self.openDataset(id: id)
+        return ""
+      }
     }
 
     register("reset", []) { [weak self] _ in
@@ -1801,82 +1800,53 @@ final class BorgVRScriptRunner: ObservableObject {
     return .waitingNoop
   }
 
-  private func openDataset(id: String) -> CommandResultCode {
-    if pendingDatasetID == id {
-      if let result = pendingDatasetResult {
-        pendingDatasetID = nil
-        pendingDatasetDescription = nil
-        pendingDatasetResult = nil
-        return result
-      }
-      if appModel?.rendererHasActiveDataset == true {
-        let description = pendingDatasetDescription ?? id
-        pendingDatasetID = nil
-        pendingDatasetDescription = nil
-        return logInfo("Dataset ready in renderer: \(description)")
-      }
-      if appModel?.rendererFailedActiveDataset == true {
-        pendingDatasetID = nil
-        pendingDatasetDescription = nil
-        logError("Renderer could not open dataset: \(id)")
-        return .callbackError
-      }
-      return .waitingNoop
+  private func openDataset(id: String) async throws {
+    guard let appSettings, let storedAppModel, let appModel else { throw BorgVRMCPCommandError.noDataset }
+    let catalog = DatasetCatalogService(
+      appSettings: appSettings,
+      storage: DatasetStorageAccess(
+        directoryURL: storedAppModel.resolvedDataDirectoryURL(),
+        beginAccess: { storedAppModel.startAccessingDataDirectory() },
+        endAccess: { storedAppModel.stopAccessingDataDirectory($0) },
+        accessError: { storedAppModel.lastDataDirectoryAccessError }
+      ),
+      logger: appModel.logger
+    )
+    guard let dataset = await catalog.dataset(matchingID: id) else {
+      throw BorgVRMCPCommandError.datasetNotFound(id)
     }
-
-    guard let appSettings, let storedAppModel, let appModel else { return .callbackError }
-    pendingDatasetID = id
-    pendingDatasetDescription = nil
-    pendingDatasetResult = nil
-
-    Task { [weak self] in
-      let catalog = DatasetCatalogService(
-        appSettings: appSettings,
-        storage: DatasetStorageAccess(
-          directoryURL: storedAppModel.resolvedDataDirectoryURL(),
-          beginAccess: { storedAppModel.startAccessingDataDirectory() },
-          endAccess: { storedAppModel.stopAccessingDataDirectory($0) },
-          accessError: { storedAppModel.lastDataDirectoryAccessError }
-        ),
-        logger: appModel.logger
-      )
-      guard let dataset = await catalog.dataset(matchingID: id) else {
-        await self?.completeDatasetOpen(result: .callbackError, message: "Dataset not found: \(id)")
-        return
-      }
-
-      let openable = catalog.openableDataset(from: dataset)
+    try Task.checkCancellation()
+    let openable = catalog.openableDataset(from: dataset)
+    do {
       let accessURL = storedAppModel.startAccessingDataDirectory()
       defer { storedAppModel.stopAccessingDataDirectory(accessURL) }
-      do {
-        try await appModel.volumeBrush.prepareOpening(datasetID: openable.uniqueId,
-          datasetURL: openable.editStorageURL(directoryURL: storedAppModel.resolvedDataDirectoryURL()),
-          interactive: false, restoreLastSelection: false)
-      } catch {
-        await self?.completeDatasetOpen(result: .callbackError, message: error.localizedDescription)
-        return
-      }
-      appModel.openDataset(
-        openable,
-        asGroupSessionHost: self?.sharePlay?.isInSession == true ? nil : true,
-        automaticallyLoadState: false
-      )
-      self?.docking?.resetForDatasetClose()
-      self?.sharePlay?.datasetOpened()
-      self?.pendingDatasetDescription = openable.description
-      self?.logInfo("Dataset selected: \(openable.description)")
+      try await appModel.volumeBrush.prepareOpening(datasetID: openable.uniqueId,
+        datasetURL: openable.editStorageURL(directoryURL: storedAppModel.resolvedDataDirectoryURL()),
+        interactive: false, restoreLastSelection: false)
     }
+    try Task.checkCancellation()
+    guard appModel.backgroundImportID == nil else { throw BorgVRVolumeEditingCommandError.busy }
+    appModel.openDataset(
+      openable,
+      asGroupSessionHost: sharePlay?.isInSession == true ? nil : true,
+      automaticallyLoadState: false
+    )
+    guard case .opening(let selected, let requestID) = appModel.datasetSessionState,
+          selected.uniqueId == openable.uniqueId else { throw BorgVRMCPCommandError.rendererUnavailable }
+    docking?.resetForDatasetClose()
+    sharePlay?.datasetOpened()
+    logInfo("Dataset selected: \(openable.description)")
 
-    return .waitingNoop
-  }
-
-  private func completeDatasetOpen(result: CommandResultCode, message: String) async {
-    if result == .success {
-      logInfo(message)
-    } else {
-      logError(message)
+    // Even a reopen of the same volume must wait for this request's first frame.
+    while case .opening(_, let current) = appModel.datasetSessionState, current == requestID {
+      guard !appModel.rendererFailedActiveDataset else { throw BorgVRMCPCommandError.rendererUnavailable }
+      try await Task.sleep(for: .milliseconds(16))
     }
-    pendingDatasetResult = result
+    guard case .rendering(_, let completed) = appModel.datasetSessionState,
+          completed == requestID, appModel.rendererHasActiveDataset else {
+      throw BorgVRMCPCommandError.rendererUnavailable
+    }
+    logInfo("Dataset ready in renderer: \(openable.description)")
   }
 
   private func resetRendering() -> CommandResultCode {

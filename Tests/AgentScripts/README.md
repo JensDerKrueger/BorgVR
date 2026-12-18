@@ -10,13 +10,19 @@ requests and leave the last visualization in place. Each file starts a separate
 conversation. Prompts within a file share context. The scripts mute speech,
 not the final text. Each prompt has a five-minute limit.
 
-| Script | Checks | Inspect in the screenshots |
-| --- | --- | --- |
-| [Sequence](visible-human-sequence.gsc) | Completion, lighting, TF changes and repeat stability | Skin, bones, teeth, skin, skin |
-| [ISO](visible-human-iso.gsc) | Mode retention and ISO threshold order | Skin and bone surfaces |
-| [Clipping](visible-human-clipping.gsc) | Async request, clipping tool use, all six reset bounds | Whether the opening faces the viewer |
-| [Orientation](visible-human-orientation.gsc) | Combined task and subsequent rotation | Frontal and top views |
-| [Section](visible-human-section.gsc) | Lighting choice and preserved clip value | Contrast on the plane versus lung surface detail |
+Each script waits for the new opening's first frame, sets a fixed pose and
+rendering mode, then waits for paging and captures `<case>-start.png` before
+the first prompt. Use the same render window dimensions when comparing runs.
+The scripts use a 45-degree perspective view without a bounding box and restore
+these three display settings on normal completion.
+
+| Script | Starting view | Checks | Inspect in the screenshots |
+| --- | --- | --- | --- |
+| [Sequence](visible-human-sequence.gsc) | Frontal head and chest, unlit bone TF | Completion, lighting, TF changes and repeat stability | Skin, bones, teeth, skin, skin |
+| [ISO](visible-human-iso.gsc) | Same framing, ISO 0.38 | Mode retention and ISO threshold order | Skin and bone surfaces |
+| [Clipping](visible-human-clipping.gsc) | Frontal skull close-up, ISO 0.38, no cut | Async request, clipping tool use, all six reset bounds | Whether the opening faces the viewer |
+| [Orientation](visible-human-orientation.gsc) | Upright 45-degree oblique view, lit skin TF | Combined task and subsequent rotation | Frontal and top views |
+| [Section](visible-human-section.gsc) | Frontal cut at Y minimum 0.5, lit TF | Lighting choice and preserved clip value | Contrast on the plane versus lung surface detail |
 
 The scripts overwrite matching files in `AgentTests` beside a local dataset or
 under the configured data directory for a built-in dataset. Move previous

@@ -5,14 +5,21 @@ setdir AgentTests
 setspeech false
 setprompttimeout 300
 clearcontext
+set prevParallel getstate renderingOptions.parallelProjection
+set prevFov getstate renderingOptions.screenFieldOfViewDegrees
+set prevBox getstate renderingOptions.datasetBoundingBoxVisible
 reset
-# Pose and clipping from the original cross-section run.
+setparallelprojection false
+setfieldofview 45
+showboundingbox false
 rendermode lighting
-setrotationquaternion 0.0516908 0.82114583 -0.56486285 0.06306872
-setscale 1.2393365
-settranslation 0 -0.34
+smoothstep 0 0.12 0.12
+setrotationquaternion 0 0.70710678 -0.70710678 0
+setscale 1.48
+settranslation 0 0
 clip 0 1 0.5 1 0 1
 waitloaded
+screenshot "section-start.png"
 
 test "Contrast on the cut plane"
 prompt "Wähle mithilfe eines TF-Sweeps eine Darstellung, bei der ich möglichst viele Details auf der Schnittfläche erkennen kann."
@@ -35,6 +42,10 @@ set cut getstate clipMinimum.1
 expect $cut == 0.5
 screenshot "lung.png"
 savetf 0 "lung.tf1d"
+
+setparallelprojection $prevParallel
+setfieldofview $prevFov
+showboundingbox $prevBox
 
 savetestresults "section.csv"
 saveconversation "section.zip"

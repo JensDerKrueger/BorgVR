@@ -838,6 +838,39 @@ struct MCPVisualizationTests {
     try await run("Collision", expecting: .callbackError)
     try expect(requested.count == 2, "A non-permission error opened the access picker")
     try expect(try Data(contentsOf: collision) == original, "setdir replaced an existing file")
+
+    let fixture = dataRoot.appendingPathComponent("reopen.data")
+    try fm.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[1]), to: fixture)
+    try await testScriptReopen(runner: runner, model: model, fixture: fixture, root: root)
+  }
+
+  static func testScriptReopen(runner: BorgVRScriptRunner, model: AppModel, fixture: URL, root: URL) async throws {
+    let script = root.appendingPathComponent("reopen.gsc")
+    let open = "opendataset \(fixture.lastPathComponent)"
+    try "\(open)\n\(open)\nlog Resumed".write(to: script, atomically: true, encoding: .utf8)
+    runner.runScript(at: script)
+    defer { if runner.isRunning { runner.stopScript() } }
+    let deadline = ContinuousClock.now + .seconds(5)
+    func nextOpening() async throws -> UUID {
+      while runner.isRunning, ContinuousClock.now < deadline {
+        if case .opening(let dataset, let id) = model.datasetSessionState, dataset.identifier.hasSuffix(fixture.lastPathComponent) {
+          return id
+        }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      throw Failure.failed("Expected a new opening: \(runner.scriptLogText)")
+    }
+    let first = try await nextOpening()
+    let key = model.activeDatasetRenderKey
+    try expect(model.markRenderedDataset(key: key, requestID: first), "Fixture not ready")
+    let second = try await nextOpening()
+    try expect(first != second && key == model.activeDatasetRenderKey, "Expected a new request for the same volume")
+    try expect(!model.markRenderedDataset(key: key, requestID: first), "Accepted the old frame")
+    try expect(runner.isRunning && !runner.scriptLogText.contains("Resumed"), "Script resumed before the new frame")
+    try expect(model.markRenderedDataset(key: key, requestID: second), "New frame not accepted")
+    while runner.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    try expect(runner.lastScriptResult == .finished && runner.scriptLogText.contains("Resumed"),
+      "Script did not resume after the new frame: \(runner.scriptLogText)")
   }
 
   static func testFullscreenTransitions() async throws {

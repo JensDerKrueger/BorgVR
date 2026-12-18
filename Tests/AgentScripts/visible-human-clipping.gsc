@@ -5,10 +5,20 @@ setdir AgentTests
 setspeech false
 setprompttimeout 300
 clearcontext
+set prevParallel getstate renderingOptions.parallelProjection
+set prevFov getstate renderingOptions.screenFieldOfViewDegrees
+set prevBox getstate renderingOptions.datasetBoundingBoxVisible
 reset
+setparallelprojection false
+setfieldofview 45
+showboundingbox false
 rendermode iso
-isovalueNormalized 0.30
+isovalueNormalized 0.38
+setrotationquaternion 0 0.70710678 -0.70710678 0
+setscale 2.7
+settranslation 0 -0.65
 waitloaded
+screenshot "clipping-start.png"
 
 test "Look inside the skull"
 aprompt "Leg mal eine Clip-Ebene durch den Schädel, so dass ich reinschauen kann."
@@ -30,6 +40,10 @@ repeat 3 as axis
   expect $hi == 1
 endrepeat
 screenshot "unclipped.png"
+
+setparallelprojection $prevParallel
+setfieldofview $prevFov
+showboundingbox $prevBox
 
 savetestresults "clipping.csv"
 saveconversation "clipping.zip"

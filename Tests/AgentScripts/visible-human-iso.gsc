@@ -5,10 +5,20 @@ setdir AgentTests
 setspeech false
 setprompttimeout 300
 clearcontext
+set prevParallel getstate renderingOptions.parallelProjection
+set prevFov getstate renderingOptions.screenFieldOfViewDegrees
+set prevBox getstate renderingOptions.datasetBoundingBoxVisible
 reset
+setparallelprojection false
+setfieldofview 45
+showboundingbox false
 rendermode iso
-isovalueNormalized 0.65
+isovalueNormalized 0.38
+setrotationquaternion 0 0.70710678 -0.70710678 0
+setscale 1.48
+settranslation 0 0
 waitloaded
+screenshot "iso-start.png"
 
 test "Preserve ISO for skin"
 prompt "Zeig mir die Haut."
@@ -29,6 +39,10 @@ if $mode == isovalue
   expect $bones > $skin
 endif
 screenshot "iso-bones.png"
+
+setparallelprojection $prevParallel
+setfieldofview $prevFov
+showboundingbox $prevBox
 
 savetestresults "iso.csv"
 saveconversation "iso.zip"

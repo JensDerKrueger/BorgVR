@@ -5,9 +5,20 @@ setdir AgentTests
 setspeech false
 setprompttimeout 300
 clearcontext
+set prevParallel getstate renderingOptions.parallelProjection
+set prevFov getstate renderingOptions.screenFieldOfViewDegrees
+set prevBox getstate renderingOptions.datasetBoundingBoxVisible
 reset
+setparallelprojection false
+setfieldofview 45
+showboundingbox false
 rendermode tf
+smoothstep 0 0.30 0.09
+setrotationquaternion 0 0.70710678 -0.70710678 0
+setscale 1.48
+settranslation 0 0
 waitloaded
+screenshot "sequence-start.png"
 
 test "Skin"
 set answer prompt "Zeig mir die Haut."
@@ -47,6 +58,10 @@ expect $status == completed
 set again gettransferfunction 0
 expect $again == $skin
 screenshot "skin-repeat.png"
+
+setparallelprojection $prevParallel
+setfieldofview $prevFov
+showboundingbox $prevBox
 
 savetestresults "sequence.csv"
 saveconversation "sequence.zip"
