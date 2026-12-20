@@ -816,6 +816,24 @@ struct MCPVisualizationTests {
 
     model.openDataset(.init(identifier: resources.appendingPathComponent("fixture.data").path,
       description: "Built-in fixture", source: .builtIn, uniqueId: datasetID), automaticallyLoadState: false)
+    let second = root.appendingPathComponent("second.gsc")
+    try "setdir Batch/$runID\nlogfile first.log\nlog first\nexpect 1 == 2".write(to: scriptURL, atomically: true, encoding: .utf8)
+    try "setdir Batch/$runID\nlogfile second.log\nlog second\nexpect 1 == 1\nsavetestresults second.csv".write(to: second, atomically: true, encoding: .utf8)
+    try expect(runner.runDroppedScript([scriptURL, second]), "Batch refused")
+    let deadline = ContinuousClock.now + .seconds(5)
+    while runner.isRunning {
+      if ContinuousClock.now >= deadline { runner.stopScript(); throw Failure.failed("Batch timeout") }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let runs = try fm.contentsOfDirectory(at: dataRoot.appendingPathComponent("Batch"), includingPropertiesForKeys: nil)
+    try expect(runs.count == 1 && runner.lastScriptResult == .callbackError, "Batch lost failure or changed run ID")
+    let csv = try String(contentsOf: runs[0].appendingPathComponent("second.csv"), encoding: .utf8)
+    try expect(csv.contains("PASS") && !csv.contains("FAIL") && fm.fileExists(atPath: runs[0].appendingPathComponent("first.log").path),
+      "Batch did not isolate expectations or continue after failure")
+    try expect(runner.runDroppedScript([scriptURL, second]), "Second batch refused")
+    runner.stopScript()
+    await Task.yield()
+    try expect(!runner.isRunning && runner.lastScriptResult == nil, "Stopped batch resumed")
     try await run("Sweep")
     try expect(requested.isEmpty &&
       fm.fileExists(atPath: dataRoot.appendingPathComponent("Sweep/result.log").path) &&

@@ -569,6 +569,7 @@ class RuntimeAppModel {
     guard case .opening(let dataset, let currentRequestID) = datasetSessionState,
           currentRequestID == requestID, dataset.uniqueId == uniqueID else { return }
     datasetSessionState = .rendering(dataset: dataset, requestID: requestID)
+    DatasetOpenHistory.shared.record(dataset.uniqueId)
   }
 
   func requestDatasetClose(destination: DatasetCloseDestination = .datasetSelection) {

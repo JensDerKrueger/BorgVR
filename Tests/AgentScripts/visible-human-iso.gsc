@@ -1,7 +1,7 @@
 # borgvr.gsccommands
-# Uses the configured assistant profiles. Overwrites matching files below AgentTests.
+# Uses the configured assistant profiles. Each batch has its own output directory.
 opendataset 368AF4AC-CD8F-46B5-8C94-1D771EA3FE25
-setdir AgentTests
+setdir AgentTests/$runID
 setspeech false
 setprompttimeout 300
 setfactcache off

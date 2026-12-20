@@ -1,5 +1,56 @@
 import SwiftUI
 
+@MainActor
+final class DatasetOpenHistory: ObservableObject {
+  struct Opening: Codable, Equatable {
+    let datasetID: String
+    let date: Date
+  }
+
+  static let shared = DatasetOpenHistory()
+  private let defaults: UserDefaults
+  private let key = "datasetOpenHistory.v1"
+  private let limit = 100
+  @Published private(set) var openings: [Opening]
+
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Opening].self, from: $0) }
+    openings = Array((saved ?? []).prefix(limit))
+  }
+
+  // Keep repeated openings for time-based queries; only the UI collapses them.
+  func record(_ id: String, at date: Date = Date()) {
+    guard !id.isEmpty else { return }
+    openings = [Opening(datasetID: id, date: date)] + openings.prefix(limit - 1)
+    if let data = try? JSONEncoder().encode(openings) { defaults.set(data, forKey: key) }
+  }
+
+  func clear() {
+    openings = []
+    defaults.removeObject(forKey: key)
+  }
+
+  func lastOpened(_ id: String) -> Date? {
+    openings.first { $0.datasetID.caseInsensitiveCompare(id) == .orderedSame }?.date
+  }
+
+  func recent<Entry: DatasetListEntry>(_ entries: [Entry]) -> [Entry] {
+    var available: [String: Entry] = [:]
+    for entry in entries {
+      let key = entry.uniqueId.lowercased()
+      if let other = available[key] {
+        switch (other.listSource, entry.listSource) {
+          case (.remote, .local), (.remote, .builtIn), (.builtIn, .local): break
+          default: continue
+        }
+      }
+      available[key] = entry
+    }
+    return openings.compactMap { available.removeValue(forKey: $0.datasetID.lowercased()) }
+  }
+}
+
 struct DatasetListMetadata: Equatable, Sendable {
   let voxelCount: Double
   let physicalVolume: Double?
@@ -220,8 +271,44 @@ struct DatasetListControls: View {
   @Binding var sort: DatasetListSort
   @Binding var ascending: Bool
   @Binding var grouping: DatasetListGrouping
+  @Binding var recentOnly: Bool
+  @ObservedObject private var history = DatasetOpenHistory.shared
+  @State private var confirmClear = false
 
   var body: some View {
+    HStack {
+      Toggle(isOn: $recentOnly) {
+        Label("Recently opened", systemImage: "clock.arrow.circlepath")
+      }
+      .toggleStyle(.button)
+      .labelStyle(.iconOnly)
+      .help("Recently opened")
+      .disabled(!recentOnly && history.openings.isEmpty)
+      if recentOnly {
+        Text("Recently opened").font(.headline)
+        Spacer()
+        Button {
+          confirmClear = true
+        } label: {
+          Label("Clear history", systemImage: "trash")
+        }
+        .labelStyle(.iconOnly)
+        .help("Clear history")
+        .confirmationDialog("Clear history", isPresented: $confirmClear, titleVisibility: .visible) {
+          Button("Clear history", role: .destructive) {
+            recentOnly = false
+            history.clear()
+          }
+        }
+      } else {
+        listOptions
+      }
+    }
+    .padding(.horizontal)
+    .padding(.vertical, 10)
+  }
+
+  private var listOptions: some View {
     ViewThatFits(in: .horizontal) {
       HStack(spacing: 18) {
         sortPicker
@@ -243,8 +330,6 @@ struct DatasetListControls: View {
       }
     }
     .pickerStyle(.menu)
-    .padding(.horizontal)
-    .padding(.vertical, 10)
   }
 
   private var sortPicker: some View {

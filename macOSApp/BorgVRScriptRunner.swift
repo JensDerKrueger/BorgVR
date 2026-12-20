@@ -182,34 +182,62 @@ final class BorgVRScriptRunner: ObservableObject {
   func showOpenPanelAndRun() {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.plainText]
-    panel.allowsMultipleSelection = false
+    panel.allowsMultipleSelection = true
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
     panel.title = String(localized: "Run Script")
     panel.message = String(localized: "Choose a BorgVR gsc script.")
 
-    if panel.runModal() == .OK, let url = panel.url {
-      runScript(at: url)
+    if panel.runModal() == .OK {
+      runScripts(panel.urls)
     }
   }
 
   func runDroppedScript(_ urls: [URL]) -> Bool {
-    guard let url = urls.first(where: {
+    let scripts = urls.filter {
       $0.isFileURL && !$0.hasDirectoryPath && $0.pathExtension.caseInsensitiveCompare("gsc") == .orderedSame
-    }) else { return false }
-    runScript(at: url)
+    }
+    guard !scripts.isEmpty else { return false }
+    runScripts(scripts)
     return true
   }
 
   func runScript(at url: URL) {
+    runScripts([url])
+  }
+
+  private func runScripts(_ urls: [URL]) {
+    guard !urls.isEmpty else { return }
     stopScript()
-    interpreter.clearVariables()
     lastScriptResult = nil
-    scriptURL = url
     scriptLogText = ""
+    scriptLogWindowRequest &+= 1
+    isRunning = true
+    let runID = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-") + "-" + UUID().uuidString.prefix(8)
+    executionTask = Task { [weak self] in
+      guard let self, !Task.isCancelled else { return }
+      var firstError: CommandResultCode?
+      for (index, url) in urls.enumerated() {
+        guard !Task.isCancelled else { return }
+        if urls.count > 1 { logInfo("Batch \(runID): \(index + 1)/\(urls.count)") }
+        let result = await runOne(url, runID: runID)
+        guard !Task.isCancelled else { return }
+        if result != .finished && firstError == nil { firstError = result }
+        resetScriptResources()
+      }
+      if urls.count > 1 { logInfo("Batch \(runID): \(firstError == nil ? "passed" : "failed")") }
+      lastScriptResult = firstError ?? .finished
+      isRunning = false
+      statusText = firstError == nil ? String(localized: "No script active") : String(localized: "Script error")
+      executionTask = nil
+    }
+  }
+
+  private func runOne(_ url: URL, runID: String) async -> CommandResultCode {
+    interpreter.clearVariables()
+    scriptURL = url
     scriptProgressText = ""
     scriptProgressValue = nil
-    scriptLogWindowRequest &+= 1
     outputSubdirectory = ""
     scriptInputURLs.removeAll()
     importBrickSizeOverride = nil
@@ -220,30 +248,32 @@ final class BorgVRScriptRunner: ObservableObject {
     logFileAccessURL = nil
 
     let hasSecurityScope = url.startAccessingSecurityScopedResource()
-    defer {
-      if hasSecurityScope {
-        url.stopAccessingSecurityScopedResource()
-      }
-    }
     let result = interpreter.loadFromFile(url.path)
+    if hasSecurityScope { url.stopAccessingSecurityScopedResource() }
     guard result == .success else {
-      lastScriptResult = result
       logError("Script could not be loaded: \(result)")
-      return
+      return result
     }
 
+    interpreter.setVariable("runID", runID)
     initialRenderDisplaySyncEnabled = appModel?.renderDisplaySyncEnabled
     tests.begin()
-    isRunning = true
     statusText = String(format: String(localized: "Script running: %@"), url.lastPathComponent)
     logInfo("Script started: \(url.lastPathComponent)")
 
-    executionTask = Task { [weak self] in
-      await self?.runLoop()
-    }
+    return await runLoop()
   }
 
   func stopScript() {
+    executionTask?.cancel()
+    executionTask = nil
+    if isRunning { logInfo("Script stopped") }
+    resetScriptResources()
+    isRunning = false
+    statusText = String(localized: "No script active")
+  }
+
+  private func resetScriptResources() {
     tests.stop()
     imaging.clear()
     windowCommandTask?.cancel()
@@ -254,8 +284,6 @@ final class BorgVRScriptRunner: ObservableObject {
     volumeEditTask = nil
     pendingVolumeEdit = nil
     pendingVolumeEditResult = nil
-    executionTask?.cancel()
-    executionTask = nil
     scriptImportCancellationToken?.cancel()
     scriptImportCancellationToken = nil
     isoSurfaceExportTask?.cancel()
@@ -277,55 +305,44 @@ final class BorgVRScriptRunner: ObservableObject {
     pendingIsoSurfaceExportResult = nil
     scriptProgressText = ""
     scriptProgressValue = nil
-    if isRunning {
-      logInfo("Script stopped")
-    }
     releaseOutputDirectoryAccess()
     restoreRenderDisplaySync()
-    isRunning = false
-    statusText = String(localized: "No script active")
   }
 
-  private func runLoop() async {
+  private func runLoop() async -> CommandResultCode {
     while !Task.isCancelled, isRunning {
       let result: CommandResultCode
       do {
         result = try await interpreter.runAsyncBatch()
       } catch {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return .callbackError }
         logError(error.localizedDescription)
         result = .callbackError
       }
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled else { return .callbackError }
       switch result {
         case .success, .triggerLoop:
           await Task.yield()
         case .waitingNoop:
           try? await Task.sleep(nanoseconds: 16_000_000)
         case .finished:
-          guard let passed = try? await tests.finish(), !Task.isCancelled else { return }
-          lastScriptResult = passed ? result : .callbackError
-          imaging.clear()
+          let passed: Bool
+          do { passed = try await tests.finish() }
+          catch {
+            if !Task.isCancelled { logError(error.localizedDescription) }
+            return .callbackError
+          }
+          guard !Task.isCancelled else { return .callbackError }
           if passed { logInfo("Script finished") }
           else { logError("Script finished with failed expectations") }
-          releaseOutputDirectoryAccess()
-          restoreRenderDisplaySync()
-          isRunning = false
-          statusText = String(localized: "No script active")
-          return
+          return passed ? result : .callbackError
         default:
-          tests.stop()
-          lastScriptResult = result
-          imaging.clear()
           let lineText = interpreter.lastErrorLine.map { " in Zeile \($0)" } ?? ""
           logError("Script error\(lineText): \(result)")
-          releaseOutputDirectoryAccess()
-          restoreRenderDisplaySync()
-          isRunning = false
-          statusText = String(localized: "Script error")
-          return
+          return result
       }
     }
+    return .callbackError
   }
 
   private func registerCommands() {

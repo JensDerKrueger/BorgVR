@@ -1427,6 +1427,9 @@
 "Data source" = "Data source";
 "Built-in" = "Built-in";
 "Sort by" = "Sort by";
+"Recently opened" = "Recently opened";
+"Clear history" = "Clear history";
+"No recent datasets available" = "No recent datasets available";
 "Sort direction" = "Sort direction";
 "Ascending" = "Ascending";
 "Descending" = "Descending";

@@ -1427,6 +1427,9 @@
 "Data source" = "Fuente de datos";
 "Built-in" = "Integrados";
 "Sort by" = "Ordenar por";
+"Recently opened" = "Abiertos recientemente";
+"Clear history" = "Borrar historial";
+"No recent datasets available" = "No hay conjuntos de datos recientes disponibles";
 "Sort direction" = "Sentido de ordenación";
 "Ascending" = "Ascendente";
 "Descending" = "Descendente";

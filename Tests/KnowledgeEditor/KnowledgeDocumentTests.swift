@@ -79,13 +79,21 @@ final class KnowledgeDocumentTests: XCTestCase {
     log.begin(id: id, prompt: "Show bones")
     let base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
     let png = try XCTUnwrap(Data(base64Encoded: base64))
+    let raw = Data(#"""
+    {"structured_outputs":{"json":{"properties":{"status":{}, "finding":{}}}},
+     "messages":[{"content":[{"image_url":{"url":"data:image\/png;base64,\#(base64)"}}]}],
+     "temperature":0.00}
+    """#.utf8)
     for phase in ["decision", "final_reply"] {
-      let finish = log.request(phase: phase, model: "Qwen", sent: 123, instructions: "System\nrules",
+      let finish = log.request(phase: phase, model: "Qwen", sent: raw.count, instructions: "System\nrules",
                                context: "Full context", images: [("../same-name", png)])
       var tokens = KnowledgeCommunication.Tokens(estimate: 40, limit: 8192, fallback: false, reserved: 256)
       tokens.input = 32
       tokens.output = 7
-      finish("Model output", 12, false, tokens)
+      let exchange = KnowledgeCommunication.Exchange(request: raw,
+        response: Data(#"{"borgvr_trace":{"calls":[{"prompt":"First pass","response":"raw text","images":[1]}]}}"#.utf8),
+        status: 200, endpoint: "/v1/chat/completions")
+      finish("Model output", 12, false, tokens, exchange)
       log.operation("capture_screenshot")
       log.endOperation("observed")
     }
@@ -135,6 +143,19 @@ final class KnowledgeDocumentTests: XCTestCase {
     let archived = String(decoding: try unzip(["-p", url.path, String(transcript)]), as: UTF8.self)
     XCTAssertEqual(archived, run.transcript(includingImagePaths: true))
     XCTAssertTrue(archived.contains(diagnostic))
+    XCTAssertTrue(archived.contains("First pass"))
+    let payload = try unzip(["-p", url.path, root + "exchanges/001.json"])
+    let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
+    XCTAssertEqual(object["status"] as? Int, 200)
+    let replay = try XCTUnwrap(object["request_body"] as? [String: Any])
+    XCTAssertEqual(replay["path"] as? String, "requests/001.json")
+    XCTAssertEqual(replay["bytes"] as? Int, raw.count)
+    XCTAssertEqual(replay["sha256"] as? String, run.entries.first?.exchange?.requestSHA256)
+    XCTAssertEqual(try unzip(["-p", url.path, root + "requests/001.json"]), raw)
+    XCTAssertFalse(String(decoding: payload, as: UTF8.self).contains(base64))
+    XCTAssertTrue(String(decoding: payload, as: UTF8.self).contains("image:1"))
+    XCTAssertEqual((object["images"] as? [[String: String]])?.first?["path"], "images/001-01.png")
+    XCTAssertTrue(String(decoding: payload, as: UTF8.self).contains("raw text"))
     for path in ["images/001-01.png", "images/003-01.png"] {
       XCTAssertTrue(archived.contains("-> " + path))
       XCTAssertEqual(try unzip(["-p", url.path, root + path]), png)
@@ -144,9 +165,10 @@ final class KnowledgeDocumentTests: XCTestCase {
     let otherImage = Data([1, 2, 3])
     let respond = log.request(phase: "decision", model: "Qwen", sent: 50, instructions: "",
                               context: "", images: [("../same-name", otherImage)])
-    respond("Second answer", 13, false, nil)
+    respond("Second answer", 13, false, nil, nil)
     log.finish(id: secondID)
     try KnowledgeCommunication.Run.archive(log.runs).write(to: url)
+    XCTAssertEqual(try unzip(["-p", url.path, "*/001/requests/003.json"]), raw)
     for (folder, data) in [("001", png), ("002", otherImage)] {
       XCTAssertEqual(try unzip(["-p", url.path, "*/\(folder)/images/001-01.png"]), data)
     }
@@ -165,9 +187,9 @@ final class KnowledgeDocumentTests: XCTestCase {
                             context: "input", images: [("preview", Data([1]))])
     XCTAssertNotNil(log.runs.last?.entries.first?.duration)
     XCTAssertNil(log.runs.last?.entries.last?.duration)
-    reply("result", 60, false, nil)
+    reply("result", 60, false, nil, nil)
     let failed = log.request(phase: "state_update", model: "test", sent: 50, instructions: "", context: "", images: [])
-    failed("timeout", 0, true, .init(estimate: 80, limit: 16384, fallback: true, reserved: 256))
+    failed("timeout", 0, true, .init(estimate: 80, limit: 16384, fallback: true, reserved: 256), nil)
     log.finish(id: id)
     let run = try XCTUnwrap(log.runs.last)
     XCTAssertEqual(run.calls, 2)
@@ -181,7 +203,7 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertEqual(run.modelTime, try XCTUnwrap(run.entries[2].duration) + XCTUnwrap(run.entries[3].duration))
     log.clear()
     log.begin(id: UUID(), prompt: "second")
-    reply("late", 30, false, nil)
+    reply("late", 30, false, nil, nil)
     log.finish(id: id)
     XCTAssertEqual(log.runs.count, 1)
     XCTAssertTrue(log.runs[0].entries.isEmpty)
@@ -198,7 +220,10 @@ final class KnowledgeDocumentTests: XCTestCase {
     }
     XCTAssertEqual(log.runs.count, 8)
     XCTAssertEqual(log.runs.last?.omitted, 4)
-    XCTAssertEqual(log.runs.last?.entries.count, 256)
+    XCTAssertEqual(log.runs.last?.visibleEntries.count, 256)
+    XCTAssertEqual(log.runs.last?.entries.count, 260)
+    XCTAssertTrue(log.runs.last?.transcript().contains("=== 1 |") == true)
+    XCTAssertTrue(log.runs.last?.transcript().contains("=== 260 |") == true)
   }
 
   private let fixture = Data("""
@@ -458,7 +483,7 @@ final class KnowledgeDocumentTests: XCTestCase {
     log.operation("render")
     let finish = log.request(phase: "knowledge_update", model: "test", sent: 42, instructions: "",
                              context: "previous", images: [], runID: first)
-    finish("updated", 7, false, nil)
+    finish("updated", 7, false, nil, nil)
     XCTAssertEqual(log.runs[0].entries.last?.response, "updated")
     XCTAssertEqual(log.runs[0].duration, duration)
     XCTAssertEqual(log.runs[1].entries.count, 1)

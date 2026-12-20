@@ -320,14 +320,19 @@ final class AssistantDatasetFacts: ObservableObject {
             recipes.insert(recipe, at: 0)
             if recipes.count > 16 { recipes.removeLast() }
           }
-          changes.append(finding.modelInput)
+          if !finding.text.isEmpty { changes.append(finding.modelInput) }
         }
-        guard !changes.isEmpty else { return }
         let previousText = current?.text ?? ""
+        if changes.isEmpty {
+          if recipes != (current?.recipes ?? []) {
+            try save(previousText, recipes: recipes, in: dataset)
+          }
+          return
+        }
         let next: String
         do {
           next = try await update(previousText, changes).trimmingCharacters(in: .whitespacesAndNewlines)
-          guard (1...Self.maximumBytes).contains(next.utf8.count) else { throw VoiceAgentError.configuration }
+          guard next.utf8.count <= Self.maximumBytes else { throw VoiceAgentError.configuration }
         } catch {
           if !(error is CancellationError), !Task.isCancelled, jobs[dataset]?.generation == generation,
              recipes != (current?.recipes ?? []) {
@@ -337,7 +342,9 @@ final class AssistantDatasetFacts: ObservableObject {
         }
         try Task.checkCancellation()
         guard jobs[dataset]?.generation == generation else { return }
-        try save(next, recipes: recipes, in: dataset)
+        // A render may yield useful settings but no new durable prose.
+        if next.isEmpty && recipes == (current?.recipes ?? []) { return }
+        try save(next.isEmpty ? previousText : next, recipes: recipes, in: dataset)
       } catch is CancellationError {
       } catch {
         if !Task.isCancelled && jobs[dataset]?.generation == generation { failure = error.localizedDescription }

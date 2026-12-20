@@ -1018,6 +1018,7 @@ final class AppModel: ObservableObject {
     renderedDatasetKey = key
     failedRenderedDatasetKey = ""
     datasetSessionState = .rendering(dataset: dataset, requestID: currentRequestID)
+    DatasetOpenHistory.shared.record(dataset.uniqueId)
     return true
   }
 

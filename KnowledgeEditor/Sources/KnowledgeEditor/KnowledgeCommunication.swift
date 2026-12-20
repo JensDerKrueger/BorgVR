@@ -1,3 +1,4 @@
+import CryptoKit
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -10,6 +11,31 @@ import UIKit
 /// Transient, per-session diagnostics. No transport headers or persistent storage.
 @MainActor
 public final class KnowledgeCommunication: ObservableObject {
+  /// Unmodified JSON data passed to URLRequest.httpBody. Never capture transport headers.
+  public struct Exchange: Sendable {
+    let request: Data
+    let requestSHA256: String
+    let endpoint: String
+    let response: Data?
+    let status: Int?
+
+    public init(request: Data, response: Data?, status: Int?, endpoint: String) {
+      self.request = request
+      self.requestSHA256 = SHA256.hash(data: request).map { String(format: "%02x", $0) }.joined()
+      self.endpoint = endpoint
+      self.response = response
+      self.status = status
+    }
+
+    var trace: String? {
+      guard let response, let body = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
+            let trace = body["borgvr_trace"] as? [String: Any],
+            let data = try? JSONSerialization.data(withJSONObject: trace, options: [.sortedKeys, .prettyPrinted])
+      else { return nil }
+      return String(decoding: data, as: UTF8.self)
+    }
+  }
+
   public struct Tokens: Sendable {
     public let estimate: Int
     public let limit: Int
@@ -39,6 +65,7 @@ public final class KnowledgeCommunication: ObservableObject {
     var sent = 0
     var received = 0
     var tokens: Tokens?
+    var exchange: Exchange?
     var instructions = ""
     var request = ""
     var images: [(id: String, png: Data)] = []
@@ -47,7 +74,8 @@ public final class KnowledgeCommunication: ObservableObject {
     var duration: Duration?
 
     var bytes: Int {
-      instructions.utf8.count + request.utf8.count + response.utf8.count + images.reduce(0) { $0 + $1.png.count }
+      let payload = (exchange?.request.count ?? 0) + (exchange?.response?.count ?? 0)
+      return instructions.utf8.count + request.utf8.count + response.utf8.count + payload + images.reduce(0) { $0 + $1.png.count }
     }
   }
 
@@ -62,7 +90,8 @@ public final class KnowledgeCommunication: ObservableObject {
     var inputTokens = 0
     var outputTokens = 0
     var entries: [Entry] = []
-    var omitted = 0
+    var visibleEntries: ArraySlice<Entry> { entries.suffix(256) }
+    var omitted: Int { entries.count - visibleEntries.count }
   }
 
   @Published private(set) var runs: [Run] = []
@@ -126,20 +155,20 @@ public final class KnowledgeCommunication: ObservableObject {
   }
 
   public func request(phase: String, model: String, sent: Int, instructions: String, context: String,
-                      images: [(id: String, png: Data)], runID: UUID? = nil) -> (String, Int, Bool, Tokens?) -> Void {
+                      images: [(id: String, png: Data)], runID: UUID? = nil) -> (String, Int, Bool, Tokens?, Exchange?) -> Void {
     if runID == nil { endOperation() }
     let entry = Entry(title: phase, model: model, sent: sent, instructions: instructions, request: context, images: images)
     let id = entry.id
     if let runID {
       // Deferred work belongs to the originating run, not the current chat.
-      guard let index = runs.firstIndex(where: { $0.id == runID }) else { return { _, _, _, _ in } }
+      guard let index = runs.firstIndex(where: { $0.id == runID }) else { return { _, _, _, _, _ in } }
       retainedBytes += entry.bytes
       runs[index].calls += 1
       runs[index].entries.append(entry)
       trim()
     } else { append(entry) }
-    return { [weak self] response, bytes, failed, tokens in
-      self?.complete(id, response: response, received: bytes, failed: failed, runID: runID, tokens: tokens)
+    return { [weak self] response, bytes, failed, tokens, exchange in
+      self?.complete(id, response: response, received: bytes, failed: failed, runID: runID, tokens: tokens, exchange: exchange)
     }
   }
 
@@ -151,7 +180,8 @@ public final class KnowledgeCommunication: ObservableObject {
     trim()
   }
 
-  private func complete(_ id: UUID, response: String, received: Int, failed: Bool, runID: UUID? = nil, tokens: Tokens? = nil) {
+  private func complete(_ id: UUID, response: String, received: Int, failed: Bool, runID: UUID? = nil,
+                        tokens: Tokens? = nil, exchange: Exchange? = nil) {
     guard let i = runs.lastIndex(where: { runID == nil ? $0.id == runs.last?.id && $0.duration == nil : $0.id == runID }),
           let index = runs[i].entries.lastIndex(where: { $0.id == id }),
           runs[i].entries[index].duration == nil else { return }
@@ -161,13 +191,14 @@ public final class KnowledgeCommunication: ObservableObject {
     entry.response = response
     entry.received = received
     entry.tokens = tokens
+    entry.exchange = exchange
     if let input = tokens?.input, let output = tokens?.output {
       runs[i].inputTokens += input
       runs[i].outputTokens += output
       runs[i].measuredCalls += 1
     }
     entry.failed = failed
-    retainedBytes += response.utf8.count
+    retainedBytes += entry.bytes - runs[i].entries[index].bytes
     runs[i].entries[index] = entry
     if entry.model != nil && runID == nil { runs[i].modelTime += duration }
     trim()
@@ -179,11 +210,9 @@ public final class KnowledgeCommunication: ObservableObject {
 
   private func trim() {
     let limit = 16 * 1024 * 1024
-    while retainedBytes > limit && runs.count > 1 { removeOldest() }
-    let i = runs.count - 1
-    while runs[i].entries.count > 256 || (retainedBytes > limit && runs[i].entries.count > 1) {
-      retainedBytes -= runs[i].entries.removeFirst().bytes
-      runs[i].omitted += 1
+    // Evict whole older turns, never part of a turn or an outstanding background request.
+    while retainedBytes > limit && runs.count > 1 && runs[0].entries.allSatisfy({ $0.duration != nil }) {
+      removeOldest()
     }
   }
 }
@@ -244,7 +273,7 @@ struct KnowledgeCommunicationPanel: View {
             if log.runs.isEmpty { Text(ke("No requests yet")).foregroundStyle(.secondary).padding() }
             ForEach(log.runs.reversed()) { run in
               Section {
-                ForEach(run.entries.reversed().filter { !modelOnly || $0.model != nil }) { entry in row(entry) }
+                ForEach(run.visibleEntries.reversed().filter { !modelOnly || $0.model != nil }) { entry in row(entry) }
                 if run.omitted > 0 {
                   Text(ke("Older entries omitted")).foregroundStyle(.secondary).padding(8)
                 }
@@ -399,6 +428,9 @@ private struct CommunicationDetail: View {
               }
             }
             if !entry.response.isEmpty { block(entry.failed ? "Request failed" : "Response", entry.response) }
+            if let trace = entry.exchange?.trace {
+              DisclosureGroup("Adapter") { content(trace) }
+            }
             ForEach(entry.images, id: \.id) { image in
               if let source = CGImageSourceCreateWithData(image.png as CFData, nil),
                  let cg = CGImageSourceCreateImageAtIndex(source, 0, nil) {

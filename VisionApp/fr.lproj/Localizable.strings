@@ -1427,6 +1427,9 @@
 "Data source" = "Source de données";
 "Built-in" = "Intégrés";
 "Sort by" = "Trier par";
+"Recently opened" = "Ouverts récemment";
+"Clear history" = "Effacer l’historique";
+"No recent datasets available" = "Aucun jeu de données récent disponible";
 "Sort direction" = "Ordre de tri";
 "Ascending" = "Croissant";
 "Descending" = "Décroissant";

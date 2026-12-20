@@ -1,6 +1,10 @@
 # Visible Human regression scripts
 
-Run one file at a time by dropping it into the macOS render window. Enable the
+Select the five GSC files together in Run Script or drop them into the macOS
+render window together. The runner executes them serially in the supplied order,
+records failures and continues; Stop cancels the entire batch. Each script starts
+with fresh interpreter variables and test results. A batch passes only if every
+script passes. The log shows the order and shared run ID. Enable the
 assistant, select the desired profiles and allow image sharing for the models
 that need it. The catalog must contain the Visible Human head CT with ID
 `368AF4AC-CD8F-46B5-8C94-1D771EA3FE25`. Start outside a shared session.
@@ -37,9 +41,10 @@ these three display settings on normal completion.
 | [Orientation](visible-human-orientation.gsc) | Upright 45-degree oblique view, lit skin TF | Combined task and subsequent rotation | Frontal and top views |
 | [Section](visible-human-section.gsc) | Frontal cut at Y minimum 0.5, lit TF | Lighting choice and preserved clip value | Contrast on the plane versus lung surface detail |
 
-The scripts overwrite matching files in `AgentTests` beside a local dataset or
-under the configured data directory for a built-in dataset. Move previous
-results before comparing models. CSV contains one row per expectation; ZIP
+The scripts write to `AgentTests/$runID` beside a local dataset or under the
+configured data directory for a built-in dataset. The macOS runner supplies a
+new UTC timestamp and random suffix per invocation, shared by all files in that
+batch. Use each script once per batch. CSV contains one row per expectation; ZIP
 contains the request logs and images, numbered by turn. These files are not
 encrypted. The section script also exports the two transfer functions.
 
@@ -51,7 +56,7 @@ frontal, it checks that the near side was cut and the far side retained.
 Generate a local before/after report with Python 3.9 or newer:
 
 ```
-python3 Tests/AgentScripts/review.py ~/BorgVRData/AgentTests
+python3 Tests/AgentScripts/review.py "$HOME/BorgVRData/AgentTests/DEINE-LAUF-ID"
 ```
 
 Open `review.html` beside the PNGs. Use a separate directory per run. Counts

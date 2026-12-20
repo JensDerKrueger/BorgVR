@@ -11,6 +11,8 @@ struct OpenDatasetView: View {
   @StateObject private var workflow = DatasetOpenWorkflow()
   @State private var showDeleteConfirmation = false
   @State private var pendingDeleteKey: String?
+  @ObservedObject private var history = DatasetOpenHistory.shared
+  @State private var recentOnly = false
   @AppStorage("datasetListSort") private var listSort: DatasetListSort = .description
   @AppStorage("datasetListAscending") private var listAscending = true
   @AppStorage("datasetListGrouping") private var listGrouping: DatasetListGrouping = .none
@@ -18,7 +20,7 @@ struct OpenDatasetView: View {
 
   private var metadataRequest: DatasetListMetadataRequest {
     DatasetListMetadataRequest(workflow.datasets,
-      enabled: !workflow.isLoading && (listSort != .description || listGrouping.needsMetadata),
+      enabled: !recentOnly && !workflow.isLoading && (listSort != .description || listGrouping.needsMetadata),
       timeout: appSettings.timeout) { entry in
         guard case let .remote(address, port, password) = entry.source else { return nil }
         return DatasetOrigin(address: address, port: port, password: password)
@@ -26,7 +28,12 @@ struct OpenDatasetView: View {
   }
 
   private var datasetSections: [DatasetListSection<AppModel.DatasetEntry>] {
-    DatasetListPresentation.sections(workflow.datasets, sort: listSort,
+    if recentOnly {
+      let entries = history.recent(workflow.datasets)
+      let title = entries.isEmpty ? String(localized: "No recent datasets available") : nil
+      return [DatasetListSection(id: "recent", title: title, entries: entries)]
+    }
+    return DatasetListPresentation.sections(workflow.datasets, sort: listSort,
       ascending: listAscending, grouping: listGrouping, metadata: remoteMetadata)
   }
 
@@ -69,7 +76,8 @@ struct OpenDatasetView: View {
         }
       }
       .safeAreaInset(edge: .top, spacing: 0) {
-        DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping)
+        DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping, recentOnly: $recentOnly)
+          .onChange(of: recentOnly) { _, _ in workflow.selectedDatasetKey = nil }
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(.bar)
           .overlay(alignment: .bottom) {
@@ -206,9 +214,12 @@ struct OpenDatasetView: View {
               .font(.caption)
               .foregroundStyle(.secondary)
               .lineLimit(2)
+            if recentOnly, let date = history.lastOpened(dataset.uniqueId) {
+              Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+            }
           }
           Spacer()
-          if let value = listSort.label(dataset.listMetadata ?? remoteMetadata[dataset.uniqueId]) {
+          if !recentOnly, let value = listSort.label(dataset.listMetadata ?? remoteMetadata[dataset.uniqueId]) {
             Text(verbatim: value).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
           }
           if isSelected(dataset) {

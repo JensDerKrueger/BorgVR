@@ -48,6 +48,8 @@ struct OpenDatasetView: View {
 
   @State private var datasets: [RuntimeAppModel.DatasetEntry] = []
   @State private var selectedDatasetKey: String?
+  @ObservedObject private var history = DatasetOpenHistory.shared
+  @State private var recentOnly = false
   @AppStorage("datasetListSort") private var listSort: DatasetListSort = .description
   @AppStorage("datasetListAscending") private var listAscending = true
   @AppStorage("datasetListGrouping") private var listGrouping: DatasetListGrouping = .none
@@ -55,7 +57,7 @@ struct OpenDatasetView: View {
 
   private var metadataRequest: DatasetListMetadataRequest {
     DatasetListMetadataRequest(datasets,
-      enabled: !isLoading && (listSort != .description || listGrouping.needsMetadata),
+      enabled: !recentOnly && !isLoading && (listSort != .description || listGrouping.needsMetadata),
       timeout: storedAppModel.timeout) { entry in
         guard case let .remote(address, port, password) = entry.source else { return nil }
         return DatasetOrigin(address: address, port: port, password: password)
@@ -89,7 +91,12 @@ struct OpenDatasetView: View {
   }
 
   private var datasetSections: [DatasetListSection<RuntimeAppModel.DatasetEntry>] {
-    DatasetListPresentation.sections(datasets, sort: listSort,
+    if recentOnly {
+      let entries = history.recent(datasets)
+      let title = entries.isEmpty ? String(localized: "No recent datasets available") : nil
+      return [DatasetListSection(id: "recent", title: title, entries: entries)]
+    }
+    return DatasetListPresentation.sections(datasets, sort: listSort,
       ascending: listAscending, grouping: listGrouping, metadata: remoteMetadata)
   }
 
@@ -102,7 +109,8 @@ struct OpenDatasetView: View {
           .bold()
           .padding(.top)
 
-        DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping)
+        DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping, recentOnly: $recentOnly)
+          .onChange(of: recentOnly) { _, _ in selectedDatasetKey = nil }
           .overlay(alignment: .bottom) {
             DatasetListMetadataProgress(request: metadataRequest, metadata: $remoteMetadata)
           }
@@ -384,9 +392,14 @@ struct OpenDatasetView: View {
   private func datasetRow(_ dataset: RuntimeAppModel.DatasetEntry, info: RuntimeAppModel.DatasetEntry) -> some View {
     HStack(spacing: 12) {
       Image(systemName: iconForDatasetType(type: dataset.source))
-      Text(datasetDescription(dataset))
-        .frame(maxWidth: .infinity, alignment: .leading)
-      if let value = listSort.label(dataset.listMetadata ?? remoteMetadata[dataset.uniqueId]) {
+      VStack(alignment: .leading) {
+        Text(datasetDescription(dataset))
+        if recentOnly, let date = history.lastOpened(dataset.uniqueId) {
+          Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if !recentOnly, let value = listSort.label(dataset.listMetadata ?? remoteMetadata[dataset.uniqueId]) {
         Text(verbatim: value).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
       }
       switch info.source {

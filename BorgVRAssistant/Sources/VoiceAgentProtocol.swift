@@ -564,6 +564,24 @@ public enum VoiceAgentPolicy {
     throw VoiceAgentError.protocolViolation
   }
 
+  // Only an actual state readback is comparable. Counts alone cannot prove that
+  // an annotation, curve, edit, or external file was left unchanged.
+  static func unchangedSnapshot(_ payload: [String: Any], tool: String, arguments: [String: Any],
+                                before: [String: Any]) -> Bool {
+    guard payload["changed"] == nil, payload["rendererReady"] != nil, payload["transform"] != nil,
+          payload["renderMode"] != nil, !datasetTransitions.contains(tool), !fileTools.contains(tool) else { return false }
+    if tool == "reset_state", ["all", "transfer_function"].contains(arguments["scope"] as? String ?? "all") {
+      return false
+    }
+    var previous = before
+    previous.removeValue(forKey: "app_phase")
+    previous.removeValue(forKey: "dataset_opening")
+    previous.removeValue(forKey: "completedFrame")
+    var current = compactResult(payload, tool: tool)
+    current.removeValue(forKey: "completedFrame")
+    return NSDictionary(dictionary: previous).isEqual(to: current)
+  }
+
   public static func compactResult(_ original: [String: Any], tool: String) -> [String: Any] {
     var value = original
     value.removeValue(forKey: "volumeEditing")

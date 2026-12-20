@@ -24,6 +24,7 @@ private struct Entry: DatasetListEntry {
 
 @main
 struct DatasetListPresentationTests {
+  @MainActor
   static func main() {
     let small = DatasetListMetadata(BORGVRMetaData(width: 100, height: 100, depth: 100,
       voxelSpacingX: 0.0001, voxelSpacingY: 0.0001, voxelSpacingZ: 0.0001))
@@ -37,6 +38,22 @@ struct DatasetListPresentationTests {
       Entry(listID: "large", description: "A", listSource: .builtIn, listMetadata: large),
       Entry(listID: "invalid", description: "D", listSource: .remote(address: "server", port: 5678), listMetadata: invalid)
     ]
+    let suite = "DatasetListTests-" + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let history = DatasetOpenHistory(defaults: defaults)
+    for i in 0..<101 { history.record("older-\(i)") }
+    precondition(history.openings.count == 100 && history.openings.last?.datasetID == "older-1")
+    let now = Date(timeIntervalSince1970: 1234567890)
+    history.record("small", at: now.addingTimeInterval(-86400))
+    history.record("large")
+    history.record("SMALL", at: now)
+    let restored = DatasetOpenHistory(defaults: defaults)
+    precondition(restored.openings == history.openings && restored.lastOpened("small") == now)
+    let remoteCopy = Entry(globalID: "small", listID: "copy", description: "B", listSource: .remote(address: "a", port: 1))
+    precondition(restored.recent([remoteCopy] + entries).map(\.listID) == ["small", "large"])
+    restored.clear()
+    precondition(DatasetOpenHistory(defaults: defaults).openings.isEmpty)
     func ids(_ sort: DatasetListSort, _ ascending: Bool) -> [String] {
       DatasetListPresentation.sections(entries, sort: sort, ascending: ascending, grouping: .none)
         .flatMap(\.entries).map(\.listID)

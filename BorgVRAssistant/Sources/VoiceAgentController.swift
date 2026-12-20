@@ -17,8 +17,8 @@ private final class DeferredModel: AssistantImageModel, AssistantOrientationMode
 
   init(_ make: @escaping () throws -> VoiceAgentModelClient) { self.make = make }
 
-  func observeOrientation(_ images: [(id: String, png: Data)], dataset: String?) async throws -> [String] {
-    try await client.get().observeOrientation(images, dataset: dataset)
+  func observeOrientation(_ images: [(id: String, png: Data)], dataset: String?, instructions: String?) async throws -> [String] {
+    try await client.get().observeOrientation(images, dataset: dataset, instructions: instructions)
   }
 
   func recognizeRender(_ png: Data, target: String?, instructions: String) async throws -> AssistantRenderObservation {
@@ -327,7 +327,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         let client = try self.settings.modelClient(for: script?.profile(nil))
         client.onRequest = { [weak communication = self.communication] phase, model, bytes, instructions, input in
           communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
-                                 context: input.context, images: input.images) ?? { _, _, _, _ in }
+                                 context: input.context, images: input.images) ?? { _, _, _, _, _ in }
         }
         guard let package = previous?.package ?? self.settings.knowledgeData else { throw AssistantRunFailure.knowledgeMissing }
         let assistant: BorgVRAssistantCore
@@ -490,7 +490,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         let client = try self.settings.modelClient(for: profile)
         client.onRequest = { [weak communication = self.communication] phase, model, bytes, instructions, input in
           communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
-            context: input.context, images: [], runID: run) ?? { _, _, _, _ in }
+            context: input.context, images: [], runID: run) ?? { _, _, _, _, _ in }
         }
         defer {
           if let updated = self.communication.runs.first(where: { $0.id == run }) { script?.refresh(updated) }
@@ -504,7 +504,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     }
   }
 
-  func execute(_ name: String, arguments: [String: Any], at version: AssistantEvidenceVersion) async throws -> [String: Any] {
+  func execute(_ name: String, arguments: [String: Any], at version: AssistantEvidenceVersion,
+               stateBefore: [String: Any]?) async throws -> [String: Any] {
     guard let bridge else { throw VoiceAgentError.commandFailed }
     let id = generation
     let scope = bridge.applicationDatasetContext
@@ -534,7 +535,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           "expected=\(VoiceAgentContext.diagnostic(scope)) actual=\(VoiceAgentContext.diagnostic(now))")
       }
     }
-    let result: [String: Any]
+    var result: [String: Any]
     if name == "open_dataset", let destination = arguments["id"] as? String {
       result = try await bridge.openDataset(id: destination, validateContext: validate, validateRequest: validateRequest)
     } else if name == VoiceAgentPolicy.commandHistoryTool {
@@ -584,6 +585,13 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
       }
     } else {
       result = try await bridge.executeTool(name: name, arguments: arguments, validateContext: validate)
+    }
+    // Classify once, before both the command history and graph consume the receipt.
+    if let stateBefore, version.opening == evidenceVersion.opening,
+       var payload = result["structuredContent"] as? [String: Any],
+       VoiceAgentPolicy.unchangedSnapshot(payload, tool: name, arguments: arguments, before: stateBefore) {
+      payload["changed"] = false
+      result["structuredContent"] = payload
     }
     if name != VoiceAgentPolicy.commandHistoryTool, result["isError"] as? Bool != true,
        let summary = result["structuredContent"] as? [String: Any], summary["not_applied"] as? Bool != true,

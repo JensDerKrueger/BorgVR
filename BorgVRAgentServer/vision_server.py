@@ -82,12 +82,27 @@ class Molmo:
     def __init__(self, revision):
         import torch
         from transformers import AutoModelForImageTextToText, AutoProcessor
+        self.revision = revision
+        self.trace = []
         self.prompt_tokens = self.completion_tokens = 0
         self.processor = AutoProcessor.from_pretrained(MOLMO, revision=revision)
         self.model = AutoModelForImageTextToText.from_pretrained(
             MOLMO, revision=revision, dtype=torch.bfloat16, device_map="cuda").eval()
 
-    def generate(self, images, prompt, limit):
+    def generate(self, images, prompt, limit, *, first_image=1):
+        # The request lock covers all generations, including single-image fallbacks.
+        call = {"prompt": prompt, "role": "user", "images": list(range(first_image, first_image + len(images))),
+                "max_new_tokens": limit, "do_sample": False, "status": "failed"}
+        self.trace.append(call)
+        start = time.perf_counter()
+        try:
+            result = self._generate(images, prompt, limit, call)
+            call["status"] = "completed"
+            return result
+        finally:
+            call["seconds"] = time.perf_counter() - start
+
+    def _generate(self, images, prompt, limit, call):
         import torch
         content = [{"type": "image", "image": rgb(image)} for image in images]
         content.append({"type": "text", "text": prompt})
@@ -101,10 +116,11 @@ class Molmo:
         ids = out.sequences[:, inputs.input_ids.shape[1]:]
         self.prompt_tokens += inputs.input_ids.shape[1]
         self.completion_tokens += ids.shape[1]
-        text = self.processor.decode(ids[0], skip_special_tokens=True).strip()
+        text = self.processor.decode(ids[0], skip_special_tokens=True)
+        call.update(response=text, prompt_tokens=inputs.input_ids.shape[1], completion_tokens=ids.shape[1])
         elements = self.processor.post_process_grounding(
             ids, out.grounding, inputs, target_sizes=[[(im.height, im.width) for im in images]])[0]
-        return text, elements
+        return text.strip(), elements
 
     def observe(self, images, system, fields, render):
         context = json.dumps(fields, ensure_ascii=False)
@@ -120,8 +136,9 @@ class Molmo:
             except (ValueError, KeyError, TypeError):
                 pass
             # Never shift image IDs after a missing or malformed entry.
-            return {"descriptions": [self.generate([image], f"Describe visible structures briefly. Context: {context}", 100)[0][:400]
-                                     for image in images]}
+            return {"descriptions": [self.generate([image], f"Describe visible structures briefly. Context: {context}",
+                                                     100, first_image=i)[0][:400]
+                                     for i, image in enumerate(images, start=1)]}
         if len(images) != 1:
             raise ValueError("Expected one current render")
         # Keep the first pass blind to both the catalog label and the requested target.
@@ -185,6 +202,7 @@ def completion(model, engine, request):
 def serve():
     import uvicorn
     from fastapi import FastAPI, Header, HTTPException, Depends
+    from fastapi.responses import JSONResponse
 
     model = os.environ["BORGVR_MODEL"]
     key = Path("/run/secrets/vllm_token").read_text().strip()
@@ -221,16 +239,19 @@ def serve():
             # One request may run several generations. Count them under the same engine lock.
             if isinstance(engine, Molmo):
                 engine.prompt_tokens = engine.completion_tokens = 0
+                extra["borgvr_trace"] = {"revision": engine.revision, "calls": engine.trace}
             result = completion(model, engine, body)
             if isinstance(engine, Molmo):
                 extra["usage"] = {"prompt_tokens": engine.prompt_tokens,
                                   "completion_tokens": engine.completion_tokens,
                                   "total_tokens": engine.prompt_tokens + engine.completion_tokens}
         except (ValueError, TypeError, KeyError, IndexError, OSError):
-            raise HTTPException(400, "Invalid visual request") from None
+            return JSONResponse({"detail": "Invalid visual request", **extra}, status_code=400)
         except Exception:
-            raise HTTPException(500, "Visual inference failed") from None
+            return JSONResponse({"detail": "Visual inference failed", **extra}, status_code=500)
         finally:
+            if isinstance(engine, Molmo):
+                engine.trace = []
             lock.release()
         return {**extra, "id": "chatcmpl-" + uuid.uuid4().hex, "object": "chat.completion",
                 "created": int(time.time()), "model": model, "choices": [{"index": 0, "finish_reason": "stop",
