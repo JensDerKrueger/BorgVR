@@ -539,6 +539,13 @@
 			);
 			target = 5655824A2D4E5D6F008E7CE6 /* macOSServer */;
 		};
+		57A620261216000000000002 /* Exceptions for "AppSupport/GSC" folder in "BorgVRAssistant" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				GSCAssistantCommands.swift,
+			);
+			target = 57A351710000000000000001 /* BorgVRAssistant */;
+		};
 		57AF10000000000000000010 /* Exceptions for "macOSServer" folder in "macOSServer" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -654,6 +661,9 @@
 		};
 		57A620261216000000000001 /* AppSupport/GSC */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				57A620261216000000000002 /* Exceptions for "AppSupport/GSC" folder in "BorgVRAssistant" target */,
+			);
 			path = AppSupport/GSC;
 			sourceTree = SOURCE_ROOT;
 		};

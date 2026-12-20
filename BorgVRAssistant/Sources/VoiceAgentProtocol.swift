@@ -221,8 +221,32 @@ public enum VoiceAgentPolicy {
           }) else { return nil }
     return name + "." + suffix
   }
-  static let screenshotTransforms: Set<String> = ["focus_at", "rotate_around_point"]
-  static let imageTools = screenshotTransforms.union(["capture_screenshot", "pick_screenshot_positions"])
+  static let positionTools: Set<String> = ["focus_at", "rotate_around_point", "pick_screenshot_positions"]
+  static let imageTools = positionTools.union(["capture_screenshot"])
+
+  // The graph and MCP keep their native schemas. A model only addresses the current image.
+  static func modelDefinition(_ original: [String: Any]) -> [String: Any] {
+    guard let name = original["name"] as? String, imageTools.contains(name) else { return original }
+    var tool = original
+    if positionTools.contains(name), var schema = original["inputSchema"] as? [String: Any],
+       var properties = schema["properties"] as? [String: Any] {
+      properties.removeValue(forKey: "screenshot_id")
+      schema["properties"] = properties
+      schema["required"] = (schema["required"] as? [String])?.filter { $0 != "screenshot_id" }
+      tool["inputSchema"] = schema
+    }
+    switch name {
+      case "focus_at":
+        tool["description"] = "Center a pixel of the current render using nearby depth if needed. Normalized x,y from top left. Relative zoom defaults to 2; 1 centers only. Keeps rotation."
+      case "pick_screenshot_positions":
+        tool["description"] = "Read visible volume positions in the current render. Normalized x,y from top left. Returns dataset XYZ or null per point in order. If unavailable, capture a new image."
+      case "capture_screenshot":
+        tool["description"] = "Wait for paging and capture the current render, refreshing pixel positions. max_width limits PNG width; include_alpha defaults to true."
+      default: break
+    }
+    return tool
+  }
+
   static let allowed: Set<String> = [
     "search_datasets", "open_dataset", "close_dataset", "get_command_history",
     "get_application_state", "get_transfer_function", "get_background", "set_render_mode",
@@ -501,10 +525,20 @@ public enum VoiceAgentPolicy {
   public static let histogramOverviewBins = 16
   public static let pagedReads = ["get_histogram_1d": "counts", "get_histogram_2d": "counts",
                            "get_transfer_function_2d": "primitives"]
+  static func pageField(for tool: String) -> String? {
+    switch tool {
+    case "search_datasets": "matches"
+    case "list_objects": "objects"
+    case "list_measurements": "measurements"
+    default: pagedReads[tool]
+    }
+  }
   // Use the same budget when constructing a page and when embedding it in the next decision.
   public static func observationBytes(for tool: String) -> Int {
     switch tool {
     case "search_datasets": 24 * 1024
+    case "list_objects", "list_measurements": 8 * 1024
+    case commandHistoryTool: 16 * 1024
     case "get_transfer_function_2d": 16 * 1024 // A primitive can include 256 RGBA8 rows and polygon vertices.
     case "get_histogram_1d", "get_histogram_2d": 8 * 1024
     default: 3800
@@ -698,8 +732,8 @@ struct VoiceAgentCommandHistory<Scope: Equatable & Codable>: Codable {
   mutating func append(scope: Scope, tool: String, arguments: [String: Any], result: [String: Any]) {
     guard tool != VoiceAgentPolicy.commandHistoryTool, result["not_applied"] as? Bool != true,
           result["ok"] as? Bool != false, result["changed"] as? Bool != false, result["error"] == nil,
-          let inputs = try? JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys]),
-          let output = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
+          let inputs = try? JSONSerialization.data(withJSONObject: arguments.filter { $0.key != "screenshot_id" }, options: [.sortedKeys]),
+          let output = try? JSONSerialization.data(withJSONObject: result.filter { $0.key != "screenshotId" }, options: [.sortedKeys]),
           inputs.count <= VoiceAgentPolicy.maximumResultBytes, output.count <= VoiceAgentPolicy.maximumResultBytes
     else { return }
     let read = VoiceAgentPolicy.reads.contains(tool)

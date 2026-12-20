@@ -1,6 +1,126 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Dataset knowledge": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Datensatzwissen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Connaissances du jeu de données" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Conocimiento del conjunto de datos" } }
+      }
+    },
+    "Knowledge changed. Copy your draft before reloading.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Das Wissen wurde geändert. Kopiere deinen Entwurf vor dem Neuladen." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Les connaissances ont changé. Copiez votre brouillon avant de recharger." } },
+        "es": { "stringUnit": { "state": "translated", "value": "El conocimiento ha cambiado. Copia tu borrador antes de volver a cargarlo." } }
+      }
+    },
+    "Reload knowledge": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Wissen neu laden" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Recharger les connaissances" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Recargar conocimiento" } }
+      }
+    },
+    "No saved knowledge": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Kein Wissen gespeichert" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Aucune connaissance enregistrée" } },
+        "es": { "stringUnit": { "state": "translated", "value": "No hay conocimiento guardado" } }
+      }
+    },
+    "Off": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Aus" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Désactivé" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Desactivado" } }
+      }
+    },
+    "Read only": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Nur lesen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Lecture seule" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Solo lectura" } }
+      }
+    },
+    "Read and learn": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Lesen und lernen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Lire et apprendre" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Leer y aprender" } }
+      }
+    },
+    "Knowledge model": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Modell für Wissenspflege" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Modèle de gestion des connaissances" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Modelo de gestión del conocimiento" } }
+      }
+    },
+    "Updating knowledge…": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Wissen wird aktualisiert…" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Mise à jour des connaissances…" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Actualizando conocimiento…" } }
+      }
+    },
+    "Previous versions": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Frühere Fassungen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Versions précédentes" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Versiones anteriores" } }
+      }
+    },
+    "Remove saved settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Gespeicherte Einstellungen entfernen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Supprimer les réglages enregistrés" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Eliminar los ajustes guardados" } }
+      }
+    },
+    "Save knowledge": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Wissen speichern" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Enregistrer les connaissances" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Guardar conocimiento" } }
+      }
+    },
+    "The selected models receive notes or relevant preview descriptions. Knowledge updates only rewrite notes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Die ausgewählten Modelle erhalten Notizen oder passende Vorschaubeschreibungen. Bei der Wissenspflege werden nur die Notizen umgeschrieben." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Les modèles sélectionnés reçoivent des notes ou des descriptions pertinentes des aperçus. Seules les notes sont réécrites lors des mises à jour." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Los modelos seleccionados reciben notas o descripciones relevantes de vistas previas. Al actualizar los conocimientos solo se reescriben las notas." } }
+      }
+    },
+    "Clear dataset knowledge": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Datensatzwissen löschen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Effacer les connaissances du jeu de données" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Borrar el conocimiento del conjunto de datos" } }
+      }
+    },
+    "Clear knowledge for all datasets": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Wissen zu allen Datensätzen löschen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Effacer les connaissances de tous les jeux de données" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Borrar el conocimiento de todos los conjuntos de datos" } }
+      }
+    },
     "Orientation model": {
       "extractionState": "manual",
       "localizations": {

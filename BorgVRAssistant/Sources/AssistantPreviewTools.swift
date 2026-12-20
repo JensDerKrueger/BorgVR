@@ -4,13 +4,63 @@ import Foundation
 struct AssistantPreviewDescription {
   let id: String
   let description: String
+  var historical = false
+}
+
+// Archive only the caption and the setting that actually produced the frame.
+// Neither the transient handle nor the picture belongs to dataset knowledge.
+struct AssistantPreviewRecord: Codable, Equatable {
+  let description: String
+  let mode: String
+  var channel: Int?
+  var shape: String?
+  var palette: String?
+  var start: Double?
+  var end: Double?
+  var isovalue: Float?
+
+  init?(_ candidate: AssistantPreviewTools.Candidate, description: String) {
+    guard let mode = candidate.mode else { return nil }
+    self.mode = mode.rawValue
+    self.description = description.split(whereSeparator: \.isNewline).joined(separator: " ")
+    switch candidate.setting {
+      case .transfer(let channel, let ramp, let palette):
+        self.channel = channel
+        self.shape = ramp.shape.rawValue
+        self.palette = palette
+        start = ramp.low
+        end = ramp.high
+      case .isovalue(let value): isovalue = value
+    }
+  }
+
+  var line: String {
+    if let isovalue { return "ISO \(isovalue); \(description)" }
+    guard let channel, let shape, let palette, let start, let end else { return description }
+    let light = mode == VoiceAgentFeatures.Mode.lit.rawValue ? "lit" : "unlit"
+    return "\(shape) \(palette) ch\(channel) \(Float(start)) to \(Float(end)); \(light); \(description)"
+  }
+
+  func candidate(id: String, channel requested: Int, modes: Set<VoiceAgentFeatures.Mode>,
+                 usesIsovalue: Bool) -> AssistantPreviewTools.Candidate? {
+    guard let mode = VoiceAgentFeatures.Mode(rawValue: mode), modes.contains(mode) else { return nil }
+    let setting: AssistantPreviewTools.Setting
+    if usesIsovalue {
+      guard mode == .iso, let isovalue, (0...1).contains(isovalue) else { return nil }
+      setting = .isovalue(isovalue)
+    } else {
+      guard mode == .lit || mode == .unlit, channel == requested, let palette,
+            let shape = shape.flatMap(GSCRamp.Shape.init(rawValue:)), let start, let end,
+            let ramp = GSCRamp(shape, low: start, high: end) else { return nil }
+      setting = .transfer(channel: requested, ramp: ramp, palette: palette)
+    }
+    return .init(id: id, setting: setting, png: nil, mode: mode)
+  }
 }
 
 struct AssistantPreviewDescriptionContext {
-  let dataset: [String: Any]
   let previewCount: Int
   let firstPreviewIndex: Int
-  let previousDescription: String?
   let instructions: String
   var target: String? = nil
 }
@@ -175,7 +225,7 @@ final class AssistantPreviewTools {
   struct Candidate {
     let id: String
     let setting: Setting
-    let png: Data
+    let png: Data?
     let mode: VoiceAgentFeatures.Mode?
   }
 
@@ -191,7 +241,7 @@ final class AssistantPreviewTools {
     previewVersion = version
     deliveredPreviews.removeAll()
     descriptions.removeAll()
-    return direct ? items.prefix(Self.previewPageSize).map { ($0.id, $0.png) } : []
+    return direct ? items.prefix(Self.previewPageSize).compactMap { item in item.png.map { (item.id, $0) } } : []
   }
 
   func described(_ inspected: [AssistantPreviewDescription]) {
@@ -244,7 +294,7 @@ final class AssistantPreviewTools {
 
   private func remainingPreviews(at version: AssistantEvidenceVersion, excluding attached: Set<String> = []) -> [String] {
     guard previewVersion == version else { return [] }
-    return candidates.map(\.id).filter { !deliveredPreviews.contains($0) && !attached.contains($0) }
+    return candidates.filter { $0.png != nil && !deliveredPreviews.contains($0.id) && !attached.contains($0.id) }.map(\.id)
   }
 
   // Only for inspect.previews; the script sets the batch size for describe.
@@ -268,10 +318,10 @@ final class AssistantPreviewTools {
         "expected=\(previewVersion?.diagnostic ?? "none") actual=\(version.diagnostic)", since: previewVersion?.revision)
     }
     return try ids.map { id in
-      guard let candidate = candidates.first(where: { $0.id == id }) else {
+      guard let png = candidates.first(where: { $0.id == id })?.png else {
         throw VoiceAgentError.contextMismatch("preview.candidate", "requested preview missing; available=\(candidates.count)")
       }
-      return (id, candidate.png)
+      return (id, png)
     }
   }
 
@@ -287,9 +337,22 @@ final class AssistantPreviewTools {
     let mode: VoiceAgentFeatures.Mode?
     let commandArguments: [String: Any]
     let operation: String
-    var receiptOperation: String { colored ? AssistantKnowledge.coloredPreviewTool : operation }
+    var saved = false
+    var historical = false
+    var receiptOperation: String {
+      if saved { return AssistantFact.applyTF }
+      return colored ? AssistantKnowledge.coloredPreviewTool : operation
+    }
 
     func receipt(unchanged: Bool) -> String {
+      if historical {
+        return (unchanged ? "The historical settings were already active." : "Applied historical settings.") +
+          " Verify the live render. The stored description is not current evidence."
+      }
+      if saved {
+        return (unchanged ? "The saved RGBA curve was already active." : "Applied the saved RGBA curve.") +
+          " Camera and clipping were not restored. Verify the current image."
+      }
       if operation == "set_iso_value" {
         return unchanged ? "The selected isovalue for \(id) was already active." :
           "Applied the isovalue from \(id). The render mode is still ISO. Judge the result from the live render."
@@ -317,7 +380,7 @@ final class AssistantPreviewTools {
         throw AssistantCommandRejection(detail: "This preview requires isovalue mode and cannot be tinted.")
       }
       return Write(id: id, modelArguments: arguments, colored: false, mode: .iso,
-                   commandArguments: ["value": value], operation: "set_iso_value")
+                   commandArguments: ["value": value], operation: "set_iso_value", historical: candidate.png == nil)
     case .transfer(let channel, let ramp, let palette):
       return try await transferWrite(candidate, channel: channel, ramp: ramp, palette: palette, colored: colored,
                                      arguments: arguments, at: version, workspace: workspace)
@@ -340,7 +403,8 @@ final class AssistantPreviewTools {
     let samples = ramp.samples(count: count, rainbow: palette == "rainbow", tint: tint)
       .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }
     return Write(id: candidate.id, modelArguments: arguments, colored: colored, mode: candidate.mode,
-                 commandArguments: ["channel": channel, "samples": samples], operation: "set_transfer_function")
+                 commandArguments: ["channel": channel, "samples": samples], operation: "set_transfer_function",
+                 historical: candidate.png == nil)
   }
 
   static func addContext(to context: inout [String: Any], match matchingPreview: Match?, verifiesVisually: Bool) {

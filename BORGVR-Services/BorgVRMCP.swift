@@ -355,10 +355,10 @@ enum BorgVRMCPDatasetCatalog {
     }
 
     try budget.check()
-    let sorted = records.values.sorted {
-      $0.catalogEntry.description.localizedCaseInsensitiveCompare(
-        $1.catalogEntry.description
-      ) == .orderedAscending
+    let sorted = records.values.sorted { lhs, rhs in
+      let a = lhs.catalogEntry, b = rhs.catalogEntry
+      let order = a.description.localizedCaseInsensitiveCompare(b.description)
+      return order == .orderedSame ? a.id < b.id : order == .orderedAscending
     }
     try budget.check()
     return sorted

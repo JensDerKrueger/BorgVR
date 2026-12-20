@@ -319,7 +319,7 @@ struct KnowledgeGraphView: View {
     let current = activity?.location.last == node.id
     let focused = selected == node.id
     let border: Color = current ? .teal : focused ? .accentColor : active ? .teal : .secondary.opacity(0.33)
-    let icon = Image(systemName: current ? "record.circle.fill" : node.kind.icon)
+    let icon = Image(systemName: current ? "record.circle.fill" : node.runOnSelection ? NodeKind.automatic.icon : node.kind.icon)
       .foregroundStyle(active ? Color.teal : node.kind.tint)
     return Button { select(node.id) } label: {
       Group {
@@ -336,7 +336,7 @@ struct KnowledgeGraphView: View {
             VStack(alignment: .leading, spacing: 4) {
               Text(verbatim: title(for: node)).font(.callout.weight(.semibold))
                 .lineLimit(1).minimumScaleFactor(0.84)
-              Text(verbatim: node.onRender ? ke("On new render") :
+              Text(verbatim: node.runOnSelection ? ke("Run on selection") : node.isGoalAssessment ? ke("Goal check") : node.onRender ? ke("On new render") :
                 (node.kind.isMethod || node.kind == .automatic || node.description.isEmpty ? node.kind.title : node.description))
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }

@@ -10,6 +10,26 @@ import UIKit
 /// Transient, per-session diagnostics. No transport headers or persistent storage.
 @MainActor
 public final class KnowledgeCommunication: ObservableObject {
+  public struct Tokens: Sendable {
+    public let estimate: Int
+    public let limit: Int
+    public let fallback: Bool
+    public let reserved: Int
+    public var input: Int?
+    public var output: Int?
+
+    public init(estimate: Int, limit: Int, fallback: Bool, reserved: Int) {
+      self.estimate = estimate
+      self.limit = limit
+      self.fallback = fallback
+      self.reserved = reserved
+    }
+
+    var counts: String {
+      "↑ \(input.map(String.init) ?? "≈\(estimate)")  ↓ \(output.map(String.init) ?? "?")"
+    }
+  }
+
   struct Entry: Identifiable {
     let id = UUID()
     let started = ContinuousClock.now
@@ -18,6 +38,7 @@ public final class KnowledgeCommunication: ObservableObject {
     var model: String?
     var sent = 0
     var received = 0
+    var tokens: Tokens?
     var instructions = ""
     var request = ""
     var images: [(id: String, png: Data)] = []
@@ -37,6 +58,9 @@ public final class KnowledgeCommunication: ObservableObject {
     var duration: Duration?
     var modelTime: Duration = .zero
     var calls = 0
+    var measuredCalls = 0
+    var inputTokens = 0
+    var outputTokens = 0
     var entries: [Entry] = []
     var omitted = 0
   }
@@ -102,13 +126,20 @@ public final class KnowledgeCommunication: ObservableObject {
   }
 
   public func request(phase: String, model: String, sent: Int, instructions: String, context: String,
-                      images: [(id: String, png: Data)]) -> (String, Int, Bool) -> Void {
-    endOperation()
+                      images: [(id: String, png: Data)], runID: UUID? = nil) -> (String, Int, Bool, Tokens?) -> Void {
+    if runID == nil { endOperation() }
     let entry = Entry(title: phase, model: model, sent: sent, instructions: instructions, request: context, images: images)
     let id = entry.id
-    append(entry)
-    return { [weak self] response, bytes, failed in
-      self?.complete(id, response: response, received: bytes, failed: failed)
+    if let runID {
+      // Deferred work belongs to the originating run, not the current chat.
+      guard let index = runs.firstIndex(where: { $0.id == runID }) else { return { _, _, _, _ in } }
+      retainedBytes += entry.bytes
+      runs[index].calls += 1
+      runs[index].entries.append(entry)
+      trim()
+    } else { append(entry) }
+    return { [weak self] response, bytes, failed, tokens in
+      self?.complete(id, response: response, received: bytes, failed: failed, runID: runID, tokens: tokens)
     }
   }
 
@@ -120,18 +151,25 @@ public final class KnowledgeCommunication: ObservableObject {
     trim()
   }
 
-  private func complete(_ id: UUID, response: String, received: Int, failed: Bool) {
-    guard let run = runs.last, run.duration == nil, let index = run.entries.lastIndex(where: { $0.id == id }),
-          run.entries[index].duration == nil else { return }
-    var entry = run.entries[index]
+  private func complete(_ id: UUID, response: String, received: Int, failed: Bool, runID: UUID? = nil, tokens: Tokens? = nil) {
+    guard let i = runs.lastIndex(where: { runID == nil ? $0.id == runs.last?.id && $0.duration == nil : $0.id == runID }),
+          let index = runs[i].entries.lastIndex(where: { $0.id == id }),
+          runs[i].entries[index].duration == nil else { return }
+    var entry = runs[i].entries[index]
     let duration = entry.started.duration(to: .now)
     entry.duration = duration
     entry.response = response
     entry.received = received
+    entry.tokens = tokens
+    if let input = tokens?.input, let output = tokens?.output {
+      runs[i].inputTokens += input
+      runs[i].outputTokens += output
+      runs[i].measuredCalls += 1
+    }
     entry.failed = failed
     retainedBytes += response.utf8.count
-    runs[runs.count - 1].entries[index] = entry
-    if entry.model != nil { runs[runs.count - 1].modelTime += duration }
+    runs[i].entries[index] = entry
+    if entry.model != nil && runID == nil { runs[i].modelTime += duration }
     trim()
   }
 
@@ -211,11 +249,17 @@ struct KnowledgeCommunicationPanel: View {
                   Text(ke("Older entries omitted")).foregroundStyle(.secondary).padding(8)
                 }
               } header: {
-                HStack {
-                  Text(verbatim: run.prompt).lineLimit(1).fontWeight(.medium)
-                  Spacer()
-                  if run.id != log.runs.last?.id { summary(run) }
-                  exportActions(run)
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack {
+                    Text(verbatim: run.prompt).lineLimit(1).fontWeight(.medium)
+                    Spacer()
+                    if run.id != log.runs.last?.id { summary(run) }
+                    exportActions(run)
+                  }
+                  if run.measuredCalls > 0 {
+                    Text(verbatim: "Tokens  ↑ \(run.inputTokens)  ↓ \(run.outputTokens)  ·  Σ \(run.inputTokens + run.outputTokens)  (\(run.measuredCalls)/\(run.calls) LLM)")
+                      .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                  }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(.regularMaterial)
@@ -308,6 +352,13 @@ struct KnowledgeCommunicationPanel: View {
         Text(verbatim: String(entry.response.prefix(180))).foregroundStyle(.secondary).lineLimit(1)
           .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(-1)
         if !entry.images.isEmpty { Label(String(entry.images.count), systemImage: "photo").font(.caption) }
+        if let tokens = entry.tokens {
+          ViewThatFits(in: .horizontal) {
+            Text(verbatim: "Tokens " + tokens.counts)
+            Text(verbatim: tokens.counts)
+            EmptyView()
+          }.font(.caption).foregroundStyle(.secondary)
+        }
         if let duration = entry.duration {
           if duration > .zero { Text(verbatim: seconds(duration)) }
         } else {
@@ -336,6 +387,10 @@ private struct CommunicationDetail: View {
             Text(verbatim: entry.title).font(.headline)
             if let model = entry.model {
               Text(verbatim: "\(model)   ↑ \(entry.sent) B   ↓ \(entry.received) B").foregroundStyle(.secondary)
+            }
+            if let tokens = entry.tokens {
+              Text(verbatim: "Tokens  \(tokens.counts)  ·  \(ke("Context budget")) \(tokens.fallback ? "≈" : "")\(tokens.limit)  ·  \(ke("Response reserve")) \(tokens.reserved)")
+                .monospacedDigit()
             }
             if let elapsed = entry.duration, elapsed > .zero { Text(verbatim: seconds(elapsed)) }
             if entry.duration == nil {

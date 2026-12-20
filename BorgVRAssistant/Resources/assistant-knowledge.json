@@ -6,6 +6,10 @@
       "text": "Use confirmed state or fresh observations to resolve an open question. Distinguish the requested visual effect from the command that produces it. If a concrete command is already specified, no unnecessary visual investigation is needed."
     },
     {
+      "id": "catalog.equivalent", "operations": ["open_dataset"],
+      "text": "When opening a dataset, treat content-equivalent variants that differ only in storage layout (e.g. brick size or level count) as one clear match. Respect explicit preferences; otherwise pick one matching ID and open it without another search or question. Identical titles alone do not establish equivalence."
+    },
+    {
       "id": "choose.current_dataset", "navigation": true, "operations": ["open_dataset"],
       "text": "A dataset is already open. For a request about a structure, work in this volume first. A structure name is not a request to find a different dataset. Choose the catalog only for an explicit dataset lookup or switch, or when evidence establishes that this volume is unsuitable. A structure hidden in one view is not evidence that it is absent."
     },
@@ -23,7 +27,7 @@
     },
     {
       "id": "view.focus", "operations": ["focus_at"],
-      "text": "Use focus_at on the visible target when needed. If only its region is identifiable, zoom into that region once (zoom 2) and reassess the automatic recognition of the new image. For region_xy in the latest description, divide both coordinates by 1000 for focus_at. A region is not a confirmed target."
+      "text": "Judge extent only in the latest image. A global target already fills or spans the image: do not automatically zoom again. A local target may benefit from framing. Hidden means not visible here, not absent from the dataset. Expose occluded structures first. If only a small surrounding region is identifiable, zoom there once and recheck. For region_xy divide by 1000. A region is not a confirmed target."
     },
     {
       "id": "view.roll", "operations": ["rotate_around_point"],
@@ -40,6 +44,22 @@
     {
       "id": "view.clipping", "operations": ["set_clipping"],
       "text": "Clipping retains the volume between minimum and maximum in dataset [X,Y,Z]. To see inside from the current view, remove the near side, not the back. Unless the user specifies otherwise, use front_cut.midpoint_example as the starting set_clipping arguments. Adjust only the component named by front_cut.move for depth. Follow front_cut.far_side in the same call: a cut on the far side opens the back and cannot expose the interior by moving deeper. Preserve unrelated bounds. If the user needs to keep a back-facing cut, navigate to turn the opening toward the viewer (180 degrees around a screen-horizontal or vertical axis if directly opposite), if allowed. If the side is unknown, establish orientation first. Stop when the requested structure or section is visible."
+    },
+    {
+      "id": "choose.tf_edit", "navigation": true, "operations": ["set_transfer_function_component", "set_transfer_function_2d"],
+      "text": "Choose the requested TF dimension, otherwise the active one. A color name or tint is RGB only. Transparency or opacity is alpha only. Select both only when explicitly requested. Preserving a component is not a request to edit it."
+    },
+    {
+      "id": "edit.rgb", "operations": ["set_transfer_function_component"],
+      "text": "Write only the requested RGB components (0, 1, 2). Never write component 3, not even a default ramp. Ask if the color is missing. Once all requested channels are applied or already correct, finish. Check the receipts before claiming alpha was preserved."
+    },
+    {
+      "id": "edit.alpha", "operations": ["set_transfer_function_component"],
+      "text": "Write only component 3 (alpha). Higher alpha means more opaque. For a relative change, read the current curve first and preserve unrelated ranges. Leave RGB untouched. Finish when the requested opacity change is confirmed."
+    },
+    {
+      "id": "edit.primitives", "operations": ["set_transfer_function_2d"],
+      "text": "Read all pages of current 2D primitives before a partial edit. Submit the full list, preserving IDs, geometry, unrelated primitives and every unrequested RGBA component."
     },
     {
       "id": "view.transfer", "operations": ["set_transfer_function_component", "set_transfer_function_2d"],
@@ -59,7 +79,7 @@
     },
     {
       "id": "choose.iso_first", "navigation": true, "operations": ["inspect.iso_surfaces"],
-      "text": "ISO is active. For a visibility request by material or structure, start with the intensity sweep unless a spatial cut is requested or intensity separation has already failed. Keep ISO if a preview works. Do not change modes speculatively."
+      "text": "ISO is active. For a visibility request by material or structure, try a matching prior ISO value from dataset_knowledge if available. Otherwise start with the intensity sweep unless a spatial cut is requested or intensity separation has already failed. Keep ISO if a preview works."
     },
     {
       "id": "choose.tf", "navigation": true, "operations": ["set_transfer_function_component", "inspect.intensity_bands"],
@@ -71,7 +91,7 @@
     },
     {
       "id": "view.sweep", "navigation": true, "operations": ["inspect.intensity_bands"],
-      "text": "To reveal a structure or improve 1D visibility, start with the intensity sweep from an overview. Derive parameters from its previews instead of guessing. If already swept for this goal, use the results. Edit components directly only if no preview fits or the user specifies the edit."
+      "text": "Restore a verified matching curve if suitable. Otherwise choose the intensity workflow: it tries recorded settings first, then gathers fresh previews if needed. Verify the live result. Adjust components here only if no preview fits the visibility goal."
     },
     {
       "id": "view.iso", "operations": ["set_iso_value"],
@@ -91,7 +111,7 @@
     },
     {
       "id": "intensity.component", "operations": ["inspect.intensity_bands", "inspect.previews", "get_transfer_function", "set_transfer_function_component", "apply_colored_preview", "apply_preview"],
-      "text": "If a sweep preview shows the requested structure, use it with the requested color or white. Without a specific target, choose the most informative preview. Honor explicit requests for partial edits or unchanged copies."
+      "text": "If a sweep preview shows the requested structure, use it with the requested color or white. Without a specific target, choose the most informative preview. For a color-only or opacity-only edit, navigate to the corresponding direct TF edit instead."
     },
     {
       "id": "intensity.distribution", "operations": ["get_histogram_1d"],
@@ -99,7 +119,7 @@
     },
     {
       "id": "intensity.distribution_2d", "operations": ["get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d"],
-      "text": "To separate structures with similar values but different boundary strength use the 2D histogram: X is normalized scalar value, Y is normalized gradient magnitude. Start coarse and refine if needed. These are voxel counts over the whole active volume, not visible pixels or structure labels. Missing data is not zero. For a partial 2D change read all primitive pages, preserve unrelated shapes and IDs and submit the full list. Editing the 2D TF does not change the render mode. Verify the result in an available 2D mode."
+      "text": "To separate structures with similar values but different boundary strength use the 2D histogram: X is normalized scalar value, Y is normalized gradient magnitude. Start coarse and refine if needed. These are voxel counts over the whole active volume, not visible pixels or structure labels. Missing data is not zero. Editing the 2D TF does not change the render mode. Verify the result in an available 2D mode."
     },
     {
       "id": "geometry.pose", "operations": ["rotate_view", "set_transform"],
@@ -130,12 +150,14 @@
       {"id": "no_dataset", "kind": "noDataset", "description": "No dataset is open. Find or import a dataset when the task needs one.",
        "children": ["import", "catalog", "information"]},
       {"id": "dataset_open", "kind": "datasetOpen", "description": "A dataset is open. Use the current dataset unless the user wants a different one.",
-       "children": ["visibility", "orientation", "catalog", "close", "information", "annotations", "files", "display"],
-       "ruleIDs": ["choose.current_dataset", "view.visibility", "view.focus", "view.editing"]},
+       "learnFacts": true,
+       "children": ["visibility", "transfer.edit", "orientation", "catalog", "close", "information", "annotations", "files", "display"],
+       "ruleIDs": ["choose.current_dataset", "view.focus", "view.editing"]},
       {"id": "import", "kind": "goal", "description": "Import or combine volumes from local files, check progress or cancel an import.", "children": ["import.convert"]},
       {"id": "import.convert", "kind": "method", "capability": "Import or combine local volume files", "description": "Import or combine user-selected volumes or cancel an import.", "operations": ["import_volume", "fuse_volumes", "cancel_import"], "children": ["import.status"]},
       {"id": "import.status", "kind": "observe", "capability": "Check import progress", "description": "Check the progress of a volume import.", "operations": ["get_import_status"]},
       {"id": "information", "kind": "goal", "description": "Describe what is already visible or answer questions about the app, dataset or conversation without changing the view. Questions about viewing direction belong to the orientation branch.",
+       "readFacts": true,
        "children": ["information.read", "information.visual"]},
       {"id": "information.visual", "kind": "method", "onRender": true, "description": "Inspect the current image without changing the view.", "children": ["information.describe"]},
       {"id": "information.describe", "kind": "automatic", "operations": ["inspect.render"],
@@ -146,7 +168,7 @@
        "operations": ["get_application_state", "get_command_history"]},
       {"id": "information.image", "kind": "observe", "capability": "Observe a rendering or locate points in it", "description": "Wait for rendering, observe the image or pick positions in it.",
        "operations": ["wait_until_rendered", "capture_screenshot", "pick_screenshot_positions"], "ruleIDs": ["geometry.position"]},
-      {"id": "annotations", "kind": "goal", "description": "Inspect, place, resize, move or remove markers and measurements.", "children": ["annotations.sphere", "annotations.edit", "annotations.visual"]},
+      {"id": "annotations", "kind": "goal", "description": "Inspect, place, resize, move or remove markers and measurements.", "readFacts": true, "children": ["annotations.sphere", "annotations.edit", "annotations.visual"]},
       {"id": "annotations.visual", "kind": "method", "onRender": true, "description": "Locate annotation targets in the current image.", "children": ["annotations.locate", "annotations.pick"]},
       {"id": "annotations.locate", "kind": "automatic", "operations": ["inspect.render"],
        "description": "Briefly describe what is visible, including colors and where they appear. Identify the target structure if visible and locate a point inside it.",
@@ -186,27 +208,48 @@
        "children": ["catalog.search", "catalog.open"]},
       {"id": "catalog.search", "kind": "automatic", "capability": "List datasets and short descriptions", "description": "Load the dataset catalog with IDs and short descriptions.",
        "operations": ["search_datasets"]},
-      {"id": "catalog.open", "kind": "apply", "capability": "Choose a match or ask for clarification", "description": "Match the request by meaning against the returned descriptions. Read more pages or candidate metadata only if needed. For a lookup only, report the matches. To open or show a dataset, use the exact returned id of a clear match. If several fit and the user wants a specific one, ask by description, never by ID. If none fit, say so.",
-       "selection": "matches.id", "operations": ["open_dataset"]},
+      {"id": "catalog.open", "kind": "apply", "capability": "Select a catalog ID and open the requested dataset or report matches", "description": "The catalog search is complete. Match the request to the returned descriptions by meaning. For an open or show request with a clear match, call open_dataset now with arguments.id copied exactly from that row in result.matches. Do not search again or navigate for a known match. For a lookup only, report the matches without opening anything. Request another page or candidate metadata only to resolve missing information. If the choice remains ambiguous, ask by description, never by ID. If nothing matches, say so.",
+       "selection": "matches.id", "operations": ["open_dataset"], "ruleIDs": ["catalog.equivalent"]},
       {"id": "close", "kind": "goal", "description": "Return to the main menu.", "children": ["close.dataset"]},
       {"id": "close.dataset", "kind": "method", "capability": "Close the current dataset", "description": "Close the current dataset.", "operations": ["close_dataset"]},
       {"id": "orientation", "kind": "goal", "observationModel": "orientation", "description": "Determine the current viewing direction or change the dataset orientation: rotate, straighten, align axes, or show it from a particular direction.",
-       "children": ["orientation.read", "orientation.align"]},
+       "readFacts": true, "learnFacts": true, "factFields": ["transform"],
+       "children": ["orientation.read", "orientation.align", "orientation.direct"]},
       {"id": "orientation.read", "kind": "method", "capability": "Identify pose or viewing direction without changing it", "description": "Describe the current orientation using visible landmarks and the transform. Do not rotate for a question about the current view.",
        "operations": ["get_application_state", "inspect.orientation", "capture_screenshot"], "ruleIDs": ["geometry.pose_lighting"]},
-      {"id": "orientation.align", "kind": "method", "capability": "Rotate, straighten or align the dataset to a desired view", "description": "Change orientation. For an ambiguous alignment choose a natural axis-aligned view or ask which direction is desired. Use the XYZ box as needed. Verify the resulting pose.",
-       "operations": ["rotate_view", "set_transform", "rotate_around_point", "zoom_to_fit"], "ruleIDs": ["view.roll", "geometry.pose", "view.fit"],
-       "children": ["transform.reference_box", "transform.observe_pose", "transform.verify_pose", "visibility.verify"]},
-      {"id": "visibility", "kind": "goal", "description": "Reveal a structure or the interior, adjust the rendering, center or zoom.",
+      {"id": "orientation.align", "kind": "sequence", "capability": "Find and verify a desired view from landmarks", "description": "Rotate, straighten or align the dataset to a named or visually determined pose.",
+       "children": ["transform.observe_pose", "transform.adjust"], "returnTo": "transform.observe_pose"},
+      {"id": "orientation.direct", "kind": "method", "capability": "Execute a specified rotation without a lighting comparison", "description": "Only for an explicit axis and angle, a known absolute transform, or a request that forbids temporary render mode changes.",
+       "operations": ["rotate_view", "set_transform", "rotate_around_point"], "ruleIDs": ["view.visibility", "view.roll"], "children": ["visibility.verify"]},
+      {"id": "transfer.edit", "kind": "goal", "description": "Edit the existing transfer function (TF) directly: recolor it, change opacity or set specified curves. A named structure can describe a desired color without asking to reveal it.",
+       "ruleIDs": ["choose.tf_edit"], "children": ["transfer.rgb", "transfer.alpha", "transfer.rgba", "transfer.rgb2d", "transfer.alpha2d", "transfer.rgba2d"]},
+      {"id": "transfer.rgb", "kind": "method", "capability": "Recolor a 1D TF without changing transparency", "description": "Change only color (RGB) in the existing 1D TF. Preserve alpha exactly.",
+       "operations": ["get_transfer_function", "set_transfer_function_component"], "ruleIDs": ["edit.rgb"]},
+      {"id": "transfer.alpha", "kind": "method", "capability": "Change 1D opacity without changing color", "description": "Change only transparency (alpha) in the existing 1D TF. Preserve RGB exactly.",
+       "operations": ["get_transfer_function", "set_transfer_function_component"], "ruleIDs": ["edit.alpha"]},
+      {"id": "transfer.rgba", "kind": "method", "capability": "Set explicitly requested RGB and alpha curves together", "description": "Only for explicit changes to both color and opacity in the 1D TF. Edit the specified components and preserve the rest.",
+       "operations": ["get_transfer_function", "set_transfer_function_component"]},
+      {"id": "transfer.rgb2d", "kind": "method", "capability": "Recolor 2D TF primitives", "description": "Change only RGB in the requested 2D TF primitives. Preserve all alpha values exactly.",
+       "operations": ["get_transfer_function_2d", "set_transfer_function_2d"], "ruleIDs": ["edit.primitives"]},
+      {"id": "transfer.alpha2d", "kind": "method", "capability": "Change opacity of 2D TF primitives", "description": "Change only alpha in the requested 2D TF primitives. Preserve all RGB values exactly.",
+       "operations": ["get_transfer_function_2d", "set_transfer_function_2d"], "ruleIDs": ["edit.primitives"]},
+      {"id": "transfer.rgba2d", "kind": "method", "capability": "Set explicitly requested 2D colors and opacity together", "description": "Only for explicit changes to both color and opacity in the 2D TF. Edit the specified primitives and preserve the rest.",
+       "operations": ["get_transfer_function_2d", "set_transfer_function_2d"], "ruleIDs": ["edit.primitives"]},
+      {"id": "visibility", "kind": "goal", "description": "Reveal a structure or the interior, including showing a structure in a requested color. Adjust rendering, center or zoom. Direct TF edits belong to the separate editing goal.",
+       "readFacts": true, "learnFacts": true,
+       "factFields": ["renderMode", "transform", "clipMinimum", "clipMaximum", "normalizedIsoValue", "transferFunction"],
        "ruleIDs": ["choose.interior", "choose.mode", "choose.iso_first", "choose.iso", "choose.tf", "choose.tf2d"],
        "children": ["visibility.transform", "visibility.clipping", "visibility.rendering", "visibility.tf", "visibility.tf2d", "visibility.editing", "visibility.visual"]},
       {"id": "visibility.visual", "kind": "method", "onRender": true, "description": "Inspect live renders and frame a located subject when requested.",
-       "children": ["visual.describe", "visual.focus", "visual.verify"]},
+       "children": ["visual.describe", "visual.assess", "visual.focus", "visual.verify"]},
       {"id": "visual.describe", "kind": "automatic", "operations": ["inspect.render"],
        "description": "Briefly describe visible structures, colors, pose and framing. Locate the target if clearly visible. If only its surrounding region is identifiable from visible landmarks, report a point inside that region as region_xy=[x,y] in the description (0 to 1000, origin top left), with recognition uncertain and targetCenter null. Note visible evidence of cropping or occlusion. Do not guess from expected location alone.",
-       "transitions": [{"field": "frame_target", "equals": "true", "target": "visual.focus"}]},
+       "transitions": [{"target": "visual.assess", "visualOnly": true}]},
+      {"id": "visual.assess", "kind": "automatic", "operations": ["inspect.goal"],
+       "description": "First identify the requested outcome. For an explicit relative change, require a matching net change from the starting state to the current state. Return unmet if confirmed_changes is zero, the change is unrelated, or it was undone. Target recognition proves visibility only. For a request solely to show a structure, visible recognition suffices even alongside other structures. Check all explicit requirements; do not require unrequested isolation, centering, zoom or natural colors. Never infer visibility from expected location.",
+       "transitions": [{"source": "visual.describe", "field": "framing_extent", "equals": "local", "target": "visual.focus"}]},
       {"id": "visual.focus", "kind": "automatic", "operations": ["focus_at"], "oncePerGoal": true,
-       "description": "Center the visible target and zoom in using the current screenshot.",
+       "description": "Center a small, confidently located target and zoom in once. Reassess its extent on the new image.",
        "argumentsFrom": "visual.describe", "arguments": "{\"screenshot_id\":\"$result.screenshot_id\",\"x\":\"$result.x\",\"y\":\"$result.y\",\"zoom\":2}",
        "transitions": [{"field":"$status","equals":"applied","target":"visual.verify"}]},
       {"id": "visual.verify", "kind": "automatic", "description": "Observe the reframed result.", "operations": ["capture_screenshot"]},
@@ -214,44 +257,45 @@
        "ruleIDs": ["view.fit", "view.focus", "view.expose_interior"], "children": ["framing.observe", "framing.adjust"], "returnTo": "framing.observe"},
       {"id": "framing.observe", "kind": "automatic", "operations": ["capture_screenshot"], "ifAvailable": true,
        "description": "Observe the current framing and refresh the position buffer after each view change."},
-      {"id": "framing.adjust", "kind": "apply", "operations": ["set_transform", "zoom_to_fit", "focus_at"], "ruleIDs": ["render.verify"],
+      {"id": "framing.adjust", "kind": "apply", "operations": ["set_transform", "zoom_to_fit", "focus_at"], "ruleIDs": ["view.visibility", "render.verify"],
        "description": "Assess the latest recognition and framing. Finish when the request is met. If the region is visible but detail is insufficient, zoom into it and reassess. If occluded, navigate to expose it."},
       {"id": "visibility.clipping", "kind": "sequence", "capability": "Expose the interior with clipping or a cross-section", "description": "Use clipping to expose the inside or show a cross-section by removing foreground layers without editing the data.",
        "ruleIDs": ["view.clipping"], "children": ["clipping.observe", "clipping.adjust"], "returnTo": "clipping.observe"},
       {"id": "clipping.observe", "kind": "automatic", "capability": "Inspect the current image", "description": "Observe the current render before deciding about clipping.",
        "operations": ["capture_screenshot"], "ifAvailable": true},
       {"id": "clipping.adjust", "kind": "apply", "capability": "Adjust the clipping bounds", "description": "If the target is already visible, do not cut unless explicitly requested. Otherwise expose it from the viewer's side and inspect the result. A cross-section alone is not success when a specific structure was requested. Finish when the requested target is recognizable. Navigate if a different method is needed.",
-       "operations": ["set_clipping"], "ruleIDs": ["view.rendering", "render.verify"]},
+       "operations": ["set_clipping"], "ruleIDs": ["view.visibility", "view.rendering", "render.verify"]},
       {"id": "visibility.tf", "kind": "method", "capability": "Reveal structures by voxel intensity", "description": "Reveal structures by intensity using the available sweep or direct intensity adjustments.",
-       "ruleIDs": ["choose.iso_first", "view.sweep", "view.expose_interior"], "children": ["tf.observe_bands", "tf.alternative", "tf.fit", "tf.fitted", "tf.turn", "tf.turned", "preview.inspect", "tf.distribution", "tf.read_curve", "preview.apply", "preview.check", "tf.adjust", "visibility.verify"]},
+       "ruleIDs": ["choose.iso_first", "view.sweep", "view.expose_interior"], "children": ["tf.restore", "tf.restore.check", "tf.observe_bands", "tf.alternative", "tf.fit", "tf.fitted", "tf.turn", "tf.turned", "preview.inspect", "tf.distribution", "tf.read_curve", "preview.apply", "preview.check", "tf.adjust", "visibility.verify"]},
       {"id": "visibility.tf2d", "kind": "method", "capability": "Adjust color and opacity by intensity and gradient (2D TF)", "description": "Use a 2D transfer function to distinguish structures by both intensity and gradient.",
        "ruleIDs": ["view.transfer", "view.expose_interior"], "children": ["tf.distribution_2d", "tf.adjust_2d", "visibility.verify"]},
       {"id": "visibility.rendering", "kind": "method", "capability": "Adjust rendering controls", "description": "Use rendering controls to adjust the active mode, its parameters or shading.",
-       "operations": ["set_render_mode", "set_lighting", "set_iso_value"], "ruleIDs": ["view.iso", "view.rendering", "view.expose_interior"], "children": ["visibility.verify"]},
+       "operations": ["set_render_mode", "set_lighting", "set_iso_value"], "ruleIDs": ["view.visibility", "view.iso", "view.rendering", "view.expose_interior"], "children": ["visibility.verify"]},
       {"id": "visibility.editing", "kind": "method", "capability": "Modify the voxel data itself only on explicit request", "description": "Change voxel data only if the user requests editing the volume itself. Local approvals still apply.",
-       "operations": ["edit_volume"], "children": ["edit.locate", "visibility.verify"]},
-      {"id": "transform.reference_box", "kind": "apply", "capability": "Use the bounding box as an orientation reference", "description": "When needed for a visual pose check, temporarily show the dataset XYZ bounding box; preserve the user's original visibility.",
-       "operations": ["set_bounding_box"]},
-      {"id": "transform.observe_pose", "kind": "observe", "capability": "Inspect orientation using landmarks and the bounding box", "description": "Observe the XYZ box and visible landmarks. If the box is outside the frame, temporarily fit the whole volume before comparing. Use an ordinary screenshot if a pose comparison is unavailable.",
-       "operations": ["inspect.orientation"], "ruleIDs": ["geometry.pose", "geometry.pose_lighting"]},
-      {"id": "transform.verify_pose", "kind": "verify", "capability": "Check whether the requested pose has been reached", "description": "Verify the resulting pose. One clear match confirms the orientation.",
-       "operations": ["inspect.orientation"], "ruleIDs": ["geometry.pose", "geometry.pose_lighting", "render.verify"]},
+       "operations": ["edit_volume"], "ruleIDs": ["view.visibility"], "children": ["edit.locate", "visibility.verify"]},
+      {"id": "transform.observe_pose", "kind": "automatic", "capability": "Observe the current pose", "description": "Inspect the same pose with and without lighting where available, otherwise use one render.",
+       "operations": ["inspect.orientation", "capture_screenshot"], "firstAvailable": true, "ifAvailable": true},
+      {"id": "transform.adjust", "kind": "apply", "capability": "Assess and correct the pose", "description": "Finish when the pose matches. Otherwise make one justified adjustment; BorgVR rechecks automatically. For ambiguous alignment choose a natural axis-aligned view or ask. Restore temporary guides.",
+       "operations": ["rotate_view", "set_transform", "rotate_around_point", "zoom_to_fit", "set_bounding_box"],
+       "ruleIDs": ["view.visibility", "view.roll", "geometry.pose", "geometry.pose_lighting", "view.fit", "render.verify"]},
       {"id": "edit.locate", "kind": "observe", "capability": "Locate edit positions in the rendering", "description": "For a visible target, establish its position reliably from a screenshot before proposing a volume edit.",
        "operations": ["pick_screenshot_positions"], "ruleIDs": ["geometry.position"]},
       {"id": "tf.distribution", "kind": "observe", "capability": "Inspect the intensity histogram", "description": "Read the scalar histogram.",
        "operations": ["get_histogram_1d"], "ruleIDs": ["intensity.distribution"]},
       {"id": "tf.distribution_2d", "kind": "observe", "capability": "Inspect the joint histogram or current 2D transfer function", "description": "Read the joint histogram or inspect the current 2D primitives.",
-       "operations": ["get_histogram_2d", "get_transfer_function_2d"], "ruleIDs": ["intensity.distribution_2d"]},
+       "operations": ["get_histogram_2d", "get_transfer_function_2d"], "ruleIDs": ["intensity.distribution_2d", "edit.primitives"]},
       {"id": "tf.adjust_2d", "kind": "apply", "capability": "Edit a 2D transfer function", "description": "Set a 2D transfer function using geometric primitives in the value/gradient plane.",
-       "operations": ["set_transfer_function_2d"], "ruleIDs": ["intensity.distribution_2d"]},
+       "operations": ["set_transfer_function_2d"], "ruleIDs": ["view.visibility", "intensity.distribution_2d", "edit.primitives"]},
       {"id": "tf.observe_bands", "kind": "observe", "capability": "Find useful intensity ranges by comparing rendered previews", "description": "Run the intensity sweep, compare rendered previews and apply matching settings if a preview fits.",
-       "operations": ["inspect.iso_surfaces", "inspect.intensity_bands"], "firstAvailable": true,
+       "readFacts": true, "learnFacts": true,
+       "operations": ["inspect.iso_surfaces", "inspect.intensity_bands"], "firstAvailable": true, "runOnSelection": true,
        "transitions": [
          {"operation": "inspect.iso_surfaces", "field": "selection", "equals": "none", "target": "tf.alternative"},
          {"field": "selection", "equals": "none", "target": "tf.fit"},
          {"field": "selection", "equals": "none", "target": "tf.turn"}
        ]},
       {"id": "tf.alternative", "kind": "automatic", "description": "Compare 1D transfer functions at the same pose.",
+       "readFacts": true, "learnFacts": true,
        "operations": ["inspect.intensity_bands"],
        "transitions": [
          {"field": "selection", "equals": "none", "target": "tf.fit"},
@@ -260,11 +304,13 @@
       {"id": "tf.fit", "kind": "automatic", "description": "Fit the entire volume without rotating.",
        "operations": ["zoom_to_fit"], "transitions": [{"target": "tf.fitted"}]},
       {"id": "tf.fitted", "kind": "automatic", "description": "Compare previews of the entire volume.",
+       "learnFacts": true,
        "operations": ["inspect.intensity_bands", "inspect.iso_surfaces"], "firstAvailable": true, "argumentsFrom": "tf.observe_bands",
        "transitions": [{"field": "selection", "equals": "none", "target": "tf.turn"}]},
       {"id": "tf.turn", "kind": "automatic", "description": "Try a perpendicular view.",
        "operations": ["rotate_view"], "arguments": "{\"axis\":[1,0,0],\"degrees\":90}", "transitions": [{"target": "tf.turned"}]},
       {"id": "tf.turned", "kind": "automatic", "description": "Compare the last set of previews. If none fits, navigate to another suitable method before reporting a limitation.",
+       "learnFacts": true,
        "operations": ["inspect.intensity_bands", "inspect.iso_surfaces"], "firstAvailable": true, "argumentsFrom": "tf.observe_bands"},
       {"id": "preview.inspect", "kind": "observe", "description": "Examine individual candidate images.", "operations": ["inspect.previews"]},
       {"id": "tf.read_curve", "kind": "observe", "capability": "Inspect a transfer function curve", "description": "Read the current transfer function.",
@@ -274,8 +320,12 @@
        "transitions": [{"target": "preview.check", "visualOnly": true}]},
       {"id": "preview.check", "kind": "automatic", "description": "Check the applied result against the visual request.",
        "operations": ["capture_screenshot"], "arguments": "{\"max_width\":1024}", "transitions": [{"target": "preview.apply"}]},
-      {"id": "tf.adjust", "kind": "apply", "capability": "Edit color and opacity curves (1D TF)", "description": "Edit individual components of the 1D transfer function.",
-       "operations": ["set_transfer_function_component"], "ruleIDs": ["view.transfer", "view.rendering", "intensity.component", "view.alpha_threshold"]},
+      {"id": "tf.restore", "kind": "apply", "capability": "Restore a matching saved 1D transfer function", "description": "Choose the matching saved subject. Verify the live rendering; if unsuitable, try the intensity sweep.",
+       "operations": ["apply_saved_transfer_function"], "transitions": [{"target": "tf.restore.check", "visualOnly": true}]},
+      {"id": "tf.restore.check", "kind": "automatic", "description": "Check the restored result against the visual request.",
+       "operations": ["capture_screenshot"], "arguments": "{\"max_width\":1024}", "transitions": [{"target": "tf.restore"}]},
+      {"id": "tf.adjust", "kind": "apply", "capability": "Refine visibility if no preview fits", "description": "Adjust 1D curves to reveal the target when the available previews are insufficient.",
+       "operations": ["set_transfer_function_component"], "ruleIDs": ["view.visibility", "view.transfer", "view.rendering", "intensity.component", "view.alpha_threshold"]},
       {"id": "visibility.verify", "kind": "verify", "capability": "Check the current rendering against the requested result", "description": "Compare the live result with the goal. Use a mismatch to choose the next justified action or observation.",
        "operations": ["capture_screenshot"], "ruleIDs": ["render.verify"]}
     ]

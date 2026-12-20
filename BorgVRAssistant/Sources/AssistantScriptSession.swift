@@ -28,6 +28,43 @@ public final class AssistantScriptSession {
   var timedOut = false
   public var timeout: Int?
   public var speech: Bool?
+  private(set) var factMode: AssistantFactMode?
+
+  public func setFactMode(_ mode: String) throws {
+    guard task == nil, let next = AssistantFactMode(rawValue: mode.lowercased()) else { throw VoiceAgentError.configuration }
+    factMode = next
+  }
+
+  private func scope(writing: Bool = false) throws -> AssistantFactScope {
+    let mode = factMode ?? controller.settings.factMode
+    guard mode != .off, !writing || (mode == .on && task == nil && !controller.busy),
+          let scope = controller.factScope else { throw VoiceAgentError.commandFailed }
+    return scope
+  }
+
+  private func settledScope() async throws -> AssistantFactScope {
+    let dataset = try scope()
+    try await controller.datasetFacts.wait(dataset)
+    guard try scope() == dataset else { throw VoiceAgentError.commandFailed }
+    return dataset
+  }
+
+  public func facts() async throws -> String {
+    try await controller.datasetFacts.document(settledScope())
+  }
+
+  public func setFacts(_ text: String) throws {
+    try controller.datasetFacts.replace(scope(writing: true), with: text)
+  }
+
+  public func clearFacts(all: Bool) throws {
+    guard (factMode ?? controller.settings.factMode) == .on, task == nil, !controller.busy else {
+      throw VoiceAgentError.commandFailed
+    }
+    try controller.datasetFacts.clear(all ? nil : scope(writing: true))
+  }
+
+  public func exportFacts() async throws -> Data { try await controller.datasetFacts.export(settledScope()) }
   public internal(set) var answer = ""
   public private(set) var error = ""
   public private(set) var steps = 0
@@ -66,8 +103,8 @@ public final class AssistantScriptSession {
     case "general":
       guard let id else { throw VoiceAgentError.configuration }
       next.general = id
-    case "recognition", "orientation":
-      let key: VoiceAgentSettings.ModelRole = role.lowercased() == "recognition" ? .imageRecognition : .orientation
+    case "recognition", "orientation", "knowledge":
+      let key: VoiceAgentSettings.ModelRole = role.lowercased() == "recognition" ? .imageRecognition : role.lowercased() == "knowledge" ? .knowledge : .orientation
       let fallback = name.lowercased() == "fallback"
       guard fallback || id != nil else { throw VoiceAgentError.configuration }
       next.assignments[key.rawValue] = fallback ? nil : id
@@ -162,6 +199,10 @@ public final class AssistantScriptSession {
   func record(_ run: KnowledgeCommunication.Run) {
     calls = run.calls
     runs.append(run)
+  }
+
+  func refresh(_ run: KnowledgeCommunication.Run) {
+    if let index = runs.firstIndex(where: { $0.id == run.id }) { runs[index] = run }
   }
 
   public func archive() async throws -> Data {

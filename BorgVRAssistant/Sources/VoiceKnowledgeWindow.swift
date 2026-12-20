@@ -55,6 +55,7 @@ public struct VoiceKnowledgeWindow: View {
   public static var title: String { KnowledgeEditorView.title }
   @ObservedObject var agent: VoiceAgentController
   @ObservedObject private var settings: VoiceAgentSettings
+  @State private var factsDraft = VoiceDatasetFactsDraft()
 
   public init(agent: VoiceAgentController) {
     self.agent = agent
@@ -63,7 +64,8 @@ public struct VoiceKnowledgeWindow: View {
 
   public var body: some View {
     let observations = VoiceAgentPolicy.reads.union(["inspect.previews", AssistantKnowledge.orientationTool])
-    let changes = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(AssistantKnowledge.previewWriteTools).subtracting(observations)
+    let changes = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(AssistantKnowledge.previewWriteTools)
+      .union([AssistantFact.applyTF]).subtracting(observations)
     let activity = agent.knowledgeActivity.flatMap { trace -> KnowledgeActivity? in
       guard trace.opening == agent.evidenceVersion.opening else { return nil }
       return KnowledgeActivity(package: trace.package, path: trace.state.path, stepIDs: trace.state.stepIDs,
@@ -92,8 +94,15 @@ public struct VoiceKnowledgeWindow: View {
       operations: .init(observations: observations, changes: changes, automatic: AssistantKnowledge.automaticTools),
       activity: activity, status: KnowledgeStatus(workspace: workspace, request: request),
       communication: agent.communication,
+      datasetKnowledge: (voiceAgentText("Dataset knowledge"), AnyView(
+        VoiceDatasetFactsView(agent: agent, settings: settings, store: agent.datasetFacts,
+                              draft: $factsDraft, embedded: true)
+      )),
       validate: { _ = try AssistantKnowledge.load($0) },
       apply: { try settings.selectKnowledge($0) })
+      .onChange(of: agent.factScope) { _, scope in
+        if factsDraft.scope != scope { factsDraft = VoiceDatasetFactsDraft() }
+      }
   }
 }
 

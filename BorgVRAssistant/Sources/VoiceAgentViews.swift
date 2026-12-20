@@ -431,12 +431,12 @@ private struct VoiceModelPickers: View {
       profileOptions
     }
     ForEach(VoiceAgentSettings.ModelRole.allCases, id: \.self) { role in
-      Picker(voiceAgentText(role == .orientation ? "Orientation model" : "Image recognition model"),
+      Picker(voiceAgentText(role == .knowledge ? "Knowledge model" : role == .orientation ? "Orientation model" : "Image recognition model"),
              selection: $selection.assignments[role.rawValue]) {
         Text(voiceAgentText("Use general model")).tag(UUID?.none)
         profileOptions
       }
-      if profiles.first(where: { $0.id == selection.profileID(for: role) })?.sharesImages != true {
+      if role != .knowledge, profiles.first(where: { $0.id == selection.profileID(for: role) })?.sharesImages != true {
         Text(voiceAgentText(role == .orientation ? "Image sharing is disabled for the orientation profile." :
                             "Image sharing is disabled for the image recognition profile."))
           .font(.callout).foregroundStyle(.secondary)
@@ -590,6 +590,7 @@ public struct VoiceAgentSettingsView: View {
     }
     section("Expert knowledge") {
       VoiceKnowledgeButton(agent: agent)
+      VoiceDatasetFactsButton(agent: agent)
       Button(voiceAgentText("Import knowledge package"), systemImage: "doc.badge.plus") {
         importsKnowledge = true
       }

@@ -37,6 +37,12 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   enum KnowledgeRunState { case idle, running, awaitingReply, completed, stopping, cancelled, failed }
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
   let settings: VoiceAgentSettings
+  let datasetFacts: AssistantDatasetFacts
+  var factMode: AssistantFactMode { activeScript?.factMode ?? settings.factMode }
+  var factScope: AssistantFactScope? {
+    guard let bridge, let context = bridge.applicationDatasetContext else { return nil }
+    return AssistantFactScope(dataset: context.datasetID, editState: bridge.persistentEditStateID)
+  }
   let knowledgeEditorSession = KnowledgeEditorSession(bundledScripts: AssistantKnowledge.Script.bundledNames,
                                                       loadScript: AssistantKnowledge.Script.bundledSource)
   let communication = KnowledgeCommunication()
@@ -103,6 +109,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     let conversationStore = conversationStore ?? VoiceAgentConversationStore(secrets: settings.secrets)
     self.settings = settings
     self.conversationStore = conversationStore
+    self.datasetFacts = AssistantDatasetFacts(secrets: settings.secrets)
     storeOwner = settings.archiveOwnerID
     if settings.savesConversation {
       do {
@@ -320,7 +327,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         let client = try self.settings.modelClient(for: script?.profile(nil))
         client.onRequest = { [weak communication = self.communication] phase, model, bytes, instructions, input in
           communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
-                                 context: input.context, images: input.images) ?? { _, _, _ in }
+                                 context: input.context, images: input.images) ?? { _, _, _, _ in }
         }
         guard let package = previous?.package ?? self.settings.knowledgeData else { throw AssistantRunFailure.knowledgeMissing }
         let assistant: BorgVRAssistantCore
@@ -403,6 +410,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         script?.answer = result.text
         self.communication.note("assistant", detail: result.text)
         self.communication.finish(id: id)
+        if self.factMode == .on, !assistant.findings.isEmpty {
+          self.scheduleKnowledgeUpdate(assistant.findings, run: id, script: script)
+        }
         if script?.speech ?? self.settings.speaks {
           if self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
           await self.speech.speak(result.text, language: assistant.replyLanguage, rateMultiplier: self.settings.speechRateMultiplier)
@@ -464,6 +474,33 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     if saveAfterRun == id {
       saveAfterRun = nil
       saveConversation()
+    }
+  }
+
+  private func scheduleKnowledgeUpdate(_ findings: [AssistantFactScope: [AssistantFact.Finding]], run: UUID,
+                                       script: AssistantScriptSession?) {
+    let profile = script.map { $0.profile(.knowledge) } ?? settings.profile(for: .knowledge)
+    let identity = settings.identity
+    let override = script?.factMode
+    for (dataset, updates) in findings {
+      datasetFacts.enqueue(dataset, findings: updates) { [weak self, weak script] previous, changes in
+        guard let self, self.settings.identity == identity, self.settings.enabled,
+              (override ?? self.settings.factMode) == .on else { throw CancellationError() }
+        guard let profile else { throw VoiceAgentError.configuration }
+        let client = try self.settings.modelClient(for: profile)
+        client.onRequest = { [weak communication = self.communication] phase, model, bytes, instructions, input in
+          communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
+            context: input.context, images: [], runID: run) ?? { _, _, _, _ in }
+        }
+        defer {
+          if let updated = self.communication.runs.first(where: { $0.id == run }) { script?.refresh(updated) }
+        }
+        let text = try await client.reviseKnowledge(previous, findings: changes)
+        guard self.settings.identity == identity, (override ?? self.settings.factMode) == .on else {
+          throw CancellationError()
+        }
+        return text
+      }
     }
   }
 

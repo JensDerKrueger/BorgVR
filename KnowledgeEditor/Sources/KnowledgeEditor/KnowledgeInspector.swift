@@ -51,7 +51,7 @@ struct KnowledgeInspector: View {
         try session.edit { try $0.renameNode(node.id, to: id) }
         select(.node(id))
       }
-      multiline("Description", text: nodeValue(node, \.description))
+      multiline(node.isGoalAssessment ? "Success criteria" : "Description", text: nodeValue(node, \.description))
       if node.kind == .goal {
         Picker(ke("Image analysis"), selection: nodeValue(node, \.observationModel)) {
           Text(ke("Image recognition model")).tag(KnowledgeNode.ObservationModel?.none)
@@ -65,6 +65,14 @@ struct KnowledgeInspector: View {
         }
       }
       navigationPreview(node)
+      if node.kind == .datasetOpen || node.kind == .goal {
+        factPolicy(node)
+      } else if node.operations.contains(where: { document.scriptReferences[$0] != nil }) || node.readFacts || node.learnFacts {
+        section("Dataset knowledge") {
+          Toggle(ke("Reuse stored preview descriptions"), isOn: nodeValue(node, \.readFacts))
+          Toggle(ke("Store preview descriptions and settings"), isOn: nodeValue(node, \.learnFacts))
+        }
+      }
       ForEach(node.operations.filter { document.scriptReferences[$0] != nil }, id: \.self) { operation in
         if let name = document.scriptReferences[operation] {
           section(operation) {
@@ -92,18 +100,23 @@ struct KnowledgeInspector: View {
           ForEach(parents) { parent in linkRow(parent.id, icon: parent.kind.icon) { select(.node(parent.id)) } }
         }
       }
+      if node.runOnSelection || (node.kind.isStep && node.kind != .automatic && parents.allSatisfy({ $0.kind == .method && !$0.onRender })) {
+        Toggle(ke("Run on selection"), isOn: nodeValue(node, \.runOnSelection))
+      }
       if node.kind.acceptsOperations {
         let suggestions = operations?.allowed(for: node.kind, workflows: document.workflowIDs,
-                                               onRender: parents.contains(where: \.onRender))
+                                               onRender: parents.contains(where: \.onRender), runOnSelection: node.runOnSelection)
         TokenEditor(title: "Operations", values: nodeValue(node, \.operations), suggestions: suggestions)
       }
-      if node.kind == .automatic {
+      if node.kind == .automatic && (!node.isGoalAssessment || node.oncePerGoal || node.argumentsFrom != nil || !node.arguments.isEmpty) {
         Toggle(ke("Once per subgoal"), isOn: nodeValue(node, \.oncePerGoal))
         if parents.contains(where: { $0.kind == .sequence }) {
           Toggle(ke("Skip if unavailable"), isOn: nodeValue(node, \.ifAvailable))
         }
         optionalChoice("Reuse arguments from", empty: "None", selection: nodeValue(node, \.argumentsFrom),
                        options: document.relatedSteps(node, earlier: true))
+      }
+      if (node.runsAutomatically && !node.isGoalAssessment) || !node.arguments.isEmpty {
         multiline("Arguments (JSON)", text: nodeValue(node, \.arguments), height: 66)
         if node.argumentsFrom != nil {
           Text(ke("Use $result.field for a value from the selected step.")).font(.caption).foregroundStyle(.secondary)
@@ -135,7 +148,7 @@ struct KnowledgeInspector: View {
         }
         .pickerStyle(.segmented)
         .disabled(node.onRender || !node.operations.isEmpty || node.returnTo != nil || node.children.contains {
-          document.node($0)?.kind == .automatic || document.node($0)?.selection.isEmpty == false
+          document.node($0)?.runsAutomatically == true || document.node($0)?.selection.isEmpty == false
         })
       }
       if !node.kind.childKinds.isEmpty {
@@ -431,6 +444,26 @@ struct KnowledgeInspector: View {
     .buttonStyle(.plain)
     .foregroundStyle(Color.accentColor)
     .help(id)
+  }
+
+  private func factPolicy(_ node: KnowledgeNode) -> some View {
+    section("Dataset knowledge") {
+      Toggle(ke("Read knowledge document"), isOn: nodeValue(node, \.readFacts))
+      Toggle(ke(node.kind == .datasetOpen ? "Learn from user corrections" : "Learn from verified findings"),
+             isOn: nodeValue(node, \.learnFacts))
+        .onChange(of: node.learnFacts) { _, enabled in
+          if !enabled { nodeValue(node, \.factFields).wrappedValue = [] }
+        }
+      if node.kind == .goal && node.learnFacts {
+        let fields = nodeValue(node, \.factFields)
+        ForEach(KnowledgeNode.settingKeys, id: \.self) { key in
+          Toggle(isOn: Binding(get: { fields.wrappedValue.contains(key) }, set: { enabled in
+            if enabled { fields.wrappedValue.append(key) }
+            else { fields.wrappedValue.removeAll { $0 == key } }
+          })) { Text(verbatim: key) }
+        }
+      }
+    }.textFieldStyle(.roundedBorder)
   }
 
   private func nodeValue<T>(_ node: KnowledgeNode, _ path: WritableKeyPath<KnowledgeNode, T>) -> Binding<T> {

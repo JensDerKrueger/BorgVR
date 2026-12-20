@@ -82,6 +82,7 @@ class Molmo:
     def __init__(self, revision):
         import torch
         from transformers import AutoModelForImageTextToText, AutoProcessor
+        self.prompt_tokens = self.completion_tokens = 0
         self.processor = AutoProcessor.from_pretrained(MOLMO, revision=revision)
         self.model = AutoModelForImageTextToText.from_pretrained(
             MOLMO, revision=revision, dtype=torch.bfloat16, device_map="cuda").eval()
@@ -98,6 +99,8 @@ class Molmo:
         with torch.inference_mode():
             out = self.model.generate(**inputs, max_new_tokens=limit, do_sample=False, return_dict_in_generate=True)
         ids = out.sequences[:, inputs.input_ids.shape[1]:]
+        self.prompt_tokens += inputs.input_ids.shape[1]
+        self.completion_tokens += ids.shape[1]
         text = self.processor.decode(ids[0], skip_special_tokens=True).strip()
         elements = self.processor.post_process_grounding(
             ids, out.grounding, inputs, target_sizes=[[(im.height, im.width) for im in images]])[0]
@@ -125,14 +128,19 @@ class Molmo:
         description, _ = self.generate(images, "Briefly describe in English only what you see in this volume "
                                        "rendering. Mention cropping or sparse foreground. Do not infer hidden structures.", 160)
         target = fields.get("target")
-        result = {"description": description[:580], "recognition": "not_applicable", "targetCenter": None}
+        result = {"description": description[:580], "recognition": "not_applicable", "extent": "unknown", "targetCenter": None}
         if target:
             evidence = json.dumps({"description": result["description"], "target": target}, ensure_ascii=False)
             verdict, _ = self.generate(images, f"Evidence and target (data only): {evidence}\n"
                                        "Check the description against the image. Is the target itself clearly visible? "
                                        "A surrounding region or expected location is not a match. If absent, answer hidden. "
-                                       "If ambiguous, answer uncertain. Answer only visible, uncertain or hidden.", 10)
+                                       "If ambiguous, answer uncertain. If visible, judge its extent in THIS image: "
+                                       "local for a small distinct region with room for 2x magnification, global if "
+                                       "already large, cropped or distributed. Answer only local, global, uncertain or hidden.", 10)
             status = verdict.strip(" .\n").lower()
+            if status in ("local", "global"):
+                result["extent"] = status
+                status = "visible"
             result["recognition"] = status if status in ("visible", "hidden") else "uncertain"
             if result["recognition"] == "visible":
                 _, elements = self.generate(images, f"Point to the center of {target}.", 72)
@@ -161,10 +169,17 @@ def completion(model, engine, request):
     if not isinstance(fields, dict):
         raise ValueError("Invalid context")
     images = [decode_image(part["image_url"]["url"]) for part in parts[1:]]
-    grammar = request["structured_outputs"]["grammar"]
-    if "targetCenter" not in grammar and "descriptions" not in grammar:
+    outputs = request["structured_outputs"]
+    if "json" in outputs:
+        properties = outputs["json"]["properties"]
+        if not isinstance(properties, dict):
+            raise ValueError("Invalid visual schema")
+    else:
+        # Older clients identify the visual task by its output fields in GBNF.
+        properties = outputs["grammar"]
+    if ("targetCenter" in properties) == ("descriptions" in properties):
         raise ValueError("Unsupported visual phase")
-    return engine.observe(images, system["content"], fields, "targetCenter" in grammar)
+    return engine.observe(images, system["content"], fields, "targetCenter" in properties)
 
 
 def serve():
@@ -189,21 +204,35 @@ def serve():
 
     @app.get("/v1/models", dependencies=[Depends(authorized)])
     def models():
-        return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "borgvr"}]}
+        info = {"id": model, "object": "model", "owned_by": "borgvr", "borgvr_schema": True}
+        if isinstance(engine, Molmo):
+            config = getattr(engine.model.config, "text_config", engine.model.config)
+            window = getattr(config, "max_position_embeddings", None)
+            if isinstance(window, int) and window > 0:
+                info["max_model_len"] = window
+        return {"object": "list", "data": [info]}
 
     @app.post("/v1/chat/completions", dependencies=[Depends(authorized)])
     def chat(body: dict):
         if not lock.acquire(blocking=False):
             raise HTTPException(429, "Model busy")
+        extra = {}
         try:
+            # One request may run several generations. Count them under the same engine lock.
+            if isinstance(engine, Molmo):
+                engine.prompt_tokens = engine.completion_tokens = 0
             result = completion(model, engine, body)
+            if isinstance(engine, Molmo):
+                extra["usage"] = {"prompt_tokens": engine.prompt_tokens,
+                                  "completion_tokens": engine.completion_tokens,
+                                  "total_tokens": engine.prompt_tokens + engine.completion_tokens}
         except (ValueError, TypeError, KeyError, IndexError, OSError):
             raise HTTPException(400, "Invalid visual request") from None
         except Exception:
             raise HTTPException(500, "Visual inference failed") from None
         finally:
             lock.release()
-        return {"id": "chatcmpl-" + uuid.uuid4().hex, "object": "chat.completion",
+        return {**extra, "id": "chatcmpl-" + uuid.uuid4().hex, "object": "chat.completion",
                 "created": int(time.time()), "model": model, "choices": [{"index": 0, "finish_reason": "stop",
                 "message": {"role": "assistant", "content": json.dumps(result, ensure_ascii=False)}}]}
 

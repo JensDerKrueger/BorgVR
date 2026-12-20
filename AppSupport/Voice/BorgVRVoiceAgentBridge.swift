@@ -92,6 +92,10 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
   }
 
   var applicationDatasetContext: VoiceAgentContext? { contextProvider() }
+  var persistentEditStateID: UUID? {
+    let state = service.volumeEditing.volumeEditingState()
+    return state.activeStateID ?? (state.hasEdits ? applicationDatasetContext?.editStateID : nil)
+  }
   var context: VoiceAgentContext? { rendererReady ? contextProvider() : nil }
   var rendererReady: Bool { service.applicationState().rendererReady && readinessProvider() }
   var datasetID: String? { service.applicationState().dataset?.id }
@@ -1043,18 +1047,19 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
                                  encode: (T) throws -> [String: Any]) throws -> [String: Any] {
     let offset = arguments["offset"] as? Int ?? 0
     let limit = arguments["limit"] as? Int ?? 32
+    let budget = VoiceAgentPolicy.observationBytes(for: key == "objects" ? "list_objects" : "list_measurements") - 256
     var page: [[String: Any]] = [], bytes = 0
     for value in rows.dropFirst(offset).prefix(limit) {
       let row = try encode(value)
       var item = row
       var data = try JSONSerialization.data(withJSONObject: item)
-      if data.count > 64 * 1024 {
+      if data.count > budget {
         let nested = row["marker"] as? [String: Any] ?? row["mesh"] as? [String: Any] ?? row
         item = ["id": nested["id"] ?? NSNull(), "detailsOmitted": true,
                 "note": "Annotation exceeds the detail budget; do not replace it using this summary."]
         data = try JSONSerialization.data(withJSONObject: item)
       }
-      if bytes + data.count > 200 * 1024 { break }
+      if bytes + data.count > budget { break }
       page.append(item)
       bytes += data.count
     }

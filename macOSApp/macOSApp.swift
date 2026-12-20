@@ -246,7 +246,7 @@ struct macOSApp: App {
             sharePlay: sharePlay,
             docking: docking,
             commandService: commandService,
-            automation: AssistantScriptCommands(controller: voiceAgent)
+            automation: GSCAssistantCommands(controller: voiceAgent)
           )
           mcpController.configure(commandService: commandService, logger: appModel.logger)
           voiceAgent.configure(service: commandService, visibility: { appSettings.interfaceVisibility }, isReady: {

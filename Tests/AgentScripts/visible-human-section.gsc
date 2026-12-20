@@ -4,6 +4,7 @@ opendataset 368AF4AC-CD8F-46B5-8C94-1D771EA3FE25
 setdir AgentTests
 setspeech false
 setprompttimeout 300
+setfactcache off
 clearcontext
 set prevParallel getstate renderingOptions.parallelProjection
 set prevFov getstate renderingOptions.screenFieldOfViewDegrees

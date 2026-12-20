@@ -1,4 +1,11 @@
 "Knowledge editor" = "Éditeur de connaissances";
+"Dataset knowledge" = "Connaissances du jeu de données";
+"Read knowledge document" = "Lire le document de connaissances";
+"Reuse stored preview descriptions" = "Réutiliser les descriptions des aperçus enregistrés";
+"Store preview descriptions and settings" = "Enregistrer les descriptions et les réglages des aperçus";
+"Learn from user corrections" = "Apprendre des corrections de l’utilisateur";
+"Learn from verified findings" = "Apprendre des observations vérifiées";
+"Invalid dataset knowledge settings." = "Paramètres des connaissances du jeu de données non valides.";
 "Done" = "Terminé";
 "Copy request log without images" = "Copier le journal de la demande sans les images";
 "Export request log with images as ZIP" = "Exporter le journal de la demande avec les images au format ZIP";
@@ -8,6 +15,8 @@
 "Model calls only" = "Appels au modèle uniquement";
 "Other time" = "Autre";
 "Total time" = "Total";
+"Context budget" = "Budget de contexte";
+"Response reserve" = "Réserve de réponse";
 "Clear communication log" = "Effacer le journal des communications";
 "No requests yet" = "Aucune demande";
 "Older entries omitted" = "Entrées précédentes omises";
@@ -127,6 +136,11 @@
 "Delete selected item?" = "Supprimer l’élément sélectionné ?";
 "Delete" = "Supprimer";
 "Description" = "Description";
+"Run on selection" = "Exécuter à la sélection";
+"Only selectable steps in a decision can run on selection." = "Seules les étapes sélectionnables d’une décision peuvent être exécutées à la sélection.";
+"Goal check" = "Vérification de l’objectif";
+"Success criteria" = "Critères de réussite";
+"Run the goal check after image recognition on each new render, without arguments." = "Vérifiez l’objectif après la reconnaissance de chaque nouveau rendu, sans arguments.";
 "Parent nodes" = "Nœuds parents";
 "Operations" = "Opérations";
 "Child nodes" = "Nœuds enfants";

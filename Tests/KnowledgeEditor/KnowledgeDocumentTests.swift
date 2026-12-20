@@ -82,7 +82,10 @@ final class KnowledgeDocumentTests: XCTestCase {
     for phase in ["decision", "final_reply"] {
       let finish = log.request(phase: phase, model: "Qwen", sent: 123, instructions: "System\nrules",
                                context: "Full context", images: [("../same-name", png)])
-      finish("Model output", 12, false)
+      var tokens = KnowledgeCommunication.Tokens(estimate: 40, limit: 8192, fallback: false, reserved: 256)
+      tokens.input = 32
+      tokens.output = 7
+      finish("Model output", 12, false, tokens)
       log.operation("capture_screenshot")
       log.endOperation("observed")
     }
@@ -98,6 +101,8 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertNotNil(failed.duration)
     XCTAssertTrue(failed.response.contains("operation_failed: TestError.contextChanged\nDataset changed"))
     let text = run.transcript()
+    XCTAssertTrue(text.contains("Reported tokens (2/2 calls): input=64 output=14 total=78"))
+    XCTAssertTrue(text.contains("Tokens: input=32 output=7 estimated_input=40 context=8192 reserved_output=256"))
     XCTAssertTrue(text.contains(diagnostic))
     XCTAssertTrue(text.contains("Status: failed\nResult:\n" + failed.response))
     for value in ["Show bones", "decision", "Qwen", "System\nrules", "Full context", "Model output", "observed",
@@ -139,7 +144,7 @@ final class KnowledgeDocumentTests: XCTestCase {
     let otherImage = Data([1, 2, 3])
     let respond = log.request(phase: "decision", model: "Qwen", sent: 50, instructions: "",
                               context: "", images: [("../same-name", otherImage)])
-    respond("Second answer", 13, false)
+    respond("Second answer", 13, false, nil)
     log.finish(id: secondID)
     try KnowledgeCommunication.Run.archive(log.runs).write(to: url)
     for (folder, data) in [("001", png), ("002", otherImage)] {
@@ -160,12 +165,14 @@ final class KnowledgeDocumentTests: XCTestCase {
                             context: "input", images: [("preview", Data([1]))])
     XCTAssertNotNil(log.runs.last?.entries.first?.duration)
     XCTAssertNil(log.runs.last?.entries.last?.duration)
-    reply("result", 60, false)
+    reply("result", 60, false, nil)
     let failed = log.request(phase: "state_update", model: "test", sent: 50, instructions: "", context: "", images: [])
-    failed("timeout", 0, true)
+    failed("timeout", 0, true, .init(estimate: 80, limit: 16384, fallback: true, reserved: 256))
     log.finish(id: id)
     let run = try XCTUnwrap(log.runs.last)
     XCTAssertEqual(run.calls, 2)
+    XCTAssertEqual(run.measuredCalls, 0)
+    XCTAssertTrue(run.transcript().contains("input=unknown output=unknown estimated_input=80"))
     XCTAssertEqual(run.entries[2].response, "result")
     XCTAssertEqual(run.entries[2].images.first?.id, "preview")
     XCTAssertTrue(run.entries[3].failed)
@@ -174,7 +181,7 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertEqual(run.modelTime, try XCTUnwrap(run.entries[2].duration) + XCTUnwrap(run.entries[3].duration))
     log.clear()
     log.begin(id: UUID(), prompt: "second")
-    reply("late", 30, false)
+    reply("late", 30, false, nil)
     log.finish(id: id)
     XCTAssertEqual(log.runs.count, 1)
     XCTAssertTrue(log.runs[0].entries.isEmpty)
@@ -204,6 +211,50 @@ final class KnowledgeDocumentTests: XCTestCase {
        {"id":"right","kind":"method","description":"Right","operations":["rotate"],"children":["check"]},
        {"id":"check","kind":"verify","description":"Check","operations":["inspect.example"],"ruleIDs":["r"],"tag":42}]}}
     """.utf8)
+
+  func testRunOnSelectionPreservesChoiceAndValidatesAutomaticTools() throws {
+    var doc = try KnowledgeDocument(data: fixture)
+    let index = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "check" })
+    let left = try XCTUnwrap(doc.node("left"))
+    let options = doc.configuredChoices(at: left).map(\.id)
+    doc.nodes[index].runOnSelection = true
+    doc.nodes[index].arguments = #"{"width":128}"#
+    var saved = try KnowledgeDocument(data: doc.data())
+    let tools = KnowledgeOperations(observations: ["inspect", "read"], changes: ["rotate"], automatic: ["read"])
+    XCTAssertTrue(saved.node("check")?.runOnSelection == true)
+    XCTAssertEqual(saved.node("check")?.arguments, doc.nodes[index].arguments)
+    XCTAssertEqual(saved.configuredChoices(at: left).map(\.id), options)
+    XCTAssertEqual(saved.issues(operations: tools), [])
+    saved.nodes[index].operations = ["inspect"]
+    XCTAssertFalse(saved.issues(operations: tools).isEmpty)
+    saved.nodes[index].operations = ["read", "inspect.example"]
+    XCTAssertFalse(saved.issues(operations: tools).isEmpty)
+    saved.nodes[index].firstAvailable = true
+    XCTAssertEqual(saved.issues(operations: tools), [])
+  }
+
+  func testGoalAssessmentRoundTripRequiresImageEvidence() throws {
+    let data = Data("""
+      {"version":1,"rules":[],"workflows":[],"decisionGraph":{"root":"root","nodes":[
+        {"id":"root","kind":"root","description":"Root","children":["goal"]},
+        {"id":"goal","kind":"goal","description":"Show","children":["display","image"]},
+        {"id":"display","kind":"method","description":"Display","operations":["rotate"]},
+        {"id":"image","kind":"method","onRender":true,"description":"Inspect","children":["read","judge"]},
+        {"id":"read","kind":"automatic","description":"Describe","operations":["inspect.render"],
+         "transitions":[{"target":"judge","visualOnly":true}]},
+        {"id":"judge","kind":"automatic","description":"Verify","operations":["inspect.goal"]}]}}
+      """.utf8)
+    var doc = try KnowledgeDocument(data: data)
+    let judge = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "judge" })
+    doc.nodes[judge].description = "Visibility suffices."
+    let saved = try KnowledgeDocument(data: doc.data())
+    XCTAssertTrue(saved.node("judge")?.isGoalAssessment == true)
+    XCTAssertEqual(saved.node("judge")?.description, "Visibility suffices.")
+    XCTAssertEqual(saved.issues(operations: nil), [])
+    let read = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "read" })
+    doc.nodes[read].operations = ["capture_screenshot"]
+    XCTAssertFalse(doc.issues(operations: nil).isEmpty)
+  }
 
   func testOrderedSequencePreservesSelectionAndRejectsBrokenDependencies() throws {
     var document = try KnowledgeDocument(data: fixture)
@@ -395,6 +446,62 @@ final class KnowledgeDocumentTests: XCTestCase {
     XCTAssertFalse(document.issues(operations: nil).isEmpty)
     document.removeRule("r")
     XCTAssertTrue(document.rules.isEmpty)
+  }
+
+  @MainActor func testDeferredKnowledgeStaysWithOriginalRequest() throws {
+    let log = KnowledgeCommunication()
+    let first = UUID()
+    log.begin(id: first, prompt: "first")
+    log.finish(id: first)
+    let duration = log.runs[0].duration
+    log.begin(id: UUID(), prompt: "second")
+    log.operation("render")
+    let finish = log.request(phase: "knowledge_update", model: "test", sent: 42, instructions: "",
+                             context: "previous", images: [], runID: first)
+    finish("updated", 7, false, nil)
+    XCTAssertEqual(log.runs[0].entries.last?.response, "updated")
+    XCTAssertEqual(log.runs[0].duration, duration)
+    XCTAssertEqual(log.runs[1].entries.count, 1)
+    XCTAssertNil(log.runs[1].entries.first?.duration)
+  }
+
+  func testDatasetKnowledgePolicyRoundTrip() throws {
+    var doc = try KnowledgeDocument(data: fixture)
+    let goal = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "goal" })
+    doc.nodes[goal].readFacts = true
+    doc.nodes[goal].learnFacts = true
+    doc.nodes[goal].factFields = ["transform", "renderMode"]
+    let saved = try KnowledgeDocument(data: doc.data())
+    XCTAssertEqual(saved.issues(operations: nil), [])
+    XCTAssertEqual(saved.node("goal")?.readFacts, true)
+    XCTAssertEqual(saved.node("goal")?.learnFacts, true)
+    XCTAssertEqual(saved.node("goal")?.factFields, ["transform", "renderMode"])
+    doc.nodes[goal].learnFacts = false
+    XCTAssertFalse(doc.issues(operations: nil).isEmpty)
+    doc.nodes[goal].factFields = []
+    doc.nodes[goal].readFacts = false
+    XCTAssertEqual(try KnowledgeDocument(data: doc.data()).node("goal")?.readFacts, false)
+  }
+
+  func testScriptObservationPolicyRoundTrip() throws {
+    let data = Data("""
+    {"version":1,"rules":[],"workflows":[{"id":"inspect.example","steps":[{"kind":"script","script":"sample.gsc"}]}],
+     "decisionGraph":{"root":"root","nodes":[
+       {"id":"root","kind":"root","description":"Root","children":["goal"]},
+       {"id":"goal","kind":"goal","description":"Goal","children":["method"]},
+       {"id":"method","kind":"method","description":"Study","children":["read"]},
+       {"id":"read","kind":"observe","description":"Inspect","operations":["inspect.example"]}]}}
+    """.utf8)
+    var doc = try KnowledgeDocument(data: data)
+    let index = try XCTUnwrap(doc.nodes.firstIndex { $0.id == "read" })
+    doc.nodes[index].readFacts = true
+    doc.nodes[index].learnFacts = true
+    let saved = try KnowledgeDocument(data: doc.data())
+    XCTAssertEqual(saved.issues(operations: nil), [])
+    XCTAssertEqual(saved.node("read")?.readFacts, true)
+    XCTAssertEqual(saved.node("read")?.learnFacts, true)
+    doc.nodes[index].operations = ["capture_screenshot"]
+    XCTAssertFalse(doc.issues(operations: nil).isEmpty)
   }
 
   func testWorkspaceBranchesShareGoalsAndPreserveOlderLayouts() throws {

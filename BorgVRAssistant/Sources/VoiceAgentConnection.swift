@@ -67,7 +67,7 @@ final class VoiceAgentSettings: ObservableObject {
   static let maximumProfiles = 32
 
   enum ModelRole: String, CaseIterable {
-    case imageRecognition, orientation
+    case imageRecognition, orientation, knowledge
   }
 
   struct ModelSelection: Equatable {
@@ -109,6 +109,7 @@ final class VoiceAgentSettings: ObservableObject {
     }
   }
   @Published var savesConversation: Bool { didSet { defaults.set(savesConversation, forKey: "voiceAgent.saveConversation") } }
+  @Published var factMode: AssistantFactMode { didSet { defaults.set(factMode.rawValue, forKey: "assistant.factMode") } }
   @Published var confirmsVolumeEdits: Bool { didSet { defaults.set(confirmsVolumeEdits, forKey: "voiceAgent.confirmVolumeEdits") } }
   @Published var onDeviceOnly: Bool { didSet { defaults.set(onDeviceOnly, forKey: "voiceAgent.onDeviceOnly") } }
   @Published var workMinutes: Int {
@@ -178,6 +179,7 @@ final class VoiceAgentSettings: ObservableObject {
     speechRateMultiplier = VoiceAgentSpeechRate.normalized(
       defaults.object(forKey: "voiceAgent.speechRateMultiplier") as? Double ?? VoiceAgentSpeechRate.defaultMultiplier)
     savesConversation = defaults.bool(forKey: "voiceAgent.saveConversation")
+    factMode = AssistantFactMode(rawValue: defaults.string(forKey: "assistant.factMode") ?? "") ?? .on
     confirmsVolumeEdits = defaults.object(forKey: "voiceAgent.confirmVolumeEdits") as? Bool ?? true
     archiveOwnerID = defaults.string(forKey: "voiceAgent.archiveOwner").flatMap(UUID.init(uuidString:)) ?? UUID()
     defaults.set(archiveOwnerID.uuidString, forKey: "voiceAgent.archiveOwner")

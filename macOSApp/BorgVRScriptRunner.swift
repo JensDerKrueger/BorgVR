@@ -670,6 +670,16 @@ final class BorgVRScriptRunner: ObservableObject {
       }
     }
 
+    registerValue("viewangle", [.float, .float, .float]) { [weak self] args in
+      guard let session = self?.session else { return .status(.callbackError) }
+      let direction = SIMD3<Float>(args.float(0), args.float(1), args.float(2))
+      let rotation = session.currentSnapshot().transform.rotation
+      // Local direction toward the viewer. Roll about the view axis is irrelevant.
+      let cosine = simd_quatf(vector: rotation).normalized.act(simd_normalize(direction)).z
+      guard cosine.isFinite else { return .status(.invalidArguments) }
+      return .value(String(acos(min(1, max(-1, cosine))) * 180 / Float.pi))
+    }
+
     register("addrotationx", [.float]) { [weak self] args in
       self?.addRotation(axis: SIMD3<Float>(1, 0, 0), degrees: args.float(0)) ?? .callbackError
     }

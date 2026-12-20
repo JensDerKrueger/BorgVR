@@ -190,7 +190,7 @@ private struct PackageFile: FileDocument {
   func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { .init(regularFileWithContents: data) }
 }
 
-private enum WorkspaceTab: Hashable { case graph, rules, scripts }
+private enum WorkspaceTab: Hashable { case graph, rules, scripts, dataset }
 enum EditorSelection: Equatable { case node(String), rule(String) }
 
 @MainActor
@@ -204,6 +204,7 @@ public struct KnowledgeEditorView: View {
   private let activity: KnowledgeActivity?
   private let status: KnowledgeStatus?
   private let communication: KnowledgeCommunication?
+  private let datasetKnowledge: (title: String, content: AnyView)?
   private let validate: (Data) throws -> Void
   private let apply: ((Data) throws -> Void)?
   @State private var workspace: WorkspaceTab = .graph
@@ -227,6 +228,7 @@ public struct KnowledgeEditorView: View {
   public init(session: KnowledgeEditorSession, activePackage: Data?, bundledPackage: Data? = nil,
               operations: KnowledgeOperations? = nil, activity: KnowledgeActivity? = nil, status: KnowledgeStatus? = nil,
               communication: KnowledgeCommunication? = nil,
+              datasetKnowledge: (title: String, content: AnyView)? = nil,
               validate: @escaping (Data) throws -> Void = { _ in }, apply: ((Data) throws -> Void)? = nil) {
     self.session = session
     self.activePackage = activePackage
@@ -235,6 +237,7 @@ public struct KnowledgeEditorView: View {
     self.activity = activity
     self.status = status
     self.communication = communication
+    self.datasetKnowledge = datasetKnowledge
     self.validate = validate
     self.apply = apply
   }
@@ -272,7 +275,16 @@ public struct KnowledgeEditorView: View {
           activityBar(status, inline: inlineInspector)
           Divider()
         }
-        if let document = session.document {
+        if workspace == .dataset, let datasetKnowledge {
+          Group {
+            switch status?.workspace {
+              case .noDataset: ContentUnavailableView(ke("No dataset open"), systemImage: "cube")
+              case .loading: ProgressView(ke("Loading dataset"))
+              default: datasetKnowledge.content
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let document = session.document {
           HStack(spacing: 0) {
             VStack(spacing: 0) {
               if workspace != .scripts {
@@ -353,50 +365,61 @@ public struct KnowledgeEditorView: View {
       }
   }
 
+  private var workspacePicker: some View {
+    Picker(ke("Workspace"), selection: $workspace) {
+      Text(ke("Graph")).tag(WorkspaceTab.graph)
+      Text(ke("Rules")).tag(WorkspaceTab.rules)
+      Text(verbatim: "GSC").tag(WorkspaceTab.scripts)
+      if let datasetKnowledge {
+        Text(verbatim: datasetKnowledge.title).tag(WorkspaceTab.dataset)
+      }
+    }.labelsHidden()
+  }
+
   private var header: some View {
     HStack(spacing: 9) {
-      Picker(ke("Workspace"), selection: $workspace) {
-        Text(ke("Graph")).tag(WorkspaceTab.graph)
-        Text(ke("Rules")).tag(WorkspaceTab.rules)
-        Text(verbatim: "GSC").tag(WorkspaceTab.scripts)
+      ViewThatFits(in: .horizontal) {
+        workspacePicker.pickerStyle(.segmented).fixedSize()
+        workspacePicker.pickerStyle(.menu)
       }
-      .pickerStyle(.segmented)
-      .labelsHidden()
-      .frame(maxWidth: 320)
       Spacer(minLength: 0)
-      Menu {
-        Button(ke("Open JSON"), systemImage: "folder") { request(.importFile) }
-        Button(ke("Export JSON"), systemImage: "square.and.arrow.up") {
-          run {
-            guard let document = session.document else { return }
-            export = PackageFile(try document.data())
-            exportsPackage = true
-          }
-        }.disabled(session.document == nil)
-        Divider()
-        Button(ke("Reload active package"), systemImage: "arrow.clockwise") { request(.reload) }
-          .disabled(activePackage == nil && !session.hasDraft)
-        Button(ke("Open bundled package"), systemImage: "arrow.counterclockwise") { request(.bundled) }
-          .disabled(bundledPackage == nil)
-      } label: { Image(systemName: "ellipsis.circle") }
-      .help(ke("Package actions"))
-      .accessibilityLabel(ke("Package actions"))
-      if apply != nil {
-        Button { check(save: true) } label: {
-          ViewThatFits(in: .horizontal) {
-            Label(ke("Use package"), systemImage: "checkmark")
-              .fixedSize()
-            Image(systemName: "checkmark")
-          }
-        }
-        .buttonStyle(.borderedProminent)
-        .help(ke("Use package"))
-        .accessibilityLabel(ke("Use package"))
-        .disabled(!session.hasDraft || session.document == nil)
-      }
+      if workspace != .dataset { packageActions }
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
+  }
+
+  @ViewBuilder private var packageActions: some View {
+    Menu {
+      Button(ke("Open JSON"), systemImage: "folder") { request(.importFile) }
+      Button(ke("Export JSON"), systemImage: "square.and.arrow.up") {
+        run {
+          guard let document = session.document else { return }
+          export = PackageFile(try document.data())
+          exportsPackage = true
+        }
+      }.disabled(session.document == nil)
+      Divider()
+      Button(ke("Reload active package"), systemImage: "arrow.clockwise") { request(.reload) }
+        .disabled(activePackage == nil && !session.hasDraft)
+      Button(ke("Open bundled package"), systemImage: "arrow.counterclockwise") { request(.bundled) }
+        .disabled(bundledPackage == nil)
+    } label: { Image(systemName: "ellipsis.circle") }
+    .help(ke("Package actions"))
+    .accessibilityLabel(ke("Package actions"))
+    if apply != nil {
+      Button { check(save: true) } label: {
+        ViewThatFits(in: .horizontal) {
+          Label(ke("Use package"), systemImage: "checkmark")
+            .fixedSize()
+          Image(systemName: "checkmark")
+        }
+      }
+      .buttonStyle(.borderedProminent)
+      .help(ke("Use package"))
+      .accessibilityLabel(ke("Use package"))
+      .disabled(!session.hasDraft || session.document == nil)
+    }
   }
 
   private func navigationBar(asList: Bool, inline: Bool) -> some View {

@@ -73,9 +73,9 @@ extension AssistantKnowledge {
           case "progress": return tokens.count == 3
           case "set":
             guard tokens.count >= 3 else { return false }
-            if ["capture", "difference", "select", "selected"].contains(tokens[2]) { usesImaging = true }
+            if ["capture", "difference", "select", "selected", "recall"].contains(tokens[2]) { usesImaging = true }
             switch tokens[2] {
-            case "select", "selected": return tokens.count == 4
+            case "select", "selected", "recall": return tokens.count == 4
             case "capture": return (4...5).contains(tokens.count)
             case "difference": return tokens.count == 5
             default:
@@ -173,6 +173,12 @@ final class AssistantScriptRuntime {
   var onScriptLine: ((Int?) -> Void)?
   var onRetry: ((String) -> Void)?
   var direct: Bool { !(model is any AssistantPreviewModel) }
+
+  struct KnowledgeAccess {
+    let id: String
+    let read: Bool
+    let learn: Bool
+  }
 
   struct Output {
     var report: [String: Any] = [:]
@@ -280,7 +286,7 @@ final class AssistantScriptRuntime {
   }
 
   func run(_ asset: AssistantKnowledge.Script, channel: Int, at version: AssistantEvidenceVersion,
-           request: String, state: [String: Any], deadline: ContinuousClock.Instant,
+           request: String, state: [String: Any], deadline: ContinuousClock.Instant, access: KnowledgeAccess,
            progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
     let script = try asset.compile().program
     script.onLine = { [weak self] line in self?.onScriptLine?(line) }
@@ -298,16 +304,13 @@ final class AssistantScriptRuntime {
       guard report.note != nil || !report.fields.isEmpty else { throw VoiceAgentError.commandFailed }
       return Output(report: report.fields, findings: report.measurements, note: report.note)
     }
-    let dataset = (state["dataset"] as? [String: Any] ?? [:]).filter {
-      ["description", "dimensions", "physicalExtentMeters"].contains($0.key)
-    }
     let timing = AssistantScriptTiming()
     return try await AssistantScriptTiming.local.withValue(timing) {
       try await RenderOperationTiming.local.withValue(timing.render) {
         try await runImaging(script, asset: asset, channel: channel, at: version, request: request,
                              initialMode: (state["renderMode"] as? String).flatMap(VoiceAgentFeatures.Mode.init(rawValue:)),
                              initialIso: (state["normalizedIsoValue"] as? NSNumber)?.floatValue,
-                             dataset: dataset, deadline: deadline, timing: timing, progress: progress)
+                             deadline: deadline, timing: timing, access: access, progress: progress)
       }
     }
   }
@@ -337,11 +340,13 @@ final class AssistantScriptRuntime {
   private func runImaging(_ script: CommandInterpreter, asset: AssistantKnowledge.Script,
                           channel: Int, at version: AssistantEvidenceVersion, request: String,
                           initialMode: VoiceAgentFeatures.Mode?, initialIso: Float?,
-                          dataset: [String: Any], deadline: ContinuousClock.Instant, timing: AssistantScriptTiming,
+                          deadline: ContinuousClock.Instant, timing: AssistantScriptTiming, access: KnowledgeAccess,
                           progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
     var output = Output()
     let report = Report()
     let vision = model as? any AssistantPreviewModel
+    let scope = workspace.factMode == .off ? nil : workspace.factScope
+    let canLearn = access.learn && workspace.factMode == .on
     script.setVariable("channel", String(channel))
     script.setVariable("model", vision == nil ? "0" : "1")
     let enabledModes = workspace.features.modes
@@ -484,8 +489,47 @@ final class AssistantScriptRuntime {
     report.register(in: script, imaging: imaging)
     var seriesStart = 0
     var descriptions: [AssistantPreviewDescription] = []
+    var observations: [AssistantPreviewRecord] = []
     var selection: AssistantPreviewSelection?
     var parentSelection: AssistantPreviewSelection?
+    // Historical descriptions are selection inputs only. They are never exposed
+    // as captured images, and a miss leaves the script free to gather new ones.
+    script.registerValueCommand("recall", [.string]) { [weak script, self] args in
+      guard let script, !stored, !report.published, case .string(let instructions) = args[0]
+      else { return .status(.invalidArguments) }
+      guard let vision, access.read, let scope, workspace.factMode != .off, workspace.factScope == scope,
+            let rows = workspace.datasetFacts.attempt({
+              try workspace.datasetFacts.versions(scope).first?.series?.first { $0.id == access.id }?.rows ?? []
+            }), !rows.isEmpty else { return .value("none") }
+      let modes = enabledModes.filter { $0 == initialMode || canSwitch }
+      var available: [String: AssistantPreviewTools.Candidate] = [:]
+      var lines: [AssistantPreviewDescription] = []
+      for (index, row) in rows.enumerated() {
+        let number = String(index + 1)
+        guard let candidate = row.candidate(id: "\(prefix)-saved-\(number)", channel: channel,
+                                             modes: modes, usesIsovalue: asset.usesIsovalue) else { continue }
+        available[number] = candidate
+        lines.append(.init(id: number, description: row.line, historical: true))
+      }
+      guard !available.isEmpty else { return .value("none") }
+      return .status(script.suspend { [self] in
+        progress(.selectingPreview, nil)
+        let start = ContinuousClock.now
+        defer { timing.recordModelTime(since: start) }
+        let choice = try await selectPreview(using: vision, request: request,
+          instructions: instructions, descriptions: lines, check: check)
+        guard let id = choice.previewID, let candidate = available[id], let line = lines.first(where: { $0.id == id }),
+              workspace.factMode != .off, workspace.factScope == scope else { return "none" }
+        // Bind only the chosen setting to a fresh, invocation-local handle.
+        _ = tools.publish([candidate], at: version, direct: false)
+        descriptions = [.init(id: candidate.id, description: line.description, historical: true)]
+        selection = .init(previewID: candidate.id, rgb: choice.rgb)
+        report.published = true
+        output.report = ["historical_setting": id, "source": access.id]
+        traceState("dataset knowledge selection", output.report)
+        return choice.rgb == nil ? "original" : "colored"
+      })
+    }
     script.registerValueCommand("selected", [.string]) { args in
       guard case .string(let key) = args[0], let id = selection?.previewID,
             let row = report.previewRows.first(where: { $0["id"] as? String == id }),
@@ -537,8 +581,16 @@ final class AssistantScriptRuntime {
         let series = Array(tools.candidates.dropFirst(seriesStart))
         let start = ContinuousClock.now
         defer { timing.recordModelTime(since: start) }
-        descriptions += try await describePreviews(series, using: imageModel, dataset: dataset,
+        let captions = try await describePreviews(series, using: imageModel,
           instructions: instructions, batchSize: size, check: check, progress: progress)
+        for (candidate, caption) in zip(series, captions) {
+          if let row = AssistantPreviewRecord(candidate, description: caption.description) {
+            observations.append(row)
+            descriptions.append(.init(id: caption.id, description: row.line))
+          } else {
+            descriptions.append(caption)
+          }
+        }
         return ""
       }
     }
@@ -592,6 +644,12 @@ final class AssistantScriptRuntime {
       output.report.merge(report.fields) { original, _ in original }
       output.note = report.note
       if !descriptions.isEmpty { tools.described(descriptions) }
+      if canLearn, let scope, !observations.isEmpty, observations.count == descriptions.count,
+         workspace.factMode == .on, workspace.factScope == scope {
+        workspace.datasetFacts.attempt {
+          try workspace.datasetFacts.remember(.init(id: access.id, rows: observations), in: scope)
+        }
+      }
       return output
     } catch {
       // Keep the frame on Stop or takeover. Otherwise restore the original settings.
@@ -601,14 +659,16 @@ final class AssistantScriptRuntime {
   }
 
   private func describePreviews(_ series: [AssistantPreviewTools.Candidate], using model: any AssistantImageModel,
-                                dataset: [String: Any], instructions: String, batchSize: Int, check: () throws -> Void,
+                                instructions: String, batchSize: Int, check: () throws -> Void,
                                 progress: (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> [AssistantPreviewDescription] {
     var descriptions: [AssistantPreviewDescription] = []
     for start in stride(from: 0, to: series.count, by: batchSize) {
-      let images = series.dropFirst(start).prefix(batchSize).map { (id: $0.id, png: $0.png) }
+      let images = try series.dropFirst(start).prefix(batchSize).map { item in
+        guard let png = item.png else { throw VoiceAgentError.protocolViolation }
+        return (id: item.id, png: png)
+      }
       progress(.describingPreviews, "\(start + images.count) / \(series.count)")
-      let context = AssistantPreviewDescriptionContext(dataset: dataset, previewCount: series.count,
-                                                      firstPreviewIndex: start + 1, previousDescription: descriptions.last?.description,
+      let context = AssistantPreviewDescriptionContext(previewCount: series.count, firstPreviewIndex: start + 1,
                                                       instructions: instructions)
       let batch = try await model.retryStructuredPhase(onRetry: { self.onRetry?($0) }) {
         try check()
@@ -643,7 +703,7 @@ final class AssistantScriptRuntime {
       }
       if let id = selection.previewID {
         guard descriptions.contains(where: { $0.id == id }) else {
-          try reject("Unknown preview_id. Copy an exact ID from the supplied descriptions, not an image number. Available IDs: " +
+          try reject("Unknown preview_id. Copy an exact ID from the supplied descriptions. Available IDs: " +
                      descriptions.map(\.id).joined(separator: ", "))
         }
         if let rgb = selection.rgb, rgb.count != 3 || !rgb.allSatisfy({ (0...1).contains($0) }) {

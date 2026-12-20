@@ -65,7 +65,10 @@ def test(root=ROOT, *, five_images=False, values=None, profile=None):
             {"role": "system", "content": "Describe the current orientation." if profile == "orient-anything-v2"
              else "Describe the image briefly."},
             {"role": "user", "content": content}],
-            "structured_outputs": {"grammar": 'root ::= "descriptions"'}}
+            "structured_outputs": {"json": {
+                "type": "object", "additionalProperties": False, "required": ["descriptions"],
+                "properties": {"descriptions": {"type": "array", "minItems": 1, "maxItems": 1,
+                                                "items": {"type": "string"}}}}}}
         message = request("/v1/chat/completions", body)["choices"][0]["message"]
         descriptions = json.loads(message["content"])["descriptions"]
         if not isinstance(descriptions, list) or len(descriptions) != 1 or not descriptions[0].strip():

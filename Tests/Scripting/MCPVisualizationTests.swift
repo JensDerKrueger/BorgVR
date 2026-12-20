@@ -692,6 +692,17 @@ struct MCPVisualizationTests {
     resize \(frameWidth) \(frameHeight) pixels frame
     set window getwindowstate
     log $window
+    setrotationquaternion 0 0.70710678 -0.70710678 0
+    set front viewangle 0 -1 0
+    expect $front < 0.1
+    set back viewangle 0 1 0
+    expect $back > 179.9
+    set top viewangle 0 0 -1
+    expect $top > 89.9
+    expect $top < 90.1
+    setrotationquaternion 0 0 1 0
+    set roll viewangle 0 0 1
+    expect $roll < 0.1
     settransferfunctionjson 0 '[[0,0,0,0],[12,34,56,255]]'
     settransferfunctioncomponent 0 2 '[[0.25,0],[0.35,1],[0.5,0],[0.75,1]]'
     set savedTF gettransferfunction 0

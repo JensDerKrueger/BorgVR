@@ -4,6 +4,7 @@ opendataset 368AF4AC-CD8F-46B5-8C94-1D771EA3FE25
 setdir AgentTests
 setspeech false
 setprompttimeout 300
+setfactcache off
 clearcontext
 set prevParallel getstate renderingOptions.parallelProjection
 set prevFov getstate renderingOptions.screenFieldOfViewDegrees
@@ -21,20 +22,20 @@ waitloaded
 screenshot "orientation-start.png"
 
 test "Bones and front view"
-set initial getstate transform.rotation
 prompt "Ändere die TF so dass die Knochen sichtbar werden und drehe den Datensatz so dass ich von vorne auf ihn schaue."
 set status promptstatus
 expect $status == completed
-set front getstate transform.rotation
-expect $front != $initial
+# Visible Human: front is -Y, crown is -Z in dataset coordinates.
+set front viewangle 0 -1 0
+expect $front <= 15
 screenshot "front.png"
 
 test "Top view"
 prompt "Drehe den Datensatz so dass ich von oben auf ihn schaue."
 set status promptstatus
 expect $status == completed
-set top getstate transform.rotation
-expect $top != $front
+set top viewangle 0 0 -1
+expect $top <= 15
 screenshot "top.png"
 
 setparallelprojection $prevParallel

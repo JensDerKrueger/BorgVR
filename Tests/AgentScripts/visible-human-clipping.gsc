@@ -4,6 +4,7 @@ opendataset 368AF4AC-CD8F-46B5-8C94-1D771EA3FE25
 setdir AgentTests
 setspeech false
 setprompttimeout 300
+setfactcache off
 clearcontext
 set prevParallel getstate renderingOptions.parallelProjection
 set prevFov getstate renderingOptions.screenFieldOfViewDegrees
@@ -27,6 +28,13 @@ set status promptstatus
 expect $status == completed
 set clipped promptused set_clipping
 expect $clipped == true
+set near getstate clipMinimum.1
+set far getstate clipMaximum.1
+set front viewangle 0 -1 0
+if $front <= 15
+  expect $near > 0
+  expect $far == 1
+endif
 screenshot "skull.png"
 
 test "Reset clipping"

@@ -10,6 +10,9 @@ extension KnowledgeCommunication.Run {
     }
 
     var lines = ["BorgVR | \(id.uuidString)", "User: \(prompt)", "Model calls: \(calls)"]
+    if calls > 0 {
+      lines.append("Reported tokens (\(measuredCalls)/\(calls) calls): input=\(inputTokens) output=\(outputTokens) total=\(inputTokens + outputTokens)")
+    }
     if let duration {
       lines += ["Total: \(elapsed(duration)) | Model: \(elapsed(modelTime)) | Other: \(elapsed(max(.zero, duration - modelTime)))"]
     }
@@ -20,6 +23,9 @@ extension KnowledgeCommunication.Run {
       if let duration = entry.duration { lines.append("Duration: \(elapsed(duration))") }
       if let model = entry.model {
         lines.append("Model: \(model) | Sent: \(entry.sent) B | Received: \(entry.received) B")
+        if let t = entry.tokens {
+          lines.append("Tokens: input=\(t.input.map(String.init) ?? "unknown") output=\(t.output.map(String.init) ?? "unknown") estimated_input=\(t.estimate) context=\(t.limit)\(t.fallback ? " (fallback)" : "") reserved_output=\(t.reserved)")
+        }
       }
       if !entry.instructions.isEmpty { lines += ["System:", entry.instructions] }
       if !entry.request.isEmpty { lines += ["Request:", entry.request] }

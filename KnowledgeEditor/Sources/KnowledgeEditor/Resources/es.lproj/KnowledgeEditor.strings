@@ -1,4 +1,11 @@
 "Knowledge editor" = "Editor de conocimientos";
+"Dataset knowledge" = "Conocimiento del conjunto de datos";
+"Read knowledge document" = "Leer el documento de conocimiento";
+"Reuse stored preview descriptions" = "Reutilizar descripciones de vistas previas guardadas";
+"Store preview descriptions and settings" = "Guardar descripciones y ajustes de vistas previas";
+"Learn from user corrections" = "Aprender de las correcciones del usuario";
+"Learn from verified findings" = "Aprender de observaciones verificadas";
+"Invalid dataset knowledge settings." = "Ajustes de conocimiento de datos no válidos.";
 "Done" = "Listo";
 "Copy request log without images" = "Copiar el registro de la solicitud sin imágenes";
 "Export request log with images as ZIP" = "Exportar el registro de la solicitud con imágenes en ZIP";
@@ -8,6 +15,8 @@
 "Model calls only" = "Solo llamadas al modelo";
 "Other time" = "Otros";
 "Total time" = "Total";
+"Context budget" = "Límite de contexto";
+"Response reserve" = "Reserva de respuesta";
 "Clear communication log" = "Borrar el registro de comunicaciones";
 "No requests yet" = "Sin solicitudes";
 "Older entries omitted" = "Se han omitido entradas anteriores";
@@ -127,6 +136,11 @@
 "Delete selected item?" = "¿Eliminar el elemento seleccionado?";
 "Delete" = "Eliminar";
 "Description" = "Descripción";
+"Run on selection" = "Ejecutar al seleccionar";
+"Only selectable steps in a decision can run on selection." = "Solo se pueden ejecutar al seleccionar los pasos seleccionables de una decisión.";
+"Goal check" = "Comprobación del objetivo";
+"Success criteria" = "Criterios de éxito";
+"Run the goal check after image recognition on each new render, without arguments." = "Comprueba el objetivo después del reconocimiento de cada nueva imagen, sin argumentos.";
 "Parent nodes" = "Nodos superiores";
 "Operations" = "Operaciones";
 "Child nodes" = "Nodos secundarios";

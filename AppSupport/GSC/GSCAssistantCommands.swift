@@ -3,7 +3,7 @@ import Foundation
 
 /// Installed only by the desktop host, never in the agent's own GSC runtime.
 @MainActor
-final class AssistantScriptCommands: ScriptAutomation {
+final class GSCAssistantCommands: ScriptAutomation {
   private let controller: VoiceAgentController
   private var session: AssistantScriptSession?
 
@@ -69,6 +69,33 @@ final class AssistantScriptCommands: ScriptAutomation {
     }
     command("clearcontext") { session, _ in
       try session.clear()
+      return ""
+    }
+    command("setfactcache", [.string]) { session, args in
+      try session.setFactMode(args.string(0))
+      return ""
+    }
+    command("getfacts", value: true) { session, _ in try await session.facts() }
+    command("setfacts", [.string]) { session, args in
+      try session.setFacts(args.string(0))
+      return ""
+    }
+    command("waitfacts") { session, _ in
+      _ = try await session.facts()
+      return ""
+    }
+    command("clearfacts") { session, _ in
+      try session.clearFacts(all: false)
+      return ""
+    }
+    command("clearallfacts") { session, _ in
+      try session.clearFacts(all: true)
+      return ""
+    }
+    command("exportfacts", [.string]) { session, args in
+      guard let url = output(args.string(0), "json") else { throw CocoaError(.fileWriteInvalidFileName) }
+      try await session.exportFacts().write(to: url, options: .atomic)
+      log("Dataset knowledge: \(url.path)")
       return ""
     }
     command("setspeech", [.bool]) { session, args in

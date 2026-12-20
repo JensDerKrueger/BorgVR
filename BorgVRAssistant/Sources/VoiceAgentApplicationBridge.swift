@@ -137,6 +137,8 @@ public protocol VoiceAgentApplicationBridge: AnyObject {
   // No dataset is a valid application context, not an unavailable assistant.
   var context: VoiceAgentContext? { get }
   var applicationDatasetContext: VoiceAgentContext? { get }
+  /// Unlike the live edit lease, the unmodified original has no persistent edit ID.
+  var persistentEditStateID: UUID? { get }
   var rendererReady: Bool { get }
   var datasetID: String? { get }
   var hasTransferFunctions: Bool { get }

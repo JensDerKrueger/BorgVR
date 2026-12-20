@@ -17,6 +17,8 @@ port by role. There is no model router, cross-model traffic or shared session.
 The general endpoint uses vLLM; the two specialist endpoints run separate
 instances of `vision_server.py`. They report their actual model IDs and support
 only the BorgVR image messages via the Chat Completions envelope. Molmo3 returns
-ordered image descriptions or recognition with an optional normalized point.
+ordered image descriptions or recognition with an optional normalized point
+and image-relative extent (local, global or unknown). Extent is judged from
+the current render, independently of the requested action or prior views.
 Orient Anything V2 estimates pose; its description is formatted by the adapter.
 The text-only connection check is a readiness probe, not a visual assessment.

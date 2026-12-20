@@ -41,14 +41,15 @@ public struct KnowledgeOperations {
     self.automatic = automatic ?? observations
   }
 
-  func allowed(for kind: NodeKind, workflows: Set<String>, onRender: Bool = false) -> Set<String> {
-    switch kind {
+  func allowed(for kind: NodeKind, workflows: Set<String>, onRender: Bool = false, runOnSelection: Bool = false) -> Set<String> {
+    let tools = switch kind {
       case .method: observations.union(workflows).union(changes)
       case .automatic: onRender ? automatic : automatic.intersection(observations.union(changes)).union(workflows)
       case .observe, .verify: observations.union(workflows)
       case .apply: changes
-      default: []
+      default: Set<String>()
     }
+    return runOnSelection ? tools.intersection(automatic.union(workflows)) : tools
   }
 }
 
@@ -120,6 +121,8 @@ struct KnowledgeTransition: Codable, Equatable {
 }
 
 struct KnowledgeNode: Identifiable {
+  var isGoalAssessment: Bool { kind == .automatic && operations == ["inspect.goal"] }
+
   enum ObservationModel: String { case orientation }
   var observationModel: ObservationModel?
   var id: String
@@ -137,11 +140,17 @@ struct KnowledgeNode: Identifiable {
   var arguments = ""
   var argumentsFrom: String?
   var onRender = false
+  var runOnSelection = false
+  var runsAutomatically: Bool { kind == .automatic || runOnSelection }
   var oncePerGoal = false
   var firstAvailable = false
   var transitions: [KnowledgeTransition] = []
   var ifAvailable = false
   var ruleIDs: [String] = []
+  var readFacts = false
+  var learnFacts = false
+  var factFields: [String] = []
+  static let settingKeys = ["renderMode", "transform", "clipMinimum", "clipMaximum", "normalizedIsoValue", "lighting", "transferFunction"]
   fileprivate var fields: [String: Any] = [:]
 
   fileprivate var json: [String: Any] {
@@ -154,7 +163,11 @@ struct KnowledgeNode: Identifiable {
     result["returnTo"] = returnTo
     result["arguments"] = arguments.isEmpty ? nil : arguments
     result["argumentsFrom"] = argumentsFrom
+    result["readFacts"] = readFacts ? true : nil
+    result["learnFacts"] = learnFacts ? true : nil
+    result["factFields"] = factFields.isEmpty ? nil : factFields
     result["onRender"] = onRender ? true : nil
+    result["runOnSelection"] = runOnSelection ? true : nil
     result["oncePerGoal"] = oncePerGoal ? true : nil
     result["firstAvailable"] = firstAvailable ? true : nil
     result["transitions"] = transitions.isEmpty ? nil : transitions.map(\.json)
@@ -277,9 +290,12 @@ struct KnowledgeDocument {
                          operations: list("operations"),
                          selection: fields["selection"] as? String ?? "", returnTo: fields["returnTo"] as? String,
                          arguments: fields["arguments"] as? String ?? "", argumentsFrom: fields["argumentsFrom"] as? String,
-                         onRender: fields["onRender"] as? Bool ?? false, oncePerGoal: fields["oncePerGoal"] as? Bool ?? false,
+                         onRender: fields["onRender"] as? Bool ?? false, runOnSelection: fields["runOnSelection"] as? Bool ?? false,
+                         oncePerGoal: fields["oncePerGoal"] as? Bool ?? false,
                          firstAvailable: fields["firstAvailable"] as? Bool ?? false, transitions: transitions,
-                         ifAvailable: fields["ifAvailable"] as? Bool ?? false, ruleIDs: list("ruleIDs"), fields: fields)
+                         ifAvailable: fields["ifAvailable"] as? Bool ?? false, ruleIDs: list("ruleIDs"),
+                         readFacts: fields["readFacts"] as? Bool ?? false, learnFacts: fields["learnFacts"] as? Bool ?? false,
+                         factFields: list("factFields"), fields: fields)
       }
     } else {
       rootID = nil
@@ -343,7 +359,7 @@ struct KnowledgeDocument {
       return owners.allSatisfy { owner in
         guard let a = owner.children.firstIndex(of: step.id), let b = owner.children.firstIndex(of: id) else { return false }
         if earlier { return b < a }
-        if b < a { return owner.kind == .method && node(id)?.kind != .automatic }
+        if b < a { return owner.kind == .method && node(id)?.runsAutomatically == false }
         guard b > a else { return false }
         return owner.returnTo == nil || !owner.children[(a + 1)..<b].contains { node($0)?.kind == .apply }
       }
@@ -489,6 +505,12 @@ struct KnowledgeDocument {
       func add(_ issue: String) { result.append(value.id + ": " + ke(issue)) }
       if (try? Self.validateID(value.id)) == nil { add("Invalid or reserved identifier.") }
       if !visited.contains(value.id) { add("This node is not reachable from the root.") }
+      if ((value.readFacts || value.learnFacts) && value.kind != .datasetOpen && value.kind != .goal &&
+          !value.operations.contains(where: { scriptReferences[$0] != nil })) ||
+         (!value.factFields.isEmpty && (value.kind != .goal || !value.learnFacts)) ||
+         Set(value.factFields).count != value.factFields.count || !Set(value.factFields).isSubset(of: KnowledgeNode.settingKeys) {
+        add("Invalid dataset knowledge settings.")
+      }
       if !Self.validText(value.description, limit: 1200) { add("A description is required and must not exceed 1200 UTF-8 bytes.") }
       if !value.capability.isEmpty && !Self.validText(value.capability, limit: 240) {
         add("A capability must contain text and fit within 240 UTF-8 bytes.")
@@ -505,15 +527,24 @@ struct KnowledgeDocument {
       if let target = value.returnTo, !returnTargets(for: value).contains(target) {
         add("Return to an earlier step that includes a change in the loop and does not skip a required read.")
       }
+      if value.runOnSelection && (!value.kind.isStep || value.kind == .automatic || parents(of: value.id).contains {
+        $0.kind != .method || $0.onRender
+      }) { add("Only selectable steps in a decision can run on selection.") }
       if (value.ifAvailable && value.kind != .automatic) ||
-          (value.kind == .automatic && value.operations.count != 1 && !value.firstAvailable) {
+          (value.runsAutomatically && value.operations.count != 1 && !value.firstAvailable) {
         add("Select one operation or use the first available operation.")
       }
-      if !value.arguments.isEmpty && (value.kind != .automatic || value.arguments.utf8.count > 4096 ||
+      if !value.arguments.isEmpty && (!value.runsAutomatically || value.arguments.utf8.count > 4096 ||
           !((try? JSONSerialization.jsonObject(with: Data(value.arguments.utf8))) is [String: Any])) {
         add("Arguments must be a JSON object of at most 4096 bytes.")
       }
       let earlier = relatedSteps(value, earlier: true)
+      if value.operations.contains("inspect.goal") &&
+        (!value.isGoalAssessment || value.oncePerGoal || !value.arguments.isEmpty || value.argumentsFrom != nil ||
+         parents(of: value.id).contains(where: { !$0.onRender }) ||
+         !earlier.contains(where: { node($0)?.operations.contains("inspect.render") == true })) {
+        add("Run the goal check after image recognition on each new render, without arguments.")
+      }
       let targets = relatedSteps(value, earlier: false)
       if let source = value.argumentsFrom, value.kind != .automatic || !earlier.contains(source) {
         add("Choose an earlier step as the source.")
@@ -551,7 +582,7 @@ struct KnowledgeDocument {
           Set(value.operations).count != value.operations.count { add("The operation list is invalid for this node.") }
       if let known {
         let allowed = known.allowed(for: value.kind, workflows: workflowIDs,
-                                    onRender: parents(of: value.id).contains(where: \.onRender))
+                                    onRender: parents(of: value.id).contains(where: \.onRender), runOnSelection: value.runOnSelection)
         if !Set(value.operations).isSubset(of: allowed) { add("An operation is unknown or not allowed for this type of node.") }
       }
       let linked = value.ruleIDs.compactMap(rule)
