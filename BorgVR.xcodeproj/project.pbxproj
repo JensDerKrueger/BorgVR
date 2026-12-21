@@ -468,6 +468,7 @@
 				BorgVRHistogramBuilder.swift,
 				BORGVRMetaData.swift,
 				BorgVRMetalVolumeEditProcessor.swift,
+				BorgVRScalarWindow.swift,
 				BorgVRSettingsArchive.swift,
 				BorgVRSharedConstants.swift,
 				BorgVRVolumeEditBrickCache.swift,
@@ -667,6 +668,11 @@
 			path = AppSupport/GSC;
 			sourceTree = SOURCE_ROOT;
 		};
+		57D120000000000000000001 /* Research */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Research;
+			sourceTree = "<group>";
+		};
 		57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = KnowledgeEditor/Sources/KnowledgeEditor;
@@ -750,6 +756,7 @@
 				57A001532E70000300000001 /* TransferFunctions */,
 				57A000102E70000100000001 /* AppSupport */,
 				57A351710000000000000012 /* BorgVRAssistant */,
+				57D120000000000000000001 /* Research */,
 				560B00012E00000000000001 /* BORGVR-Services */,
 				560D09552D98280400EAD023 /* BORGVR-Render */,
 				565582772D4E5EAF008E7CE6 /* BORGVR-IO */,
@@ -1008,6 +1015,7 @@
 			fileSystemSynchronizedGroups = (
 				560A00012E00000000000003 /* TerminalServerApp */,
 				565582772D4E5EAF008E7CE6 /* BORGVR-IO */,
+				57D120000000000000000001 /* Research */,
 			);
 			name = TerminalServerApp;
 			packageProductDependencies = (
@@ -1147,6 +1155,7 @@
 			fileSystemSynchronizedGroups = (
 				57A351710000000000000013 /* Sources */,
 				57A620261216000000000001 /* AppSupport/GSC */,
+				57D120000000000000000001 /* Research */,
 				57ED17000000000000000004 /* KnowledgeEditor/Sources/KnowledgeEditor */,
 			);
 			name = BorgVRAssistant;

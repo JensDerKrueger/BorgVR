@@ -6,6 +6,8 @@ For one to three CUDA endpoints, see [multi-model setup](MULTI.de.md) (German). 
 
 The AI assistant runs in BorgVR. This optional GPU deployment serves a vision-capable model through vLLM. Container `vllm` performs inference. `model-gateway` provides HTTPS and only forwards `GET /v1/models` and `POST /v1/chat/completions`. It has no prompts, tools or BorgVR sessions. If you select **OpenAI** in BorgVR, no local model server is required.
 
+The vLLM launcher selects XGrammar with `disable_any_whitespace=true` at server startup. This prevents unbounded formatting whitespace between JSON fields without removing spaces in string values. Structured output schemas must be compatible with XGrammar. The separate vision adapters are unaffected.
+
 ## Check prerequisites
 
 Use Linux x86-64 with a working NVIDIA/CUDA or AMD/ROCm driver, Docker Engine, Docker Compose v2, Python 3 and OpenSSL. Available VRAM and disk space depend on the model profile and context. Run `./setup.sh profiles` to list the presets. If Docker or GPU integration is missing on Ubuntu, `sudo ./setup-host.sh --backend cuda` (or `--backend rocm`) prepares it. Registering the NVIDIA runtime requires explicit `--allow-docker-restart` and can interrupt other containers. Don't add it on a shared host without a maintenance window.

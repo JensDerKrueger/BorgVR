@@ -12,6 +12,20 @@ The build phase runs `Scripts/build-info-strings.sh` to generate the input plist
 
 The knowledge editor can still be tested independently with `swift test --package-path Tests --filter KnowledgeEditorTests`.
 
+## Baseline and graph
+
+The selected engine belongs to the model selection, not the knowledge package.
+The default is the graph described below. The baseline enters a separate
+decision loop before intake, without loading a package. Only the general
+profile receives the current user request, any clarification within this task,
+the app snapshot, up to eight recent events, native tool definitions and, when
+that profile permits, the current rendered image. A change invalidates the
+image; reads can reuse it. Earlier conversation is available through the
+normal history tool. There is no separate recognition, planning, verification,
+learning or expert workflow. Full TF table writes remain local in both modes.
+Both loops use the same schema validation, tool dispatch, permissions, time
+limit and communication export. An answer is the model's claim, not a verdict.
+
 ## Authority and decision loop
 
 The desktop GSC host injects [`GSCAssistantCommands`](../AppSupport/GSC/GSCAssistantCommands.swift) through the optional `ScriptAutomation` interface. Each test script owns an `AssistantScriptSession` with ephemeral history, profile selection, speech and diagnostics. Requests enter the same `VoiceAgentController.submit` as chat, including image-sharing policy and approval checks. Neither the shared command interpreter nor the renderer imports the assistant. Embedded expert workflows cannot register these host commands or start nested requests. See [Visible Human scripts](../Tests/AgentScripts).
@@ -34,10 +48,11 @@ The local store is separate from the conversation, graph package and per-task sc
 - Numbered text lines are shown in dataset knowledge and included in `getfacts` and `exportfacts`. The selection model receives only compatible lines of the requested series, not the whole archive. The backing values are kept separately from generated text so neither an LLM knowledge revision nor a line selection can rewrite measured settings. `setfacts` changes the prose, not observations. Deleting dataset knowledge clears both.
 - `learnFacts` on the dataset-open node captures reusable user assertions. Goals learn from verified visual results; a named target requires positive current recognition. `factFields` selects view parameters. The latest settings for up to 16 subjects are stored separately from model prose. For a single-channel 1D TF, the archive stores normalized x positions with RGBA8 values. Piecewise linear reconstruction must stay within one intensity unit per component at the original resolution; curves needing more than 128 stops are omitted.
 - `apply_saved_transfer_function` restores a named curve and its saved mode through the same command path as previews, without applying the saved transform or clipping. It requires a reading goal, compatible render mode and TF tools. Camera and clipping remain separate choices.
-- After the foreground request, `knowledge_update` receives previous prose, reusable user facts and verified image descriptions. A goal verdict gates learning but its text, receipts and parameter snapshots are not learning inputs. Identical subject/settings do not cause another revision. The knowledge profile defaults to the general profile and rewrites a short document (target 120 words). A failed, empty or invalid revision preserves the prior text; confirmed numeric settings can still be saved. Revisions serialize per dataset. Manual writes and deletion invalidate pending work. Progress appears in the original run's log, outside the interactive time. The queue lives only in this app process.
+- The working cache holds up to 32 individual observations, linked to the generating run, observed model calls, app build, package and resolved GSC digest, and measured settings where available. There is no model-driven rewrite of the entire dataset document. The latest six abbreviated records are available at reading nodes, not treated as fresh visibility checks. Old prose remains a local note. Explicitly retained research records use a separate encrypted notebook and key, independent of cache rotation and script deletion.
+- [Research protocols](../Research.md) are offered by the open workspace's rules. Intake can draft a neutral question, never authorize release. Only an explicit local action runs a measurement. A numbered shortcut for a fully specified nonvisual task can resolve a single-operation method without the intervening navigation decisions. It cannot grant capabilities. Existing tool, revision and receipt checks remain in force.
 - The ingestion flag `frameTarget` permits reframing; it does not predict target size. For each new render, recognition distinguishes hidden, uncertain and visible. A visible target has image-relative extent `local`, `global` or `unknown`. Only with permission, a confident point and current screenshot does the graph receive `framing_extent`. The shipped local edge focuses once and takes another screenshot. An older image server without extent does not trigger automatic zoom.
 
-The desktop GSC commands are documented in [the manual](../html/gsc.html). They are not available to model-authored operations or embedded expert assets. No background analysis is scheduled.
+The desktop GSC commands are documented in [the manual](../html/gsc.html). They are not available to model-authored operations or embedded expert assets. The separate terminal research process can monitor a private catalog or approved investigation without a viewer.
 
 ## Knowledge packages
 

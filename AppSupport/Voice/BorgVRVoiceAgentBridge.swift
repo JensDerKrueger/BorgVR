@@ -196,6 +196,33 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     }.eraseToAnyPublisher()
   }
 
+  func captureVolume() throws -> VoiceVolumeCapture {
+    guard let dataset = service.applicationState().dataset, let dims = dataset.dimensions else {
+      throw VoiceAgentError.contextChanged
+    }
+    var points = [VoiceVolumeCapture.Point]()
+    for measurement in service.listMeasurements() {
+      for (i, p) in measurement.points.enumerated() {
+        points.append(.init(id: p.id.uuidString, name: "\(measurement.name) · \(i+1)", position: p.position))
+      }
+    }
+    for case .marker(let marker) in service.listObjects() {
+      for (i, p) in marker.points.enumerated() {
+        points.append(.init(id: "\(marker.id):\(i)", name: "\(marker.name) · \(i+1)", position: p.position))
+      }
+    }
+    var read: VoiceVolumeCapture.Reader?
+    if let url = service.localVolumeURL, !service.volumeEditing.volumeEditingState().hasEdits {
+      let id = dataset.id
+      read = { box in
+        try BorgVRScalarWindow.read(url: url, dataset: id, dimensions: dims, box: box)
+      }
+    }
+    return try .init(points: points, dimensions: dims, view: service.datasetViewStateData(), read: read)
+  }
+
+  func restoreVolumeView(_ data: Data) throws { try service.restoreDatasetViewState(data) }
+
   func stateSnapshot() throws -> [String: Any] {
     let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(service.applicationState())) as? [String: Any] ?? [:]
     return VoiceAgentPolicy.compactResult(object, tool: "get_application_state")

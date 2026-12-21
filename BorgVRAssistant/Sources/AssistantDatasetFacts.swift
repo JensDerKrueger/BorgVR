@@ -22,11 +22,6 @@ enum AssistantFact {
     var subject: String?
     var recipe: Recipe?
 
-    var modelInput: [String: String] {
-      var input = ["source": source, "finding": text]
-      input["subject"] = subject
-      return input
-    }
   }
 
   struct Recipe: Codable, Equatable {
@@ -170,7 +165,10 @@ final class AssistantDatasetFacts: ObservableObject {
     let version: Int
     let scope: AssistantFactScope
     var documents: [Version]
+    var observations: ResearchLedger?
   }
+
+  private static let archiveLimit = 32 * 1024 * 1024
 
   private struct Legacy: Decodable {
     struct Entry: Decodable {
@@ -184,12 +182,12 @@ final class AssistantDatasetFacts: ObservableObject {
   }
 
   static let maximumBytes = 16_384
-  private struct Job {
-    let id: UUID
-    let generation: UUID
-    let task: Task<Void, Never>
+  private struct Notebook: Codable {
+    let scope: AssistantFactScope
+    let ledger: ResearchLedger
   }
-  @Published private var jobs: [AssistantFactScope: Job] = [:]
+  private let notebookCipher: AssistantArchiveCipher
+  private var notebook: Notebook?
   private let directory: URL
   private let cipher: AssistantArchiveCipher
   private var cached: Archive?
@@ -199,6 +197,7 @@ final class AssistantDatasetFacts: ObservableObject {
   init(secrets: any AssistantSecretStore.Type,
        directory: URL = URL.applicationSupportDirectory.appending(path: "BorgVR/DatasetFacts")) {
     self.directory = directory
+    notebookCipher = .init(secrets: secrets, keyAccount: "assistant-notebook-key")
     cipher = .init(secrets: secrets, keyAccount: "assistant-dataset-facts-key")
   }
 
@@ -217,12 +216,12 @@ final class AssistantDatasetFacts: ObservableObject {
       return []
     }
     defer { try? handle.close() }
-    let sealed = try handle.read(upToCount: 2_097_153) ?? Data()
-    guard sealed.count <= 2_097_152 else { throw VoiceAgentError.protocolViolation }
+    let sealed = try handle.read(upToCount: Self.archiveLimit + 1) ?? Data()
+    guard sealed.count <= Self.archiveLimit else { throw VoiceAgentError.protocolViolation }
     let data = try cipher.open(sealed)
     let archive: Archive
     if let current = try? JSONDecoder().decode(Archive.self, from: data) {
-      guard current.version == 2, current.scope == scope else { throw VoiceAgentError.protocolViolation }
+      guard (2...3).contains(current.version), current.scope == scope else { throw VoiceAgentError.protocolViolation }
       archive = current
     } else {
       let old = try JSONDecoder().decode(Legacy.self, from: data)
@@ -236,7 +235,9 @@ final class AssistantDatasetFacts: ObservableObject {
   }
 
   func document(_ dataset: AssistantFactScope) throws -> String {
-    try versions(dataset).first?.document ?? ""
+    let document = try versions(dataset).first?.document ?? ""
+    return ([document] + (cached?.observations?.active.map(\.text) ?? []))
+      .filter { !$0.isEmpty }.joined(separator: "\n\n")
   }
 
   func remember(_ series: Series, in dataset: AssistantFactScope) throws {
@@ -258,14 +259,12 @@ final class AssistantDatasetFacts: ObservableObject {
     let current = try versions(dataset).first
     let notes = recipes == nil && current?.document == text ? current?.text ?? "" : text
     try save(notes, recipes: recipes ?? current?.recipes ?? [], series: series, in: dataset)
-    jobs.removeValue(forKey: dataset)?.task.cancel()
   }
 
   private func save(_ value: String, recipes: [AssistantFact.Recipe], series: [Series]? = nil,
                     in dataset: AssistantFactScope) throws {
     let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let previous = try versions(dataset)
-    // A series may have been recorded while a prose update was in flight.
     let groups = series ?? previous.first?.series ?? []
     guard text.utf8.count <= Self.maximumBytes, !text.isEmpty || !recipes.isEmpty || !groups.isEmpty else {
       throw VoiceAgentError.configuration
@@ -273,92 +272,129 @@ final class AssistantDatasetFacts: ObservableObject {
     if previous.first?.text == text, (previous.first?.recipes ?? []) == recipes,
        (previous.first?.series ?? []) == groups { failure = nil; return }
     let next = Version(id: UUID(), date: Date(), text: text, recipes: recipes, series: groups)
-    let archive = Archive(version: 2, scope: dataset, documents: [next] + previous.prefix(3))
-    let sealed = try cipher.seal(JSONEncoder().encode(archive))
-    guard sealed.count <= 2_097_152 else { throw VoiceAgentError.configuration }
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+    try persist(Archive(version: 3, scope: dataset, documents: [next] + previous.prefix(3),
+                        observations: cached?.observations))
+  }
+
+  private func notebookFile(_ scope: AssistantFactScope) -> URL {
+    directory.appendingPathExtension("research").appendingPathComponent(file(scope).lastPathComponent)
+  }
+
+  func research(_ scope: AssistantFactScope) throws -> ResearchLedger {
+    if notebook?.scope == scope, let notebook { return notebook.ledger }
+    let url = notebookFile(scope)
+    let handle: FileHandle
+    do { handle = try FileHandle(forReadingFrom: url) }
+    catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+      notebook = Notebook(scope: scope, ledger: .init())
+      return .init()
+    }
+    defer { try? handle.close() }
+    let sealed = try handle.read(upToCount: Self.archiveLimit+1) ?? Data()
+    guard sealed.count <= Self.archiveLimit else { throw VoiceAgentError.protocolViolation }
+    let book = try JSONDecoder().decode(Notebook.self, from: notebookCipher.open(sealed))
+    guard book.scope == scope else { throw ResearchFailure.stale }
+    notebook = book
+    return book.ledger
+  }
+
+  func deleteNotebook(_ scope: AssistantFactScope) throws {
+    let url = notebookFile(scope)
+    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    notebook = nil
+    revision += 1
+  }
+
+  func commit(_ additions: [ResearchEntry], in scope: AssistantFactScope) throws {
+    var ledger = try research(scope)
+    for entry in additions {
+      guard entry.source.dataset == scope.dataset, entry.source.revision == scope.editState else {
+        throw ResearchFailure.stale
+      }
+      try ledger.record(entry)
+    }
+    try persist(Notebook(scope: scope, ledger: ledger))
+  }
+
+  func share(_ id: UUID, allowed: Bool, in scope: AssistantFactScope) throws {
+    var ledger = try research(scope)
+    try ledger.setShared(id, allowed)
+    try persist(Notebook(scope: scope, ledger: ledger))
+  }
+
+  private func persist(_ book: Notebook) throws {
+    let sealed = try notebookCipher.seal(JSONEncoder().encode(book))
+    try write(sealed, to: notebookFile(book.scope))
+    notebook = book
+    revision += 1
+  }
+
+  private func write(_ sealed: Data, to url: URL) throws {
+    guard sealed.count <= Self.archiveLimit else { throw VoiceAgentError.configuration }
+    var folder = url.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                             attributes: [.posixPermissions: 0o700])
-    var folder = directory
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try folder.setResourceValues(values)
-    try sealed.write(to: file(dataset), options: .atomic)
+    try sealed.write(to: url, options: .atomic)
+  }
+
+  private func persist(_ archive: Archive) throws {
+    let sealed = try cipher.seal(JSONEncoder().encode(archive))
+    try write(sealed, to: file(archive.scope))
     cached = archive
     failure = nil
     revision += 1
   }
 
-  func isUpdating(_ scope: AssistantFactScope) -> Bool { jobs[scope] != nil }
-
-  func wait(_ dataset: AssistantFactScope) async throws {
-    while let job = jobs[dataset] {
-      try Task.checkCancellation()
-      await job.task.value
-    }
-    try Task.checkCancellation()
+  func learned(_ dataset: AssistantFactScope) throws -> ResearchLedger {
+    _ = try versions(dataset)
+    return cached?.observations ?? .init()
   }
 
-  // Read only after the previous writer has committed. Manual edits invalidate
-  // the tail of the queue, including older work still waiting for a model.
-  func enqueue(_ dataset: AssistantFactScope, findings: [AssistantFact.Finding],
-               update: @escaping @MainActor (String, [[String: String]]) async throws -> String) {
-    let previous = jobs[dataset]?.task
-    let generation = jobs[dataset]?.generation ?? UUID()
-    let id = UUID()
-    let task = Task { @MainActor [weak self] in
-      await previous?.value
-      guard let self, !Task.isCancelled, self.jobs[dataset]?.generation == generation else { return }
-      defer { if jobs[dataset]?.id == id { jobs[dataset] = nil } }
-      do {
-        let current = try versions(dataset).first
-        var recipes = current?.recipes ?? []
-        var changes: [[String: String]] = []
-        for finding in findings {
-          if let recipe = finding.recipe {
-            if recipes.contains(recipe) { continue }
-            recipes.removeAll { $0.subject.caseInsensitiveCompare(recipe.subject) == .orderedSame }
-            recipes.insert(recipe, at: 0)
-            if recipes.count > 16 { recipes.removeLast() }
-          }
-          if !finding.text.isEmpty { changes.append(finding.modelInput) }
-        }
-        let previousText = current?.text ?? ""
-        if changes.isEmpty {
-          if recipes != (current?.recipes ?? []) {
-            try save(previousText, recipes: recipes, in: dataset)
-          }
-          return
-        }
-        let next: String
-        do {
-          next = try await update(previousText, changes).trimmingCharacters(in: .whitespacesAndNewlines)
-          guard next.utf8.count <= Self.maximumBytes else { throw VoiceAgentError.configuration }
-        } catch {
-          if !(error is CancellationError), !Task.isCancelled, jobs[dataset]?.generation == generation,
-             recipes != (current?.recipes ?? []) {
-            try save(previousText, recipes: recipes, in: dataset)
-          }
-          throw error
-        }
-        try Task.checkCancellation()
-        guard jobs[dataset]?.generation == generation else { return }
-        // A render may yield useful settings but no new durable prose.
-        if next.isEmpty && recipes == (current?.recipes ?? []) { return }
-        try save(next.isEmpty ? previousText : next, recipes: recipes, in: dataset)
-      } catch is CancellationError {
-      } catch {
-        if !Task.isCancelled && jobs[dataset]?.generation == generation { failure = error.localizedDescription }
+  func learn(_ findings: [AssistantFact.Finding], in dataset: AssistantFactScope, run: UUID,
+             models: [String], package: Data, sources: [String:String]) throws {
+    let info = Bundle.main.infoDictionary
+    let software = (info?["CFBundleShortVersionString"] as? String ?? "?") + "+" +
+      (info?["CFBundleVersion"] as? String ?? "?")
+    let digest = SHA256.hash(data: try ResearchJSON.encode([package, ResearchJSON.encode(sources)]))
+      .map { String(format: "%02x", $0) }.joined()
+    let versions = try versions(dataset)
+    var recipes = versions.first?.recipes ?? []
+    var entries = cached?.observations?.active ?? []
+    for finding in findings {
+      if let recipe = finding.recipe {
+        recipes.removeAll { $0.subject.caseInsensitiveCompare(recipe.subject) == .orderedSame }
+        recipes.insert(recipe, at: 0)
       }
+      let text = finding.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty, text.utf8.count <= 4096 else { continue }
+      let author = finding.source == "user" ? "user (intake)" : "render observation"
+      let params = try finding.recipe.map(ResearchJSON.encode)
+      if entries.contains(where: { $0.text == text && $0.author == author &&
+        $0.provenance?.parameters == params && $0.provenance?.packageSHA256 == digest &&
+        $0.provenance?.models == models }) { continue }
+      entries.append(.init(id: UUID(), created: Date(), author: author,
+        source: .init(dataset: dataset.dataset, revision: dataset.editState),
+        kind: finding.source == "user" ? .interpretation : .observation,
+        text: text, modelVisible: true, session: run, provenance: .init(software: software, models: models,
+          packageSHA256: digest, parameters: params)))
     }
-    jobs[dataset] = Job(id: id, generation: generation, task: task)
+    // This is a bounded working cache. Explicit notebook entries have a
+    // separate lifetime and must never be evicted by a script or model.
+    var observations = ResearchLedger()
+    for entry in entries.suffix(32) { try observations.record(entry) }
+    var documents = versions
+    let nextRecipes = Array(recipes.prefix(16))
+    if (versions.first?.recipes ?? []) != nextRecipes {
+      documents = [Version(id: UUID(), date: Date(), text: versions.first?.text ?? "",
+                           recipes: nextRecipes, series: versions.first?.series)] + versions.prefix(3)
+    }
+    try persist(.init(version: 3, scope: dataset, documents: documents, observations: observations))
   }
 
   func clear(_ scope: AssistantFactScope?) throws {
-    if let scope { jobs.removeValue(forKey: scope)?.task.cancel() }
-    else {
-      for job in jobs.values { job.task.cancel() }
-      jobs.removeAll()
-    }
     do { try FileManager.default.removeItem(at: scope.map(file) ?? directory) }
     catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
     cached = nil
@@ -371,7 +407,7 @@ final class AssistantDatasetFacts: ObservableObject {
     let current = try versions(dataset).first
     let recipes = try JSONEncoder().encode(current?.recipes ?? [])
     return try JSONSerialization.data(withJSONObject: ["dataset": dataset.dataset, "editState": dataset.editState?.uuidString ?? "base",
-      "facts": current?.document ?? "", "recipes": JSONSerialization.jsonObject(with: recipes)], options: [.prettyPrinted, .sortedKeys])
+      "facts": try document(dataset), "observations": try JSONSerialization.jsonObject(with: JSONEncoder().encode(learned(dataset))), "recipes": JSONSerialization.jsonObject(with: recipes)], options: [.prettyPrinted, .sortedKeys])
   }
 
   // A locked keychain or a damaged file must not turn a successful view change into a failed command.

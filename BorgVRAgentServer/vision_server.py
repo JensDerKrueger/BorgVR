@@ -29,8 +29,8 @@ def decode_image(url):
 
 def rgb(image):
     from PIL import Image
-    # BorgVR encodes the renderer background as transparent black.
-    background = Image.new("RGB", image.size, (54, 72, 84))
+    # Molmo needs RGB. Weight translucent voxels by alpha without adding a tint.
+    background = Image.new("RGB", image.size, (0, 0, 0))
     background.paste(image, mask=image.getchannel("A"))
     return background
 

@@ -166,6 +166,13 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
     try session.perform(.setBackground(value), source: .mcp)
   }
 
+  var localVolumeURL: URL? {
+    guard let entry = session.runtimeState.activeDataset else { return nil }
+    if case .remote = entry.source { return nil }
+    return entry.identifier.hasPrefix("/") ? URL(fileURLWithPath: entry.identifier)
+      : URL.documentsDirectory.appendingPathComponent(entry.identifier)
+  }
+
   func datasetViewStateData() throws -> Data {
     guard let dataset = session.runtimeState.activeDataset else { throw BorgVRMCPCommandError.noDataset }
     return try DatasetViewStateDocument.encode(session.visualizationState.makeDatasetViewState(datasetID: dataset.uniqueId))

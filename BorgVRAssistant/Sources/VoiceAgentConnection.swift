@@ -67,10 +67,13 @@ final class VoiceAgentSettings: ObservableObject {
   static let maximumProfiles = 32
 
   enum ModelRole: String, CaseIterable {
-    case imageRecognition, orientation, knowledge
+    case imageRecognition, orientation
   }
 
+  enum Engine: String, Codable { case graph, baseline }
+
   struct ModelSelection: Equatable {
+    var engine: Engine = .graph
     var general: UUID?
     var assignments: [String: UUID]
 
@@ -78,6 +81,7 @@ final class VoiceAgentSettings: ObservableObject {
   }
 
   private struct ProfileStore: Codable {
+    var engine: Engine?
     var profiles: [VoiceAgentProfile]
     var selected: UUID?
     var assignments: [String: UUID]?
@@ -87,6 +91,7 @@ final class VoiceAgentSettings: ObservableObject {
   private let tokenAccount: String
   @Published var enabled: Bool { didSet { defaults.set(enabled, forKey: "voiceAgent.enabled") } }
   @Published private(set) var profiles: [VoiceAgentProfile]
+  @Published private(set) var engine: Engine
   @Published private(set) var selectedProfileID: UUID?
   @Published private var assignments: [String: UUID]
   @Published var speaks: Bool { didSet { defaults.set(speaks, forKey: "voiceAgent.speaks") } }
@@ -132,7 +137,7 @@ final class VoiceAgentSettings: ObservableObject {
   }
 
   var modelSelection: ModelSelection {
-    get { .init(general: selectedProfileID, assignments: assignments) }
+    get { .init(engine: engine, general: selectedProfileID, assignments: assignments) }
     set {
       let ids = Set(profiles.map(\.id))
       guard let general = newValue.general, ids.contains(general),
@@ -142,7 +147,8 @@ final class VoiceAgentSettings: ObservableObject {
         changeArchiveOwner()
         refreshTokenState()
       }
-      if assignments != newValue.assignments {
+      if engine != newValue.engine || assignments != newValue.assignments {
+        engine = newValue.engine
         assignments = newValue.assignments
         revision = UUID()
       }
@@ -168,9 +174,12 @@ final class VoiceAgentSettings: ObservableObject {
     self.tokenAccount = tokenAccount
     enabled = defaults.bool(forKey: "voiceAgent.enabled")
     let stored = Self.loadProfiles(defaults, tokenAccount: tokenAccount, secrets: secrets)
+    engine = stored.engine ?? .graph
     profiles = stored.profiles
     selectedProfileID = stored.selected
-    assignments = (stored.assignments ?? [:]).filter { _, id in stored.profiles.contains { $0.id == id } }
+    assignments = (stored.assignments ?? [:]).filter { role, id in
+      ModelRole(rawValue: role) != nil && stored.profiles.contains { $0.id == id }
+    }
     speaks = defaults.object(forKey: "voiceAgent.speaks") as? Bool ?? true
     speaksProgress = defaults.bool(forKey: "voiceAgent.speaksProgress")
     progressIntervalSeconds = Self.normalizedProgressInterval(
@@ -223,7 +232,7 @@ final class VoiceAgentSettings: ObservableObject {
   }
 
   private func saveProfiles() {
-    defaults.set(try? JSONEncoder().encode(ProfileStore(profiles: profiles, selected: selectedProfileID, assignments: assignments)),
+    defaults.set(try? JSONEncoder().encode(ProfileStore(engine: engine, profiles: profiles, selected: selectedProfileID, assignments: assignments)),
                  forKey: "assistant.modelProfiles")
   }
 

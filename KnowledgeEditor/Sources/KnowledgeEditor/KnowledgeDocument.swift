@@ -34,8 +34,11 @@ public struct KnowledgeOperations {
   let changes: Set<String>
 
   let automatic: Set<String>
+  let protocols: Set<String>
 
-  public init(observations: Set<String>, changes: Set<String>, automatic: Set<String>? = nil) {
+  public init(observations: Set<String>, changes: Set<String>, automatic: Set<String>? = nil,
+              protocols: Set<String> = []) {
+    self.protocols = protocols
     self.observations = observations
     self.changes = changes
     self.automatic = automatic ?? observations

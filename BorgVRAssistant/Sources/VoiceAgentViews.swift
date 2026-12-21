@@ -207,6 +207,9 @@ public struct VoiceAgentView: View {
       .navigationTitle(voiceAgentText("AI Assistant"))
       .toolbar {
         ToolbarItem(placement: .primaryAction) {
+          if let scope = agent.factScope {
+            VoiceResearchButton(agent: agent, scope: scope).labelStyle(.iconOnly)
+          }
           VoiceKnowledgeButton(agent: agent, iconOnly: true)
         }
         ToolbarItem(placement: .cancellationAction) {
@@ -427,16 +430,31 @@ private struct VoiceModelPickers: View {
   @Binding var selection: VoiceAgentSettings.ModelSelection
 
   var body: some View {
+    Picker(voiceAgentText("Agent mode"), selection: $selection.engine) {
+      Text(voiceAgentText("Decision graph")).tag(VoiceAgentSettings.Engine.graph)
+      Text(voiceAgentText("Baseline")).tag(VoiceAgentSettings.Engine.baseline)
+    }
     Picker(voiceAgentText("General model"), selection: $selection.general) {
       profileOptions
     }
+    if selection.engine == .baseline {
+      if profiles.first(where: { $0.id == selection.general })?.sharesImages != true {
+        Text(voiceAgentText("Image sharing is disabled for the general model."))
+          .font(.callout).foregroundStyle(.secondary)
+      }
+    } else {
+      specialists
+    }
+  }
+
+  private var specialists: some View {
     ForEach(VoiceAgentSettings.ModelRole.allCases, id: \.self) { role in
-      Picker(voiceAgentText(role == .knowledge ? "Knowledge model" : role == .orientation ? "Orientation model" : "Image recognition model"),
+      Picker(voiceAgentText(role == .orientation ? "Orientation model" : "Image recognition model"),
              selection: $selection.assignments[role.rawValue]) {
         Text(voiceAgentText("Use general model")).tag(UUID?.none)
         profileOptions
       }
-      if role != .knowledge, profiles.first(where: { $0.id == selection.profileID(for: role) })?.sharesImages != true {
+      if profiles.first(where: { $0.id == selection.profileID(for: role) })?.sharesImages != true {
         Text(voiceAgentText(role == .orientation ? "Image sharing is disabled for the orientation profile." :
                             "Image sharing is disabled for the image recognition profile."))
           .font(.callout).foregroundStyle(.secondary)

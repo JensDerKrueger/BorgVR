@@ -132,8 +132,35 @@ public enum VoiceAgentVolumeBrickStatus: Equatable {
 }
 
 /// The optional assistant depends only on this application-facing contract.
+public struct VoiceVolumeCapture: Sendable {
+  public typealias Reader = @Sendable ([Range<Int>]) throws -> [UInt16]
+  public struct Point: Identifiable, Sendable {
+    public let id: String
+    let name: String
+    let position: SIMD3<Double>
+    public init(id: String, name: String, position: SIMD3<Float>) {
+      self.id = id
+      self.name = name
+      self.position = SIMD3<Double>(position)
+    }
+  }
+  let points: [Point]
+  let dimensions: [Int]
+  let view: Data
+  let read: Reader?
+
+  public init(points: [Point], dimensions: [Int], view: Data, read: Reader?) {
+    self.points = points
+    self.dimensions = dimensions
+    self.view = view
+    self.read = read
+  }
+}
+
 @MainActor
 public protocol VoiceAgentApplicationBridge: AnyObject {
+  func captureVolume() throws -> VoiceVolumeCapture
+  func restoreVolumeView(_ data: Data) throws
   // No dataset is a valid application context, not an unavailable assistant.
   var context: VoiceAgentContext? { get }
   var applicationDatasetContext: VoiceAgentContext? { get }

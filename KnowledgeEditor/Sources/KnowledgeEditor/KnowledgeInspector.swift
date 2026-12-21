@@ -268,7 +268,7 @@ struct KnowledgeInspector: View {
     }
     let scope = !linked.isEmpty ? "Linked rule" : rule.navigation ? "Unlinked rule" :
       (rule.operations.isEmpty ? "General rule" : "Operation rule")
-    let suggestions = operations.map { $0.observations.union($0.changes).union(document.workflowIDs) }
+    let suggestions = operations.map { $0.observations.union($0.changes).union(document.workflowIDs).union($0.protocols) }
     return Group {
       identity(rule.id, subtitle: ke(scope), icon: rule.icon, active: activity?.ruleIDs.contains(rule.id) == true,
                canDelete: true) { id in

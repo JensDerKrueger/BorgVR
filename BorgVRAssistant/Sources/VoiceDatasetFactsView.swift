@@ -85,16 +85,9 @@ struct VoiceDatasetFactsView: View {
   }
 
   private func editor(_ dataset: AssistantFactScope) -> some View {
-    let updating = store.isUpdating(dataset)
     let conflict = draft.original?.id != versions.first?.id
-    let editable = settings.factMode == .on && !agent.busy && !updating && !conflict
+    let editable = settings.factMode == .on && !agent.busy && !conflict
     return Section(agent.knowledgeWorkspace.datasetTitle ?? dataset.dataset) {
-      if updating {
-        HStack {
-          ProgressView().controlSize(.small)
-          Text(voiceAgentText("Updating knowledge…"))
-        }
-      }
       if conflict {
         Label(voiceAgentText("Knowledge changed. Copy your draft before reloading."), systemImage: "exclamationmark.triangle")
           .foregroundStyle(.orange)
@@ -167,13 +160,16 @@ struct VoiceDatasetFactsView: View {
           Text(voiceAgentText("Read only")).tag(AssistantFactMode.readonly)
           Text(voiceAgentText("Read and learn")).tag(AssistantFactMode.on)
         }.disabled(agent.busy)
-        Text(voiceAgentText("The selected models receive notes or relevant preview descriptions. Knowledge updates only rewrite notes."))
+        Text(voiceAgentText("Models receive notes and recent findings. Private notebook entries stay local unless shared."))
           .font(.caption).foregroundStyle(.secondary)
         if let message = error ?? store.failure { Text(message).foregroundStyle(.red) }
       }
-      if let dataset, draft.scope == dataset { editor(dataset) }
+      if let dataset, draft.scope == dataset {
+        Section { VoiceResearchButton(agent: agent, scope: dataset) }
+        editor(dataset)
+      }
       Section {
-        if dataset != nil && (!embedded || !versions.isEmpty) {
+        if dataset != nil {
           Button(voiceAgentText(Deletion.dataset.rawValue), role: .destructive) { deleting = .dataset }
         }
         if !embedded {

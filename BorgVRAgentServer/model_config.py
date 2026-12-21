@@ -147,7 +147,9 @@ class ModelConfig:
                   "--host", "0.0.0.0", "--port", "8000", "--tensor-parallel-size", str(self.tensor_parallel_size),
                   "--dtype", self.dtype, "--max-model-len", str(self.context),
                   "--gpu-memory-utilization", str(self.memory_fraction), "--max-num-seqs", str(self.sequences),
-                  "--enable-auto-tool-choice", "--tool-call-parser", self.tool_parser, "--no-enable-log-requests"]
+                  "--enable-auto-tool-choice", "--tool-call-parser", self.tool_parser, "--no-enable-log-requests",
+                  # The grammar compiler reads this setting from the server, not the request.
+                  "--structured-outputs-config", '{"backend":"xgrammar","disable_any_whitespace":true}']
         if self.reasoning_parser != "none":
             result += ["--reasoning-parser", self.reasoning_parser]
         if self.thinking != "default":

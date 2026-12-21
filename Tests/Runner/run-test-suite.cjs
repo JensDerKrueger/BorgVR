@@ -73,7 +73,7 @@ async function run(name, args, requires, env = {}) {
 
 async function localTests() {
   // ASTC codecs already runs the atlas edits and consumes its fixtures.
-  const special = new Set([...appScripts, ...simScripts, "volume-atlas-edits"]);
+  const special = new Set([...appScripts, ...simScripts, "volume-atlas-edits", "notebook"]);
   const queue = fs.readdirSync(__dirname).filter(file => /^test-.*\.sh$/.test(file))
     .map(file => file.slice(5, -3)).filter(name => !special.has(name));
   // Start slow compiles first; independent scripts have separate build directories.
@@ -124,6 +124,7 @@ async function appleTests(buildDir) {
     }
   }
   const server = products.TerminalServerApp;
+  await run("notebook", ["sh", testScript("notebook"), products.macOSApp], "macOSApp");
   await run("ServerAutoImport", [process.execPath, "Tests/Server/ServerAutoImportIntegrationTests.js", server], "TerminalServerApp");
   if (mode === "--apple") return;
   await run("panel-window-lifecycle", ["sh", "Tests/Support/build-panel-window-harness.sh", "--test-lifecycle"]);

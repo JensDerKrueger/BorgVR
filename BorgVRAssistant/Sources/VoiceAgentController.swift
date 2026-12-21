@@ -38,7 +38,19 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
   let settings: VoiceAgentSettings
   let datasetFacts: AssistantDatasetFacts
-  var factMode: AssistantFactMode { activeScript?.factMode ?? settings.factMode }
+  private var engine: VoiceAgentSettings.Engine { activeScript?.engine ?? settings.engine }
+  var factMode: AssistantFactMode { engine == .baseline ? .off : (activeScript?.factMode ?? settings.factMode) }
+  @Published var investigationDraft: String?
+  func captureVolume() throws -> VoiceVolumeCapture {
+    guard let bridge, bridge.rendererReady else { throw VoiceAgentError.contextChanged }
+    return try bridge.captureVolume()
+  }
+
+  func restoreVolumeView(_ data: Data, scope: AssistantFactScope) throws {
+    guard let bridge, bridge.rendererReady, factScope == scope else { throw VoiceAgentError.contextChanged }
+    try bridge.restoreVolumeView(data)
+  }
+
   var factScope: AssistantFactScope? {
     guard let bridge, let context = bridge.applicationDatasetContext else { return nil }
     return AssistantFactScope(dataset: context.datasetID, editState: bridge.persistentEditStateID)
@@ -165,6 +177,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   private func advanceRevision(_ detail: @autoclosure () -> String) {
+    investigationDraft = nil
     revision &+= 1
     guard busy else { return }
     if revisionEvents.count == 16 { revisionEvents.removeFirst() }
@@ -268,6 +281,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   private func sharesImages(_ role: VoiceAgentSettings.ModelRole) -> Bool {
+    if engine == .baseline {
+      return (activeScript?.profile(nil) ?? settings.selectedProfile)?.sharesImages == true
+    }
     if let activeScript { return activeScript.profile(role)?.sharesImages == true }
     return settings.profile(for: role)?.sharesImages == true
   }
@@ -302,7 +318,8 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     runningID = id
     declined.removeAll()
     settingsIdentity = settings.identity
-    let previous = conversation.continuation
+    let mode = engine
+    let previous = conversation.continuation.flatMap { $0.core.engine == mode ? $0 : nil }
     let responseLength = settings.responseLength
     conversation.continuation = nil
     append(prompt, user: true)
@@ -312,6 +329,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     knowledgeRunState = .running
     revisionEvents.removeAll(keepingCapacity: true)
     communication.begin(id: id, prompt: prompt)
+    communication.note("agent_mode", detail: mode.rawValue)
     errorText = nil
     status = voiceAgentText("Working…")
     running = Task { @MainActor [weak self] in
@@ -329,11 +347,19 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
                                  context: input.context, images: input.images) ?? { _, _, _, _, _ in }
         }
-        guard let package = previous?.package ?? self.settings.knowledgeData else { throw AssistantRunFailure.knowledgeMissing }
+        let package: Data
         let assistant: BorgVRAssistantCore
         if let previous {
+          package = previous.package
           assistant = previous.core
+        } else if mode == .baseline {
+          package = Data()
+          assistant = BorgVRAssistantCore(workspace: self, model: client, knowledge: nil,
+            imagesAllowed: self.sharesImages(.imageRecognition), imageModel: client,
+            orientationModel: client, orientationImagesAllowed: false)
         } else {
+          guard let data = self.settings.knowledgeData else { throw AssistantRunFailure.knowledgeMissing }
+          package = data
           guard let knowledge = try? AssistantKnowledge.load(package) else { throw AssistantRunFailure.knowledgeInvalid }
           var specialists: [UUID: DeferredModel] = [:]
           @MainActor func clientFor(_ role: VoiceAgentSettings.ModelRole) -> any AssistantImageModel & AssistantOrientationModel {
@@ -402,6 +428,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           self.connectionState = .ready
         }
         self.conversation.history.replyLanguage = assistant.replyLanguage
+        if script == nil { self.investigationDraft = result.investigation }
         if result.awaitingAnswer {
           self.conversation.continuation = (result.text, assistant, package)
         }
@@ -411,7 +438,16 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         self.communication.note("assistant", detail: result.text)
         self.communication.finish(id: id)
         if self.factMode == .on, !assistant.findings.isEmpty {
-          self.scheduleKnowledgeUpdate(assistant.findings, run: id, script: script)
+          let calls = self.communication.runs.first(where: { $0.id == id })?.entries ?? []
+          let models = Set(calls.compactMap { call in call.model.map { "\(call.title): \($0)" } }).sorted()
+          for (scope, updates) in assistant.findings {
+            do {
+              try self.datasetFacts.learn(updates, in: scope, run: id, models: models,
+                                          package: package, sources: assistant.resolvedSources)
+            } catch {
+              self.communication.note("knowledge_not_saved", detail: error.localizedDescription)
+            }
+          }
         }
         if script?.speech ?? self.settings.speaks {
           if self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
@@ -474,33 +510,6 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     if saveAfterRun == id {
       saveAfterRun = nil
       saveConversation()
-    }
-  }
-
-  private func scheduleKnowledgeUpdate(_ findings: [AssistantFactScope: [AssistantFact.Finding]], run: UUID,
-                                       script: AssistantScriptSession?) {
-    let profile = script.map { $0.profile(.knowledge) } ?? settings.profile(for: .knowledge)
-    let identity = settings.identity
-    let override = script?.factMode
-    for (dataset, updates) in findings {
-      datasetFacts.enqueue(dataset, findings: updates) { [weak self, weak script] previous, changes in
-        guard let self, self.settings.identity == identity, self.settings.enabled,
-              (override ?? self.settings.factMode) == .on else { throw CancellationError() }
-        guard let profile else { throw VoiceAgentError.configuration }
-        let client = try self.settings.modelClient(for: profile)
-        client.onRequest = { [weak communication = self.communication] phase, model, bytes, instructions, input in
-          communication?.request(phase: phase, model: model, sent: bytes, instructions: instructions,
-            context: input.context, images: [], runID: run) ?? { _, _, _, _, _ in }
-        }
-        defer {
-          if let updated = self.communication.runs.first(where: { $0.id == run }) { script?.refresh(updated) }
-        }
-        let text = try await client.reviseKnowledge(previous, findings: changes)
-        guard self.settings.identity == identity, (override ?? self.settings.factMode) == .on else {
-          throw CancellationError()
-        }
-        return text
-      }
     }
   }
 
@@ -720,6 +729,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   func newConversation() {
+    investigationDraft = nil
     cancel()
     communication.clear()
     knowledgeActivity = nil

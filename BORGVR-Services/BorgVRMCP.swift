@@ -535,6 +535,7 @@ protocol BorgVRMCPCommandService: AnyObject {
   func background() -> BorgVRMCPBackgroundState
   func setBackground(_ value: BorgVRMCPBackgroundState) throws
   func datasetViewStateData() throws -> Data
+  var localVolumeURL: URL? { get }
   func restoreDatasetViewState(_ data: Data) throws
   func setBrickVisualization(enabled: Bool?, resident: Bool?, empty: Bool?, missing: Bool?) throws
   func setRenderOptimizations(subbrickSkipping: Bool?, opacityAdaptiveSampling: Bool?, alphaEpsilon: Float?) throws
@@ -578,6 +579,7 @@ protocol BorgVRMCPCommandService: AnyObject {
 }
 
 extension BorgVRMCPCommandService {
+  var localVolumeURL: URL? { nil }
   func listDatasets() async throws -> [BorgVRMCPDatasetCatalogEntry] { try await listDatasets(.all) }
   func screenshotPositions(id: UUID) -> BorgVRScreenshotPositions? { nil }
 

@@ -731,24 +731,7 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
     source: BorgVRCommandSource,
     domain: BorgVRMutationDomain
   ) {
-    lock.lock()
-    defer { lock.unlock() }
-    captureUncommittedChanges(source: source)
-    let before = frameSnapshot()
-    let annotationsBefore = cachedAnnotationSnapshot
-    let after = snapshotProvider()
-    renderSnapshotStore.publish(after)
-    let commands = inferredCommands(from: before.visualization, to: after.visualization, fallback: domain)
-      + inferredSettingsCommands(from: before.settings, to: after.settings)
-    let annotationCommands = inferredAnnotationCommands(
-      from: annotationsBefore,
-      to: refreshAnnotationSnapshot(for: domain),
-      domain: domain
-    )
-    for command in commands + annotationCommands {
-      emit(command, source: source)
-    }
-    updateRecordingBaseline()
+    commitExternalMutations(source: source, domains: [domain])
   }
 
   /// Bridges render-actor and device callbacks to the MainActor-owned session without blocking
@@ -765,42 +748,17 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
 
   private func commitPendingExternalMutations() {
     guard let pending = externalMutationMailbox.takePending() else { return }
+    commitExternalMutations(source: pending.source, domains: pending.domains)
+  }
+
+  private func commitExternalMutations(source: BorgVRCommandSource, domains: Set<BorgVRMutationDomain>) {
     lock.lock()
     defer { lock.unlock() }
-    captureUncommittedChanges(source: pending.source)
-    let before = frameSnapshot()
-    let annotationsBefore = cachedAnnotationSnapshot
     let after = snapshotProvider()
     renderSnapshotStore.publish(after)
-
-    let fallback = pending.domains.sorted { $0.rawValue < $1.rawValue }.first ?? .interaction
-    var commands = inferredCommands(
-      from: before.visualization,
-      to: after.visualization,
-      fallback: fallback
-    ) + inferredSettingsCommands(from: before.settings, to: after.settings)
-    let annotationAfter = annotationSnapshotProvider()
-    if pending.domains.contains(.objects) {
-      commands += inferredAnnotationCommands(
-        from: annotationsBefore,
-        to: annotationAfter,
-        domain: .objects
-      )
-    }
-    if pending.domains.contains(.measurements) {
-      commands += inferredAnnotationCommands(
-        from: annotationsBefore,
-        to: annotationAfter,
-        domain: .measurements
-      )
-    }
-    if pending.domains.contains(.objects) || pending.domains.contains(.measurements) {
-      cachedAnnotationSnapshot = annotationAfter
-    }
-    for command in commands {
-      emit(command, source: pending.source)
-    }
-    updateRecordingBaseline()
+    // The mutation already happened. Diff it once against the observation/recording
+    // baseline, not a second time against a potentially stale render snapshot.
+    captureUncommittedChanges(source: source, observedFrame: after, externalDomains: domains)
   }
 
   nonisolated func renderSnapshot() -> BorgVRVisualizationSnapshot {
@@ -847,23 +805,32 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
   /// Safety net for legacy input and platform observation. Renderer snapshot refreshes
   /// must not consume a change before the recorder has derived its semantic commands.
   private func captureUncommittedChanges(source: BorgVRCommandSource = .userInterface,
-                                         observedFrame: BorgVRFrameSnapshot? = nil) {
+                                         observedFrame: BorgVRFrameSnapshot? = nil,
+                                         externalDomains: Set<BorgVRMutationDomain> = []) {
+    let inferred = externalDomains.isEmpty
     if !recordsCommands, commandDepth == 0 {
       let after = observedFrame ?? snapshotProvider()
-      let changes = inferredCommands(from: lastObservedFrame.visualization, to: after.visualization, fallback: .visualization)
+      var changes = inferredCommands(from: lastObservedFrame.visualization, to: after.visualization, fallback: .visualization)
         + inferredSettingsCommands(from: lastObservedFrame.settings, to: after.settings)
-      for command in changes { publishCommandEvent(command, source: source, inferred: true) }
+      if externalDomains.contains(.objects) || externalDomains.contains(.measurements) {
+        let annotations = annotationSnapshotProvider()
+        for domain in [BorgVRMutationDomain.objects, .measurements] where externalDomains.contains(domain) {
+          changes += inferredAnnotationCommands(from: cachedAnnotationSnapshot, to: annotations, domain: domain)
+        }
+        cachedAnnotationSnapshot = annotations
+      }
+      for command in changes { publishCommandEvent(command, source: source, inferred: inferred) }
       lastObservedFrame = after
       return
     }
     guard recordsCommands, commandDepth == 0, let before = lastRecordedFrame else { return }
-    let after = snapshotProvider()
+    let after = observedFrame ?? snapshotProvider()
     let annotations = annotationSnapshotProvider()
     let changes = inferredCommands(from: before.visualization, to: after.visualization, fallback: .visualization)
       + inferredSettingsCommands(from: before.settings, to: after.settings)
       + inferredAnnotationCommands(from: lastRecordedAnnotations, to: annotations, domain: .objects)
       + inferredAnnotationCommands(from: lastRecordedAnnotations, to: annotations, domain: .measurements)
-    for command in changes { emit(command, source: source, inferred: true) }
+    for command in changes { emit(command, source: source, inferred: inferred) }
     lastObservedFrame = after
     lastRecordedFrame = after
     lastRecordedAnnotations = annotations

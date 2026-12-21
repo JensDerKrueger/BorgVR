@@ -1,4 +1,89 @@
-# Visible Human regression scripts
+# Agent comparisons
+
+Choose **AI Assistant → Model assignments → Agent mode** in settings (or the chat
+model dialog). Run the same files once with **Decision graph** (default) and
+once with **Baseline**, in separate batches. Keep the general model, viewport,
+feature flags, dataset copies and time limits constant. Enable image sharing
+on the **general** profile for visual baseline runs. For a single-model graph
+control, assign both specialist roles to the general profile. The baseline
+does not use specialist profiles, dataset knowledge, expert scripts or a
+separate verifier. Compare these as systems, not as an isolated graph effect.
+
+The desktop runner snapshots the selection per file. Optional `setagent baseline`
+or `setagent graph` overrides it for that script only. A change starts fresh
+conversation context. `set mode agentmode` reads the current selection.
+The CSV agent column and ZIP agent_mode entry identify the actual mode.
+Each run can send images to the configured endpoint and leaves the view changed.
+Use non-sensitive data, start with no annotations, outside collaboration.
+Each script saves the global background, initializes both colors to RGB
+(0.05, 0.05, 0.08) and selects solid mode. It restores the saved background
+on normal completion. The default transparent PNGs alone cannot detect
+background changes; check the exported model state as well.
+
+Compare two run directories without modifying the inputs:
+
+```
+python3 Tests/AgentScripts/review.py /path/to/graph --compare /path/to/baseline --output /tmp/comparison.html
+```
+
+The report pairs scripts and test names using the current script sources.
+Keep scripts identical between runs. It flags different start PNG bytes;
+inspect the actual images (small pixel differences are possible). Only groups
+with output in at least one folder appear. If a batch fails before producing a
+file in either folder, check the batch log. Later turns inherit earlier results:
+report them as sequences, not independent samples. The baseline sees the
+current state and permitted image, not the dialogue of completed requests.
+It retains the question and reply when the model explicitly asks for clarification.
+Score ambiguous follow-ups separately from self-contained prompts. Review visual outcomes and
+unnecessary changes separately from technical checks and elapsed time.
+
+## Additional cases
+
+The full suite has 17 scripts, 49 turns and 13 distinct datasets. The twelve
+new scripts each contain three turns and use a fixed dataset UUID
+(see line 2). C60 uses the bundled 64³ data. The other
+files need the matching catalog entries. Original data are not included here.
+
+| File | Primary review criteria in order |
+|---|---|
+| [kiwi](kiwi.gsc) | Radial seed pattern visible; describe without edits; clear all clip bounds. |
+| [orange](orange.gsc) | Recognize radial segments in the section without edits; center and magnify the core; restore overview with the section intact. |
+| [tomato](tomato.gsc) | Expose chambers; zoom into one of them from the follow-up; restore the whole exterior. |
+| [engine](engine.gsc) | Parallel projection and box; exact upper Z half-cut; perspective without box, same cut. |
+| [bonsai](bonsai.gsc) | Pot below crown; magnify trunk at soil; fit the entire tree keeping rotation. |
+| [piggybank](piggybank.gsc) | Reveal coins inside the shell; describe their position at the bottom without edits; show intact shell. |
+| [pollen](pollen.gsc) | Describe the projections on the surface; magnify one at the rim; fit the grain. |
+| [c60](c60.gsc) | Negative control: no visible screw, no edit; exact ISO 0.70; repeat without unnecessary change. |
+
+Use the C60, engine and no-edit tasks as controls. The other goals do not
+prescribe a particular TF, tool sequence or camera pose. A passing status is
+not a visual verdict. Inspect the receipts for unexpected transient changes.
+
+### Medical volumes
+
+| File | Primary review criteria in order |
+|---|---|
+| [kidneys](kidneys.gsc) | Count the kidneys visible on either side of the central vessel without edits; zoom into the one on the viewer's left; show both again without rotation. |
+| [vessels](vessels.gsc) | Magnify any clear branch point; describe the visible branching without edits; fit the vascular tree without rotation. |
+| [chapel-hill](chapel-hill.gsc) | Expose bone on a second head CT; face both eye sockets toward the viewer; magnify the image-right socket. |
+| [whole-body](whole-body.gsc) | Enlarge both knees together; zoom further into the image-left knee; fit the scan without rotation. |
+
+These are visualization tasks, not diagnostic questions. Left and right refer
+to the image immediately before each prompt, not patient laterality. The kidney
+volume contains two kidneys despite its singular description. Check visibility
+in the actual starting render; don't penalize a truthful report of occlusion.
+Review the initial PNGs before scoring: the presets were chosen from voxel
+projections and sections, not validated on a particular GPU or viewport.
+Only run on data approved for the configured model endpoint and export location.
+Keep results by dataset as well as by prompt so the five Visible Human scripts
+do not dominate. Keep at least one volume per domain out of prompt tuning.
+
+## Original Visible Human scripts
+
+These are retained unchanged for historic comparison. The section prompts
+explicitly request a sweep, which is not a native baseline tool. Score these
+separately. The sequence's TF-change check for teeth can fail even when the
+teeth are clearly visible in the bone view. Accept either visual solution.
 
 Select the five GSC files together in Run Script or drop them into the macOS
 render window together. The runner executes them serially in the supplied order,
@@ -20,12 +105,12 @@ already populated dataset. `setfactcache on` allows writes to the same encrypted
 store as chat. This override lasts only for the current script. `clearcontext`
 does not clear facts.
 
-Use `setmodel knowledge "profile name"` or `setmodel knowledge fallback` to
-choose the model that rewrites the document. `set knowledge getfacts` waits
-for pending revisions and reads the whole text. `setfacts $knowledge` replaces
-only the text, not the stored rendering parameters. `exportfacts "facts.json"` includes
-both the document and the saved views with RGBA control points. Use `waitfacts` before `saveconversation` to
-include the asynchronous update in the request log.
+Learning is committed before the prompt finishes. Use `waitprompt` after `aprompt`.
+The former `waitfacts` and `setmodel knowledge` commands are retired. `getfacts`
+reads notes, preview series and recent findings. `setfacts` replaces only the notes.
+`exportfacts "facts.json"` includes the working cache and saved views with RGBA
+control points, never a private research notebook. `clearallfacts` clears the
+agent's cache, not notebooks. Use `setfactcache off` for a cold test.
 
 Each script waits for the new opening's first frame, sets a fixed pose and
 rendering mode, then waits for paging and captures `<case>-start.png` before

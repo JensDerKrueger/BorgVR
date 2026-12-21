@@ -9,7 +9,10 @@ clearcontext
 set prevParallel getstate renderingOptions.parallelProjection
 set prevFov getstate renderingOptions.screenFieldOfViewDegrees
 set prevBox getstate renderingOptions.datasetBoundingBoxVisible
+set prevBackground getbackground
 reset
+background gradient 0.05 0.05 0.08 0.05 0.05 0.08
+background solid
 setparallelprojection false
 setfieldofview 45
 showboundingbox false
@@ -44,6 +47,7 @@ screenshot "iso-bones.png"
 setparallelprojection $prevParallel
 setfieldofview $prevFov
 showboundingbox $prevBox
+setbackgroundstate "$prevBackground"
 
 savetestresults "iso.csv"
 saveconversation "iso.zip"

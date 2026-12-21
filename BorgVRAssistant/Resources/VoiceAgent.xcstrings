@@ -1,6 +1,414 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Identified specimens": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Zugeordnete Proben" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Échantillons identifiés" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Muestras identificadas" } }
+      }
+    },
+    "Copies": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Kopien" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Copies" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Copias" } }
+      }
+    },
+    "Unknown origin": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Herkunft unbekannt" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Origine inconnue" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Origen desconocido" } }
+      }
+    },
+    "Not measured": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Nicht gemessen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Non mesuré" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Sin medir" } }
+      }
+    },
+    "Conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Widersprüche" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Désaccords" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Conflictos" } }
+      }
+    },
+    "Stop sharing with models": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Modellfreigabe widerrufen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Ne plus partager avec les modèles" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Dejar de compartir con modelos" } }
+      }
+    },
+    "Share result": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Ergebnis teilen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Partager le résultat" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Compartir resultado" } }
+      }
+    },
+    "Site alias": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Standortkürzel" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Alias du site" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Alias del centro" } }
+      }
+    },
+    "Specimen ID (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Proben-ID (optional)" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "ID de l’échantillon (facultatif)" } },
+        "es": { "stringUnit": { "state": "translated", "value": "ID de la muestra (opcional)" } }
+      }
+    },
+    "Report revision": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Berichtsversion" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Version du rapport" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Versión del informe" } }
+      }
+    },
+    "Includes question, site, dataset ID, specimen ID, run ID and measured threshold. Replaces this site's previous report for this question.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Enthält Frage, Standort, Datensatz-ID, Proben-ID, Lauf-ID und gemessene Schwelle. Ersetzt den vorherigen Bericht dieses Standorts zur selben Frage." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Inclut la question, le site, les identifiants du volume, de l’échantillon et de l’exécution et le seuil mesuré. Remplace le rapport précédent de ce site pour cette question." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Incluye la pregunta, el centro, los ID del volumen, la muestra y la ejecución, y el umbral medido. Sustituye el informe anterior del centro para esta pregunta." } }
+      }
+    },
+    "Export result": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Ergebnis exportieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Exporter le résultat" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Exportar resultado" } }
+      }
+    },
+    "Research notebook": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Forschungsnotizbuch" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Carnet de recherche" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Cuaderno de investigación" } }
+      }
+    },
+    "Local observation": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Lokale Beobachtung" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Observation locale" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Observación local" } }
+      }
+    },
+    "Author": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Autor" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Auteur" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Autor" } }
+      }
+    },
+    "Correction": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Korrektur" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Correction" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Corrección" } }
+      }
+    },
+    "Relation": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Bezug" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Relation" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Relación" } }
+      }
+    },
+    "Based on": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Basiert auf" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Fondé sur" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Basado en" } }
+      }
+    },
+    "Supports": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Stützt" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Confirme" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Apoya" } }
+      }
+    },
+    "Disputes": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Widerspricht" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Contredit" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Contradice" } }
+      }
+    },
+    "Observation or neutral question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Beobachtung oder neutrale Frage" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Observation ou question neutre" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Observación o pregunta neutral" } }
+      }
+    },
+    "Share this text with the selected models": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Diesen Text mit den gewählten Modellen teilen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Partager ce texte avec les modèles sélectionnés" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Compartir este texto con los modelos seleccionados" } }
+      }
+    },
+    "Refresh view and points": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Ansicht und Punkte aktualisieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Actualiser la vue et les points" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Actualizar la vista y los puntos" } }
+      }
+    },
+    "Record observation": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Beobachtung festhalten" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Enregistrer l’observation" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Registrar observación" } }
+      }
+    },
+    "Voxel connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Voxelverbindung" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Connexion entre voxels" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Conexión entre vóxeles" } }
+      }
+    },
+    "Import question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Frage importieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Importer une question" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Importar pregunta" } }
+      }
+    },
+    "Voxel values": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Voxelwerte" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Valeurs des voxels" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Valores de vóxel" } }
+      }
+    },
+    "Margin in voxels": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Rand in Voxeln" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Marge en voxels" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Margen en vóxeles" } }
+      }
+    },
+    "Ongoing question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Dauerauftrag" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Suivi continu" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Seguimiento continuo" } }
+      }
+    },
+    "Two measurement or marker points. Six neighbors inside the padded box. This tests digital connectivity only.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Zwei Mess- oder Markerpunkte. Sechs Nachbarn im Quader einschließlich Rand. Geprüft wird nur die digitale Verbindung." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Deux points de mesure ou de repérage. Six voisins dans la boîte avec marge. Seule la connectivité numérique est testée." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Dos puntos de medición o marcadores. Seis vecinos dentro del cuadro con margen. Solo se comprueba la conectividad digital." } }
+      }
+    },
+    "Record question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Frage festhalten" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Enregistrer la question" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Registrar pregunta" } }
+      }
+    },
+    "Local measurement requires an unmodified local scalar volume.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Die Messung erfordert ein unbearbeitetes lokales Skalarvolumen." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "La mesure nécessite un volume scalaire local non modifié." } },
+        "es": { "stringUnit": { "state": "translated", "value": "La medición requiere un volumen escalar local sin modificar." } }
+      }
+    },
+    "Pending sites": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Ausstehende Standorte" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Sites en attente" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Centros pendientes" } }
+      }
+    },
+    "Withdrawn": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Zurückgezogen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Retiré" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Retirado" } }
+      }
+    },
+    "Shared with models": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Für Modelle freigegeben" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Partagé avec les modèles" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Compartido con los modelos" } }
+      }
+    },
+    "Restore view": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Ansicht wiederherstellen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Restaurer la vue" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Restaurar vista" } }
+      }
+    },
+    "Restore captured view?": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Gespeicherte Ansicht wiederherstellen?" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Restaurer la vue enregistrée ?" } },
+        "es": { "stringUnit": { "state": "translated", "value": "¿Restaurar la vista guardada?" } }
+      }
+    },
+    "Measure": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Messen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Mesurer" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Medir" } }
+      }
+    },
+    "Export question": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Frage exportieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Exporter la question" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Exportar pregunta" } }
+      }
+    },
+    "Import results": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Ergebnisse importieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Importer les résultats" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Importar resultados" } }
+      }
+    },
+    "Add interpretation": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Deutung ergänzen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Ajouter une interprétation" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Añadir interpretación" } }
+      }
+    },
+    "Withdraw": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Zurückziehen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Retirer" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Retirar" } }
+      }
+    },
+    "Edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Bearbeiten" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Modifier" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Editar" } }
+      }
+    },
+    "Recent findings": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Letzte Befunde" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Résultats récents" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Hallazgos recientes" } }
+      }
+    },
+    "Keep in notebook": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Im Notizbuch aufbewahren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Conserver dans le carnet" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Conservar en el cuaderno" } }
+      }
+    },
+    "Delete notebook": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Notizbuch löschen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Supprimer le carnet" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Eliminar cuaderno" } }
+      }
+    },
+    "Include superseded entries": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Überholte Einträge anzeigen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Afficher les entrées remplacées" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Mostrar entradas reemplazadas" } }
+      }
+    },
+    "Models receive notes and recent findings. Private notebook entries stay local unless shared.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Modelle erhalten Notizen und aktuelle Befunde. Private Notizbucheinträge bleiben bis zur Freigabe lokal." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Les modèles reçoivent les notes et les résultats récents. Les entrées privées restent locales sauf en cas de partage." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Los modelos reciben notas y resultados recientes. Las entradas privadas se quedan en el dispositivo salvo que se compartan." } }
+      }
+    },
+    "Open the example dataset before defining the investigation.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Öffne zuerst den Beispieldatensatz." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Ouvrez d’abord le jeu de données de référence." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Abre primero el conjunto de datos de referencia." } }
+      }
+    },
+    "Please ask one short research question at a time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Bitte stelle jeweils eine kurze Forschungsfrage." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Posez une seule question de recherche courte à la fois." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Haz una pregunta de investigación breve cada vez." } }
+      }
+    },
+    "Review the points and criterion in the research notebook. Nothing has been sent to other sites.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Prüfe Punkte und Kriterium im Forschungsnotizbuch. An andere Standorte wurde nichts gesendet." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Vérifiez les points et le critère dans le carnet de recherche. Rien n’a été envoyé aux autres sites." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Revisa los puntos y el criterio en el cuaderno de investigación. No se ha enviado nada a otros centros." } }
+      }
+    },
     "Dataset knowledge": {
       "extractionState": "manual",
       "localizations": {
@@ -57,22 +465,6 @@
         "es": { "stringUnit": { "state": "translated", "value": "Leer y aprender" } }
       }
     },
-    "Knowledge model": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Modell für Wissenspflege" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Modèle de gestion des connaissances" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Modelo de gestión del conocimiento" } }
-      }
-    },
-    "Updating knowledge…": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Wissen wird aktualisiert…" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Mise à jour des connaissances…" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Actualizando conocimiento…" } }
-      }
-    },
     "Previous versions": {
       "extractionState": "manual",
       "localizations": {
@@ -95,14 +487,6 @@
         "de": { "stringUnit": { "state": "translated", "value": "Wissen speichern" } },
         "fr": { "stringUnit": { "state": "translated", "value": "Enregistrer les connaissances" } },
         "es": { "stringUnit": { "state": "translated", "value": "Guardar conocimiento" } }
-      }
-    },
-    "The selected models receive notes or relevant preview descriptions. Knowledge updates only rewrite notes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Die ausgewählten Modelle erhalten Notizen oder passende Vorschaubeschreibungen. Bei der Wissenspflege werden nur die Notizen umgeschrieben." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Les modèles sélectionnés reçoivent des notes ou des descriptions pertinentes des aperçus. Seules les notes sont réécrites lors des mises à jour." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Los modelos seleccionados reciben notas o descripciones relevantes de vistas previas. Al actualizar los conocimientos solo se reescriben las notas." } }
       }
     },
     "Clear dataset knowledge": {
@@ -143,6 +527,38 @@
         "de": { "stringUnit": { "state": "translated", "value": "Modellzuordnung" } },
         "fr": { "stringUnit": { "state": "translated", "value": "Attribution des modèles" } },
         "es": { "stringUnit": { "state": "translated", "value": "Asignación de modelos" } }
+      }
+    },
+    "Agent mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Agentenmodus" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Mode de l’agent" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Modo del agente" } }
+      }
+    },
+    "Decision graph": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Entscheidungsgraph" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Graphe de décision" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Grafo de decisión" } }
+      }
+    },
+    "Baseline": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Baseline" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Référence" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Referencia" } }
+      }
+    },
+    "Image sharing is disabled for the general model.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Die Bildfreigabe für das allgemeine Modell ist deaktiviert." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Le partage d’images est désactivé pour le modèle général." } },
+        "es": { "stringUnit": { "state": "translated", "value": "El uso compartido de imágenes está desactivado para el modelo general." } }
       }
     },
     "General model": {

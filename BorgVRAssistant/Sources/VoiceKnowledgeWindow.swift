@@ -91,7 +91,8 @@ public struct VoiceKnowledgeWindow: View {
     }
     KnowledgeEditorView(session: agent.knowledgeEditorSession, activePackage: settings.knowledgeData,
       bundledPackage: VoiceAgentSettings.bundledKnowledge,
-      operations: .init(observations: observations, changes: changes, automatic: AssistantKnowledge.automaticTools),
+      operations: .init(observations: observations, changes: changes, automatic: AssistantKnowledge.automaticTools,
+                        protocols: [ResearchQuestion.connectivity]),
       activity: activity, status: KnowledgeStatus(workspace: workspace, request: request),
       communication: agent.communication,
       datasetKnowledge: (voiceAgentText("Dataset knowledge"), AnyView(

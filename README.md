@@ -80,9 +80,10 @@ The current development version is **3.9**. The SharePlay wire protocol is versi
   audio never go to a model.
 - The Swift core interprets goals, requests observations, and uses local Commands and
   confirmations to apply changes. Stop prevents further commands; it does not undo changes.
-- The optional knowledge package contains editable rules and bounded read-only workflows.
-  The first workflow is an intensity sweep with isolated previews and explicit application.
-  Learned routines and background observation are not implemented.
+- The editable knowledge package supplies procedures and guidance. The research notebook
+  records observations, corrections, measurements and comparisons separately from chat.
+- [Research notebook and optional headless workers](Research.md): reproduce a voxel
+  connectivity measurement, exchange a neutral question, or monitor a local catalog.
 - [Assistant architecture](BorgVRAssistant/ARCHITECTURE.md).
 
 ### Dataset file format

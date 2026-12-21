@@ -9,7 +9,10 @@ clearcontext
 set prevParallel getstate renderingOptions.parallelProjection
 set prevFov getstate renderingOptions.screenFieldOfViewDegrees
 set prevBox getstate renderingOptions.datasetBoundingBoxVisible
+set prevBackground getbackground
 reset
+background gradient 0.05 0.05 0.08 0.05 0.05 0.08
+background solid
 setparallelprojection false
 setfieldofview 45
 showboundingbox false
@@ -47,6 +50,7 @@ savetf 0 "lung.tf1d"
 setparallelprojection $prevParallel
 setfieldofview $prevFov
 showboundingbox $prevBox
+setbackgroundstate "$prevBackground"
 
 savetestresults "section.csv"
 saveconversation "section.zip"

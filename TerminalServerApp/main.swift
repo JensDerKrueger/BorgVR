@@ -62,6 +62,7 @@ let executableName = URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComp
 let usage = """
 Usage:
   \(executableName) [options]
+  \(executableName) research (coordinate|site|inventory) <private-directory> [--watch]
 
 Options:
   --directory, -d <path>          Directory containing .data, .tf1d, .marker, and .mesh files.
@@ -387,6 +388,11 @@ func prepareLogFile(at path: String) {
   } catch {
     fail("Could not open log file at \(path): \(error.localizedDescription)")
   }
+}
+
+if CommandLine.arguments.dropFirst().first == "research" {
+  do { try ResearchNode.run(Array(CommandLine.arguments.dropFirst(2))); exit(0) }
+  catch { fail("Research: \(error)") }
 }
 
 let config = parseArguments(CommandLine.arguments)

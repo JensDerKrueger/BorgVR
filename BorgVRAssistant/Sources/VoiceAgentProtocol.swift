@@ -241,7 +241,7 @@ public enum VoiceAgentPolicy {
       case "pick_screenshot_positions":
         tool["description"] = "Read visible volume positions in the current render. Normalized x,y from top left. Returns dataset XYZ or null per point in order. If unavailable, capture a new image."
       case "capture_screenshot":
-        tool["description"] = "Wait for paging and capture the current render, refreshing pixel positions. max_width limits PNG width; include_alpha defaults to true."
+        tool["description"] = "Wait for paging and capture the render on a transparent background, refreshing pixel positions. max_width limits PNG width."
       default: break
     }
     return tool
@@ -365,7 +365,7 @@ public enum VoiceAgentPolicy {
           "This does not reduce the actual TF resolution."
       }
       if name == "capture_screenshot" {
-        var properties: [String: Any] = ["include_alpha": ["type": "boolean", "default": true]]
+        var properties: [String: Any] = [:]
         if let schema = original["inputSchema"] as? [String: Any],
            let advertised = schema["properties"] as? [String: Any],
            let maxWidth = advertised["max_width"] {

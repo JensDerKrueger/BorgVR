@@ -2,6 +2,10 @@
   "version": 1,
   "rules": [
     {
+      "id": "research.connection", "operations": ["scalar.path6.v1"],
+      "text": "Draft an investigation only for a request to test digital connectivity between two marked regions in a volume, including comparison across specimens. Ask neutrally whether a voxel path exists. This requires two confirmed points, scalar data, a threshold criterion and a bounded region. Do not select points, parameters or partners on the user's behalf. Ordinary viewing actions, visual questions, dataset searches and server connections are not investigations."
+    },
+    {
       "id": "state.before_guessing", "operations": [],
       "text": "Use confirmed state or fresh observations to resolve an open question. Distinguish the requested visual effect from the command that produces it. If a concrete command is already specified, no unnecessary visual investigation is needed."
     },
@@ -164,7 +168,7 @@
       {"id": "dataset_open", "kind": "datasetOpen", "description": "A dataset is open. Use the current dataset unless the user wants a different one.",
        "learnFacts": true,
        "children": ["visibility", "transfer.edit", "orientation", "catalog", "close", "information", "annotations", "files", "display"],
-       "ruleIDs": ["choose.current_dataset", "choose.explicit", "choose.annotation", "view.focus", "view.editing"]},
+       "ruleIDs": ["choose.current_dataset", "choose.explicit", "choose.annotation", "view.focus", "view.editing", "research.connection"]},
       {"id": "import", "kind": "goal", "description": "Import or combine volumes from local files, check progress or cancel an import.", "children": ["import.convert"]},
       {"id": "import.convert", "kind": "method", "capability": "Import or combine local volume files", "description": "Import or combine user-selected volumes or cancel an import.", "operations": ["import_volume", "fuse_volumes", "cancel_import"], "children": ["import.status"]},
       {"id": "import.status", "kind": "observe", "capability": "Check import progress", "description": "Check the progress of a volume import.", "operations": ["get_import_status"]},

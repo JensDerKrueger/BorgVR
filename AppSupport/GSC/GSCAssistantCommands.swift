@@ -20,7 +20,7 @@ final class GSCAssistantCommands: ScriptAutomation {
 
   var metrics: [(String, String)] {
     guard let session else { return [] }
-    return [("model", session.model), ("status", session.status.rawValue),
+    return [("agent", session.agentMode), ("model", session.model), ("status", session.status.rawValue),
             ("seconds", String(session.duration)), ("calls", String(session.calls)),
             ("steps", String(session.steps)), ("error", session.error), ("answer", session.answer)]
   }
@@ -75,13 +75,9 @@ final class GSCAssistantCommands: ScriptAutomation {
       try session.setFactMode(args.string(0))
       return ""
     }
-    command("getfacts", value: true) { session, _ in try await session.facts() }
+    command("getfacts", value: true) { session, _ in try session.facts() }
     command("setfacts", [.string]) { session, args in
       try session.setFacts(args.string(0))
-      return ""
-    }
-    command("waitfacts") { session, _ in
-      _ = try await session.facts()
       return ""
     }
     command("clearfacts") { session, _ in
@@ -94,7 +90,7 @@ final class GSCAssistantCommands: ScriptAutomation {
     }
     command("exportfacts", [.string]) { session, args in
       guard let url = output(args.string(0), "json") else { throw CocoaError(.fileWriteInvalidFileName) }
-      try await session.exportFacts().write(to: url, options: .atomic)
+      try session.exportFacts().write(to: url, options: .atomic)
       log("Dataset knowledge: \(url.path)")
       return ""
     }
@@ -107,6 +103,11 @@ final class GSCAssistantCommands: ScriptAutomation {
       session.timeout = args.int(0)
       return ""
     }
+    command("setagent", [.string]) { session, args in
+      try session.selectAgent(args.string(0))
+      return ""
+    }
+    read("agentmode") { session, _ in session.agentMode }
     command("setmodel", [.string, .string]) { session, args in
       try session.select(role: args.string(0), name: args.string(1))
       return ""
