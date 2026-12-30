@@ -183,7 +183,7 @@ class RuntimeAppModel {
 
    - model: Manipulate the 3D model.
    - clipping: Adjust clipping planes.
-   - transferEditing: Edit the transfer function panel.
+   - transferEditing: Adjust the transfer function or isovalue.
    - drawing: Draw freehand annotations.
    - objectPlacement: Place and edit opaque scene objects.
    - measurement: Place and edit physical measurement points.
@@ -206,13 +206,7 @@ class RuntimeAppModel {
 
   /// Locally selected transfer-function channel in the editor.
   /// This is UI state and must never be synchronized through SharePlay.
-  var selectedTransferFunctionChannel = 0 {
-    didSet {
-      transferFunctionPanelInteractionState?.updateSelectedTransferFunctionChannel(
-        selectedTransferFunctionChannel
-      )
-    }
-  }
+  var selectedTransferFunctionChannel = 0
 
   func clampSelectedTransferFunctionChannel(to componentCount: Int) {
     selectedTransferFunctionChannel = min(
@@ -238,39 +232,9 @@ class RuntimeAppModel {
     var green: Bool = false
     var blue: Bool = false
     var opacity: Bool = false
-
-    var channelMask: UInt32 {
-      var mask: UInt32 = 0
-      if red {
-        mask |= 1 << 0
-      }
-      if green {
-        mask |= 1 << 1
-      }
-      if blue {
-        mask |= 1 << 2
-      }
-      if opacity {
-        mask |= 1 << 3
-      }
-      return mask
-    }
   }
   /// Toggles for editing transfer function channels.
-  var transferEditState: TransferEditState = .init() {
-    didSet {
-      transferFunctionPanelInteractionState?.updateChannelMask(transferEditState.channelMask)
-    }
-  }
-
-  /// Shared renderer-side interaction state for the immersive transfer function panel.
-  var transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState? {
-    didSet {
-      transferFunctionPanelInteractionState?.updateSelectedTransferFunctionChannel(
-        selectedTransferFunctionChannel
-      )
-    }
-  }
+  var transferEditState: TransferEditState = .init()
 
   var openViews: [String: Int] = [:]
 

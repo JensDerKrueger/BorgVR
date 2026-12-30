@@ -51,6 +51,21 @@ struct NativePanelToolbarTests {
     let duplicateActions = coordinator.toolbar.items.filter { $0.label.hasSuffix(" same") }
     precondition(duplicateActions.count == 2 && duplicateActions[0].itemIdentifier != duplicateActions[1].itemIdentifier,
       "Repeated action names must retain both controls without duplicate native identifiers")
+    var selected = 0
+    configuration.titlePicker = PanelTitlePicker(labels: ["Mixer", "Curves"], selectedIndex: 0) { selected = $0 }
+    model.register(configuration, owner: owner)
+    coordinator.update(model, dock: {})
+    try await Task.sleep(for: .milliseconds(30))
+    let picker = coordinator.toolbar.items.compactMap { $0.view as? NSSegmentedControl }.first!
+    precondition(picker.selectedSegment == 0 && picker.label(forSegment: 0) == "Mixer")
+    picker.selectedSegment = 1
+    picker.sendAction(picker.action, to: picker.target)
+    precondition(selected == 1, "Native title selector did not forward the new mode")
+    configuration.titlePicker = nil
+    model.register(configuration, owner: owner)
+    coordinator.update(model, dock: {})
+    try await Task.sleep(for: .milliseconds(30))
+    precondition(!coordinator.toolbar.items.contains { $0.view is NSSegmentedControl })
     coordinator.attach(to: nil)
     window.toolbar = nil
     window.close()

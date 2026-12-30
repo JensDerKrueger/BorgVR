@@ -155,12 +155,11 @@ enum TransferFunctionCatalog {
       throw CocoaError(.fileNoSuchFile)
     }
 
-    let data = transferFunction.serialize(description: description)
-    let id = try TransferFunction1D.identifier(for: data)
+    let id = transferFunction.identifier
     let targetURL = directoryURL
       .appendingPathComponent(id)
       .appendingPathExtension("tf1d")
-    try data.write(to: targetURL, options: .atomic)
+    try transferFunction.save(to: targetURL, description: description)
     return targetURL
   }
 
@@ -334,7 +333,8 @@ enum TransferFunctionCatalog {
   private static func representativeEntry(
     in entries: [TransferFunctionCatalogEntry]
   ) -> TransferFunctionCatalogEntry? {
-    entries.first { $0.displayNameOverride != nil } ??
+    entries.first { FileManager.default.fileExists(atPath: TransferFunction1D.mixerURL(beside: $0.url).path) } ??
+      entries.first { $0.displayNameOverride != nil } ??
       entries.first { !isAnonymousCachedEntry($0) } ??
       entries.first
   }

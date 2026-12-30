@@ -4,6 +4,28 @@ import XCTest
 final class TF1DEditingTests: XCTestCase {
   private let size = CGSize(width: 8, height: 8)
 
+  func testYScaleRoundTripsEveryByteThroughTheBrush() {
+    for scale in [TF1DYScale.linear, .logarithmic] {
+      for byte in 0...255 {
+        let height = scale.height(for: Float(byte) / 255)
+        let point = CGPoint(x: 4, y: (1 - CGFloat(height)) * size.height)
+        var samples = [SIMD4<UInt8>.zero]
+        var stroke = TF1DStroke()
+        stroke.paint(&samples, at: point, in: size, channels: [0, 3], yScale: scale)
+        XCTAssertEqual(samples[0], [UInt8(byte), 0, 0, UInt8(byte)])
+      }
+    }
+  }
+
+  func testLogarithmicBandDrag() {
+    let scale = TF1DYScale.logarithmic
+    XCTAssertEqual(scale.height(for: 15 / 255), 0.5, accuracy: 1e-6)
+    XCTAssertEqual(scale.moving(0, by: 0.5), 15 / 255, accuracy: 1e-6)
+    XCTAssertEqual(scale.moving(0.007, by: 0), 0.007)
+    XCTAssertEqual(scale.moving(0.01, by: -1), 0)
+    XCTAssertEqual(scale.moving(0.1, by: 1), 1)
+  }
+
   func testPaintInterpolatesInBothDirectionsAndOnlyChangesSelectedComponents() {
     for reverse in [false, true] {
       var stroke = TF1DStroke()

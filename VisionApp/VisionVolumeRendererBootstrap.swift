@@ -173,26 +173,6 @@ enum VisionVolumeRendererBootstrap {
 
     sharedAppModel.datasetRendererDidLoad()
 
-    let transferFunctionPanelInteractionState = TransferFunctionPanelInteractionState()
-    runtimeAppModel.transferFunctionPanelInteractionState = transferFunctionPanelInteractionState
-    transferFunctionPanelInteractionState.updateChannelMask(
-      runtimeAppModel.transferEditState.channelMask
-    )
-
-    let toggleTransferFunctionChannel: @MainActor (Int) -> Void = { channelIndex in
-      switch channelIndex {
-        case 0:
-          runtimeAppModel.transferEditState.red.toggle()
-        case 1:
-          runtimeAppModel.transferEditState.green.toggle()
-        case 2:
-          runtimeAppModel.transferEditState.blue.toggle()
-        case 3:
-          runtimeAppModel.transferEditState.opacity.toggle()
-        default:
-          break
-      }
-    }
     let performControllerFaceButton: @MainActor (
       SpatialControllerFaceButton,
       BorgSpatialInputChirality
@@ -211,8 +191,6 @@ enum VisionVolumeRendererBootstrap {
       volumeBrushContext: runtimeAppModel.volumeBrush.context,
       sharedAppModel: sharedAppModel,
       storedAppModel: storedAppModel,
-      transferFunctionPanelInteractionState: transferFunctionPanelInteractionState,
-      toggleTransferFunctionChannel: toggleTransferFunctionChannel,
       performControllerFaceButton: performControllerFaceButton
     )
 
@@ -223,7 +201,6 @@ enum VisionVolumeRendererBootstrap {
       timer: timer,
       dataset: dataset,
       datasetID: activeDataset.uniqueId,
-      transferFunctionPanelInteractionState: transferFunctionPanelInteractionState,
       immersiveInteraction: immersiveInteraction,
       speechGesture: speechGesture,
       logger: runtimeAppModel.logger
@@ -231,17 +208,12 @@ enum VisionVolumeRendererBootstrap {
 
     // Hook up spatial interactions
     layerRenderer.onSpatialEvent = { events in
-      transferFunctionPanelInteractionState.updateChannelMask(
-        runtimeAppModel.transferEditState.channelMask
-      )
       immersiveInteraction.handleSpatialEvents(
         events,
         runtimeAppModel.interactionMode,
-        runtimeAppModel.transferEditState,
+        transferChannel: runtimeAppModel.selectedTransferFunctionChannel,
         datasetInfo: runtimeAppModel.activeDatasetInfo
-      ) { channelIndex in
-        toggleTransferFunctionChannel(channelIndex)
-      }
+      )
     }
   }
 

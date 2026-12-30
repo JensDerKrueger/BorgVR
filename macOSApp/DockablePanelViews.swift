@@ -283,6 +283,17 @@ private struct DockablePanelTitleBar: View {
           .onChanged { onDragChanged?($0.translation) }
           .onEnded { _ in onDragEnded?() })
         .onTapGesture { docking.bringToFront(panel) }
+      if let picker = window.configuration.titlePicker {
+        Picker(window.title, selection: Binding(get: { picker.selectedIndex }, set: picker.select)) {
+          ForEach(picker.labels.indices, id: \.self) { index in
+            Text(picker.labels[index]).tag(index)
+          }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .padding(.trailing, 8)
+      }
       PanelActionButtons(items: window.configuration.actions)
       DockToggleButton(panel: panel)
       Button {

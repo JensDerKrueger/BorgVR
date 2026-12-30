@@ -4,16 +4,19 @@ struct TF1DGraph: View {
   let transferFunction: TF1DCurves
   let histogram: TransferFunctionHistogram
   let maxSampleCount: Int
+  var bottomRibbonHeight: CGFloat = 0
 
   var body: some View {
     Canvas(opaque: true, colorMode: .nonLinear) { context, canvasSize in
-      let rect = CGRect(origin: .zero, size: canvasSize)
-      transferFunction.drawCheckerboard(in: context, rect: rect)
+      let bounds = CGRect(origin: .zero, size: canvasSize)
+      let rect = CGRect(origin: .zero, size: CGSize(width: bounds.width,
+                                                    height: max(0, bounds.height - bottomRibbonHeight)))
+      let ribbon = bottomRibbonHeight > 0
+        ? CGRect(x: 0, y: rect.maxY, width: bounds.width, height: bottomRibbonHeight)
+        : rect.insetBy(dx: 0, dy: rect.height * 0.38)
+      transferFunction.drawCheckerboard(in: context, rect: bounds)
       histogram.draw(in: context, rect: rect, color: .black)
-      transferFunction.drawRibbon(
-        in: context,
-        rect: rect.insetBy(dx: 0, dy: canvasSize.height * 0.38)
-      )
+      transferFunction.drawRibbon(in: context, rect: ribbon)
       transferFunction.drawGrid(in: context, rect: rect)
       transferFunction.drawCurves(
         in: context,

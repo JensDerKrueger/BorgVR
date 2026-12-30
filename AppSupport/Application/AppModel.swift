@@ -1139,6 +1139,10 @@ final class AppModel: ObservableObject {
       guard fileManager.fileExists(atPath: source.path), !fileManager.fileExists(atPath: target.path) else { continue }
       do {
         try fileManager.moveItem(at: source, to: target)
+        let recipe = TransferFunction1D.mixerURL(beside: source)
+        if source.pathExtension == "tf1d", fileManager.fileExists(atPath: recipe.path) {
+          try fileManager.moveItem(at: recipe, to: TransferFunction1D.mixerURL(beside: target))
+        }
         logger.info("Transfer function moved to \(target.lastPathComponent)")
       } catch {
         logger.warning("Moving transfer function failed: \(error.localizedDescription)")

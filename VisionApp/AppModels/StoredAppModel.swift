@@ -29,12 +29,6 @@ enum OversamplingMode: String {
   case dynamicMode = "dynamic"
 }
 
-enum TransferFunctionDisplayMode: Int {
-  case windowOnly = 0
-  case HUD = 1
-  case Object = 2
-}
-
 // MARK: - StoredAppModel
 
 /**
@@ -110,7 +104,6 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
     "enableVoiceInput": false,
     "autostartVoiceInput": false,
     "enableVoiceOutput": false,
-    "tfMode": TransferFunctionDisplayMode.windowOnly.rawValue,
     "quickMarker": false,
     "quickMarkerDoublePinchInterval": 0.25,
     "showHandsAndAccessories": HandDisplayMode.defaultMode == .system,
@@ -307,8 +300,6 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   @AppStorage("autostartVoiceInput") var autostartVoiceInput: Bool = StoredAppModel.bool("autostartVoiceInput")
   /// Whether voice output is eabled
   @AppStorage("enableVoiceOutput") var enableVoiceOutput: Bool = StoredAppModel.bool("enableVoiceOutput")
-  /// The oversampling mode ("static" or "dynamic").
-  @AppStorage("tfMode") var tfMode: Int = StoredAppModel.int("tfMode")
   /// Whether a double pinch can place a temporary marker without switching modes.
   @AppStorage("quickMarker") var quickMarker: Bool = StoredAppModel.bool("quickMarker")
   /// Maximum time between two pinches that should be interpreted as a Quick Marker gesture.

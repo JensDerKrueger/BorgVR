@@ -7,6 +7,7 @@ public struct TransferFunction1DEditor<Channels: TF1DChannels, Commands: View>: 
   @Binding private var channels: Channels
   @State private var stroke = TF1DStroke()
   @State private var refresh: UInt64 = 0
+  @AppStorage(TF1DYScale.preferenceKey) private var yScale = TF1DYScale.linear
   private let revision: UInt64
   private let histogram: TransferFunctionHistogram
   private let flexibleHeight: Bool
@@ -28,14 +29,15 @@ public struct TransferFunction1DEditor<Channels: TF1DChannels, Commands: View>: 
   public var body: some View {
     VStack(spacing: 10) {
       GeometryReader { geometry in
-        CachedTransferFunctionPreview(transferFunction: TF1DCurves(data: samples),
+        CachedTransferFunctionPreview(transferFunction: TF1DCurves(data: samples, yScale: yScale),
                                       histogram: histogram, revision: revision, refreshToken: refresh)
           .clipShape(RoundedRectangle(cornerRadius: 8))
           .contentShape(Rectangle())
           .gesture(DragGesture(minimumDistance: 0)
             .onChanged { value in
               guard geometry.size.width > 0, geometry.size.height > 0 else { return }
-              stroke.paint(&samples, at: value.location, in: geometry.size, channels: channels.indices)
+              stroke.paint(&samples, at: value.location, in: geometry.size,
+                           channels: channels.indices, yScale: yScale)
               refresh &+= 1
             }
             .onEnded { _ in
@@ -93,6 +95,7 @@ private struct CachedTransferFunctionPreview: View {
     let histogram: TransferFunctionHistogram
     let revision: UInt64
     let refreshToken: UInt64
+    let yScale: TF1DYScale
     let pixelWidth: Int
     let pixelHeight: Int
   }
@@ -115,6 +118,7 @@ private struct CachedTransferFunctionPreview: View {
         histogram: histogram,
         revision: revision,
         refreshToken: refreshToken,
+        yScale: transferFunction.yScale,
         pixelWidth: max(1, Int((size.width * displayScale).rounded())),
         pixelHeight: max(1, Int((size.height * displayScale).rounded()))
       )
@@ -143,7 +147,8 @@ private struct CachedTransferFunctionPreview: View {
     let maxSampleCount = max(2, Int((size.width * scale).rounded(.up)))
     let content = TF1DGraph(transferFunction: transferFunction, histogram: histogram, maxSampleCount: maxSampleCount)
       .frame(width: size.width, height: size.height)
-    .background(.black)
+      .environment(\.displayScale, scale)
+      .background(.black)
 
     let renderer = ImageRenderer(content: content)
     renderer.proposedSize = ProposedViewSize(size)

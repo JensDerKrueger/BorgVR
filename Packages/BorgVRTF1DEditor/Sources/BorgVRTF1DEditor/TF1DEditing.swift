@@ -1,5 +1,25 @@
 import Foundation
 
+public enum TF1DYScale: String {
+  case linear, logarithmic
+
+  public static let preferenceKey = "tf1d.logScaleY"
+
+  // The byte range maps to eight octaves with an exact zero at the bottom.
+  func height(for value: Float) -> Float {
+    self == .linear ? value : log2(1 + 255 * value) / 8
+  }
+
+  func value(at height: Float) -> Float {
+    let h = min(1, max(0, height))
+    return self == .linear ? h : (exp2(8 * h) - 1) / 255
+  }
+
+  func moving(_ value: Float, by delta: Float) -> Float {
+    delta == 0 ? value : self.value(at: height(for: value) + delta)
+  }
+}
+
 /// Editor-only RGBA selection. The data channel is selected by the host.
 public protocol TF1DChannels {
   var red: Bool { get set }
@@ -69,7 +89,7 @@ struct TF1DStroke {
 
   // Commit one segment per input event, not one renderer update per sample.
   mutating func paint(_ samples: inout [SIMD4<UInt8>], at point: CGPoint, in size: CGSize,
-                      channels: [Int]) {
+                      channels: [Int], yScale: TF1DYScale = .linear) {
     guard !samples.isEmpty, size.width > 0, size.height > 0 else { return }
     let end = SIMD2(Float(min(1, max(0, point.x / size.width))),
                     Float(min(1, max(0, 1 - point.y / size.height))))
@@ -81,7 +101,7 @@ struct TF1DStroke {
     for step in 0...steps {
       let p = start + (end - start) * (Float(step) / Float(max(1, steps)))
       let center = index(p.x)
-      let value = UInt8(clamping: Int((p.y * 255).rounded()))
+      let value = UInt8(clamping: Int((yScale.value(at: p.y) * 255).rounded()))
       for i in max(0, center - 1)...min(last, center + 1) {
         for component in selected { samples[i][component] = value }
       }

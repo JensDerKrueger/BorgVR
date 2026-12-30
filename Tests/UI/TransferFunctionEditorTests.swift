@@ -42,6 +42,7 @@ struct EditorTestLogger {
   func warning(_ text: String) {}
 }
 final class ScreenBorgVRSession: ObservableObject {
+  let tf1DMixer = TF1DMixer()
   let tf2DProbe = TF2DProbe()
   enum Command { case setTransferFunction2D(channel: Int, function: TransferFunction2D) }
   enum Source { case userInterface }
@@ -112,6 +113,98 @@ private func sampleHistogram() throws -> BorgVRHistogram2D {
 @MainActor
 private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
   private var window: NSWindow!
+
+  private func testMixer() throws {
+    let source = [SIMD4<UInt8>](repeating: [0, 255, 0, 255], count: 257)
+    var red = TF1DBand(width: 0.25, color: [1, 0, 0])
+    let blue = TF1DBand(shape: .gaussian, width: 0.25, opacity: 0.5, color: [0, 0, 1])
+    guard red.weight(at: 0.375) == 0.5, blue.weight(at: 0.625) == 0.25,
+          TF1DMix(original: source).samples() == source else {
+      throw EditorTestFailure(message: "Incorrect band width or loss of the original curve")
+    }
+    red.shape = .pulse
+    var early = TF1DBand.newBand()
+    early.center = 0.2
+    let sorted = TF1DMix(original: source, bands: [red, early, blue]).bandsByCenter
+    guard sorted == [early, red, blue], early.color.max() == 1, early.color.min() == 0.25,
+          blue.moved(centerBy: -1, opacityBy: -1).center == 0,
+          blue.moved(centerBy: 1, opacityBy: 1).center == 1,
+          blue.moved(opacityBy: -1).opacity == 0,
+          blue.moved(opacityBy: 1).opacity == 1 else {
+      throw EditorTestFailure(message: "Incorrect band order, exploration color or drag limits")
+    }
+    var faded = blue
+    faded.opacity = 0.25
+    var shifted = blue
+    shifted.center = 0.75
+    guard blue.moved(opacityBy: -0.25) == faded,
+          blue.moved(centerBy: 0.25) == shifted,
+          blue.moved(centerBy: 0.25, opacityBy: -0.25) == shifted.moved(opacityBy: -0.25) else {
+      throw EditorTestFailure(message: "Moving a band changed unrelated properties")
+    }
+    var mix = TF1DMix(original: source, bands: [red, blue])
+    let pixels = mix.samples()
+    guard pixels[128] == [170, 0, 85, 255], pixels[96] == [204, 0, 51, 255],
+          pixels[95].x == 0, pixels[95].z == 255, pixels[0].w == 0 else {
+      throw EditorTestFailure(message: "Incorrect opacity-weighted TF blend")
+    }
+    mix.bands.reverse()
+    guard mix.samples() == pixels else { throw EditorTestFailure(message: "Band order changed the mix") }
+    mix.bands[0].enabled = false
+    mix.bands[1].enabled = false
+    guard mix.samples().allSatisfy({ $0 == .zero }) else {
+      throw EditorTestFailure(message: "Muted bands are still visible")
+    }
+    mix.includeOriginal = true
+    guard mix.samples() == source else { throw EditorTestFailure(message: "Lost original layer") }
+
+    let mixer = TF1DMixer()
+    let id = UUID()
+    mixer.show(pixels, owner: id, channel: 0, source: 5)
+    mixer.clear(owner: UUID())
+    guard mixer.displayPreview()?.samples == pixels else { throw EditorTestFailure(message: "Lost preview") }
+    mixer.clear(owner: id)
+    guard mixer.displayPreview() == nil else { throw EditorTestFailure(message: "Stale preview") }
+
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let urls = DatasetTransferFunctionStorage.fileURLs(
+      baseURL: directory.appendingPathComponent("test.tf1d"), componentCount: 2)
+    let sidecar = TransferFunction1D.mixerURL(beside: urls[0])
+    let first = try TransferFunction1D(samples: source)
+    let second = try TransferFunction1D(samples: pixels)
+    mix.bands[0].enabled = true
+    try first.updateData(with: mix.samples(), mixerRecipe: mix)
+    try DatasetTransferFunctionStorage.save([first, second], to: urls, description: "Test")
+    let saved = try Data(contentsOf: sidecar)
+    let loaded = [TransferFunction1D(), TransferFunction1D()]
+    guard try DatasetTransferFunctionStorage.load(loaded, from: urls),
+          let restored = loaded[0].mixerRecipe, restored.bands == mix.bands,
+          restored.includeOriginal, restored.original == source, restored.samples() == first.data,
+          loaded[0].data == first.data, loaded[1].data == pixels, loaded[1].mixerRecipe == nil else {
+      throw EditorTestFailure(message: "Mixer channels or editable bands lost after reload")
+    }
+    try saved.write(to: TransferFunction1D.mixerURL(beside: urls[1]))
+    let unrelated = try TransferFunction1D(from: urls[1])
+    guard unrelated.mixerRecipe == nil, unrelated.data == pixels else {
+      throw EditorTestFailure(message: "Accepted unrelated mixer data")
+    }
+    try Data("invalid".utf8).write(to: sidecar)
+    try first.load(from: urls[0])
+    guard first.mixerRecipe == nil, first.data == restored.samples() else {
+      throw EditorTestFailure(message: "Broken mixer data prevented loading the TF")
+    }
+    try saved.write(to: sidecar)
+    try first.load(from: urls[0])
+    guard first.mixerRecipe?.bands == mix.bands else {
+      throw EditorTestFailure(message: "Lost single-preset recipe")
+    }
+    try first.updateData(with: pixels)
+    try first.save(to: urls[0])
+    guard first.mixerRecipe == nil, !FileManager.default.fileExists(atPath: sidecar.path) else {
+      throw EditorTestFailure(message: "Kept obsolete mixer data after drawing")
+    }
+  }
 
   private func testTransferFunction2D() throws {
     let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -317,6 +410,35 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  private func testRibbonPixels() throws {
+    // At 512 pixels wide each pixel center falls exactly on a sample of this LUT.
+    let tf = TransferFunction1D(count: 4097)
+    func check(_ samples: [SIMD4<UInt8>], _ label: String) throws {
+      let canvas = Canvas { context, size in
+        TF1DCurves(data: samples).drawRibbon(in: context, rect: CGRect(origin: .zero, size: size))
+      }.frame(width: 512, height: 20)
+      let renderer = ImageRenderer(content: canvas)
+      renderer.scale = 1
+      guard let image = renderer.cgImage else { throw EditorTestFailure(message: "Missing TF ribbon") }
+      let pixels = NSBitmapImageRep(cgImage: image)
+      for x in 0..<512 {
+        let expected = CGFloat(samples[8 * x + 4].w) / 255
+        guard let actual = pixels.colorAt(x: x, y: 10)?.alphaComponent,
+              abs(actual - expected) < 0.02 else {
+          throw EditorTestFailure(message: "TF ribbon differs from \(label) at column \(x)")
+        }
+      }
+    }
+
+    for x in 152...166 {
+      let center = Float(x) / 512
+      tf.smoothStep(start: center, shift: 0.025, channels: [0, 1, 2, 3])
+      try check(tf.data, "sweep at \(x)")
+      let band = TF1DBand(center: center, width: 0.1, opacity: 0.6, color: [0, 1, 0])
+      try check(TF1DMix(original: tf.data, bands: [band]).samples(), "band at \(x)")
+    }
+  }
+
   private func testMovingFill() throws {
     var box = TF2DPrimitive(shape: .rectangle, size: [0.25, 0.25], color: [0, 0, 1],
                             opacity: 1, softness: 0)
@@ -375,6 +497,8 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     Task { @MainActor in
       do {
+        try testMixer()
+        try testRibbonPixels()
         try testHistogramPixels()
         try testTransferFunction2D()
         try testMovingFill()

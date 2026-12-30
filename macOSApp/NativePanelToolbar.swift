@@ -20,6 +20,8 @@ struct NativePanelToolbar: NSViewRepresentable {
     private var identifiers: [NSToolbarItem.Identifier] = []
     private var title = ""
     private let titleIdentifier = NSToolbarItem.Identifier("window.title")
+    private let pickerIdentifier = NSToolbarItem.Identifier("window.picker")
+    private var titlePicker: PanelTitlePicker?
     private var titleColor = NSColor.labelColor
     private var titleFormat = PanelTitleFormat()
     private var titleFont: NSFont {
@@ -47,6 +49,7 @@ struct NativePanelToolbar: NSViewRepresentable {
     func update(_ model: PanelWindow, dock: @escaping () -> Void) {
       title = model.title
       titleFormat = model.configuration.titleFormat
+      titlePicker = model.configuration.titlePicker
       titleColor = NSColor(model.titleColor)
       actions.removeAll(keepingCapacity: true)
       identifiers.removeAll(keepingCapacity: true)
@@ -66,6 +69,7 @@ struct NativePanelToolbar: NSViewRepresentable {
       append(model.configuration.leading, prefix: "leading")
       identifiers.append(titleIdentifier)
       identifiers.append(.flexibleSpace)
+      if titlePicker != nil { identifiers.append(pickerIdentifier) }
       append(model.configuration.actions, prefix: "action")
       append([.button("dock", icon: model.panel.detachedIcon,
         text: String(localized: "Dock panel"),
@@ -112,6 +116,17 @@ struct NativePanelToolbar: NSViewRepresentable {
         item.menuFormRepresentation = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         return item
       }
+      if identifier == pickerIdentifier {
+        let control = NSSegmentedControl()
+        control.trackingMode = .selectOne
+        control.target = self
+        control.action = #selector(selectSegment(_:))
+        item.view = control
+        item.visibilityPriority = .high
+        item.autovalidates = false
+        configure(item)
+        return item
+      }
       guard let action = actions[identifier] else { return nil }
       let view: NSView
       if action.icon == nil {
@@ -145,6 +160,16 @@ struct NativePanelToolbar: NSViewRepresentable {
         (item.view as? NSTextField)?.textColor = titleColor
         (item.view as? NSTextField)?.font = titleFont
         item.toolTip = title
+        return
+      }
+      if let picker = titlePicker, let control = item.view as? NSSegmentedControl {
+        control.segmentCount = picker.labels.count
+        for (index, label) in picker.labels.enumerated() {
+          control.setLabel(label, forSegment: index)
+        }
+        control.selectedSegment = picker.selectedIndex
+        control.sizeToFit()
+        control.setAccessibilityLabel(title)
         return
       }
       guard let action = actions[item.itemIdentifier] else { return }
@@ -181,6 +206,10 @@ struct NativePanelToolbar: NSViewRepresentable {
       menu.autoenablesItems = false
       actions.forEach { menu.addItem(menuItem(for: $0)) }
       return menu
+    }
+
+    @objc private func selectSegment(_ control: NSSegmentedControl) {
+      titlePicker?.select(control.selectedSegment)
     }
 
     @objc private func performAction(_ sender: AnyObject) {

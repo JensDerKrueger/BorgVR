@@ -13,6 +13,7 @@ xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$SDK" \
   "$ROOT/BORGVR-IO/BORGVRDataBase.swift" "$ROOT/BORGVR-IO/BorgVRASTCCodec.swift" \
   "$ROOT/BORGVR-IO/BORGVRMetaData.swift" "$ROOT/BORGVR-IO/BORGVRChannelInterpretation.swift" \
   "$ROOT/BORGVR-IO/BorgVRSharedConstants.swift" \
+  "$ROOT/Packages/BorgVRTF1DEditor/Sources/BorgVRTF1DEditor/TF1DMix.swift" \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1D.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/VolumeAtlasSubbrickCache.swift" \
   "$ROOT/Tests/Rendering/VolumeSubbrickSimulatorTests.swift" -o "$APP/SubbrickSimulatorTests"

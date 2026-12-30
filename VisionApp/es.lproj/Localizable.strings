@@ -573,9 +573,6 @@
 "tf_editor_group_opacity" = "Opacidad";
 "tf_editor_group_storage" = "Almacenamiento";
 
-"tfMode_windowOnly" = "Desactivado";
-"tfMode_HUD" = "HUD";
-"tfMode_Object" = "Objeto";
 
 /* Transfer function editor: toggles */
 "tf_editor_toggle_all" = "Todo";

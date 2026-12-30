@@ -1,3 +1,6 @@
+#if canImport(BorgVRTF1DEditor)
+import BorgVRTF1DEditor
+#endif
 import CryptoKit
 import Foundation
 import Metal
@@ -92,6 +95,7 @@ class TransferFunction1D: Equatable {
 
   /// The transfer function data represented as an array of RGBA values.
   private(set) var data: [SIMD4<UInt8>]
+  private(set) var mixerRecipe: TF1DMix?
   /// Incremented whenever the sample data changes so views can redraw without hashing the array.
   private(set) var revision: UInt64 = 0
 
@@ -141,6 +145,7 @@ class TransferFunction1D: Equatable {
   init(copyFrom other: TransferFunction1D) {
     self.data = other.data
     self.revision = other.revision
+    self.mixerRecipe = other.mixerRecipe
     self.minIndex = other.minIndex
     self.maxIndex = other.maxIndex
     self.alphaEpsilon = other.alphaEpsilon
@@ -180,6 +185,7 @@ class TransferFunction1D: Equatable {
    */
   convenience init(from url: URL) throws {
     try self.init(from: try Data(contentsOf: url))
+    loadMixerRecipe(beside: url)
   }
 
   /**
@@ -193,14 +199,16 @@ class TransferFunction1D: Equatable {
     updateDataDependencies()
   }
 
-  /**
-   Loads data from a file
+  /// All channels have already been validated before this non-throwing commit.
+  fileprivate func loadValidated(_ file: TransferFunction1D) {
+    data = file.data
+    updateDataDependencies()
+    mixerRecipe = file.mixerRecipe
+  }
 
-   - Parameter from: The url of the file to loaded
-   - Throws: `mismatchedDataCount` if data extraction fails
-   */
   func load(from url: URL) throws {
     try load(from: try Data(contentsOf: url))
+    loadMixerRecipe(beside: url)
   }
 
   /**
@@ -504,12 +512,13 @@ class TransferFunction1D: Equatable {
    - Parameter newData: An array of SIMD4<UInt8> to replace the current data.
    - Throws: TransferFunction1DError.mismatchedDataCount if the new data count does not match the current data count.
    */
-  func updateData(with newData: [SIMD4<UInt8>]) throws {
+  func updateData(with newData: [SIMD4<UInt8>], mixerRecipe: TF1DMix? = nil) throws {
     guard newData.count == data.count else {
       throw TransferFunction1DError.mismatchedDataCount(expected: data.count, found: newData.count)
     }
     self.data = newData
     updateDataDependencies()
+    self.mixerRecipe = mixerRecipe
   }
 
   /// Updates internal dependencies after data changes, including min/max indices and invalidates texture
@@ -517,6 +526,7 @@ class TransferFunction1D: Equatable {
     recalculateAlphaRange: Bool = true,
     invalidatePendingSmoothSteps: Bool = true
   ) {
+    if mixerRecipe != nil { mixerRecipe = nil }
     if invalidatePendingSmoothSteps {
       smoothStepGenerationLock.withLock {
         smoothStepGeneration &+= 1
@@ -726,12 +736,28 @@ class TransferFunction1D: Equatable {
       .joined()
   }
 
-  /// Saves the transfer function to a file at the given URL.
-  func save(to url: URL, description: String = "") throws {
-    let data = serialize(description: description)
-    try data.write(to: url, options: .atomic)
+  static func mixerURL(beside url: URL) -> URL {
+    url.appendingPathExtension("mixer.json")
   }
 
+  private func loadMixerRecipe(beside url: URL) {
+    let sidecar = Self.mixerURL(beside: url)
+    guard let info = try? sidecar.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+          info.isRegularFile == true, let size = info.fileSize, size <= TF1DMix.maximumFileBytes,
+          let bytes = try? Data(contentsOf: sidecar) else { return }
+    mixerRecipe = TF1DMix.decode(bytes, rgbaID: identifier, count: data.count)
+  }
+
+  func save(to url: URL, description: String = "") throws {
+    let sidecar = Self.mixerURL(beside: url)
+    let recipe = try mixerRecipe?.encoded(rgbaID: identifier)
+    try serialize(description: description).write(to: url, options: .atomic)
+    if let recipe {
+      try recipe.write(to: sidecar, options: .atomic)
+    } else if (try? sidecar.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+      try FileManager.default.removeItem(at: sidecar)
+    }
+  }
 
   var debugDescription: String {
     var result = "TransferFunction1D(\n"
@@ -781,13 +807,13 @@ enum DatasetTransferFunctionStorage {
     }
     // Validate every available channel before mutating any TF. Missing files do
     // not shift channels or copy one channel's TF into another.
-    let files = try urls.enumerated().compactMap { channel, url -> (Int, Data)? in
+    let files = try urls.enumerated().compactMap { channel, url -> (Int, TransferFunction1D)? in
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-      let data = try Data(contentsOf: url)
-      _ = try TransferFunction1D(from: data)
-      return (channel, data)
+      return (channel, try TransferFunction1D(from: url))
     }
-    for (channel, data) in files { try transferFunctions[channel].load(from: data) }
+    for (channel, file) in files {
+      transferFunctions[channel].loadValidated(file)
+    }
     return !files.isEmpty
   }
 }

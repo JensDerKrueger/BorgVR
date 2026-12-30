@@ -27,6 +27,7 @@ swiftc \
   "$ROOT/BORGVR-IO/BorgVRVolumeEditStates.swift" \
   "$ROOT/BORGVR-IO/BorgVREditableVolumeData.swift" \
   "$ROOT/BORGVR-Render/Helpers/AlignedBuffer.swift" \
+  "$ROOT/Packages/BorgVRTF1DEditor/Sources/BorgVRTF1DEditor/TF1DMix.swift" \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1D.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/AsyncEmptinessUpdater.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/VolumeAtlas.swift" \

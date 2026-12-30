@@ -1,28 +1,28 @@
 #if os(visionOS)
 import SwiftUI
 
-public struct TransferFunction1DEditor<Channels: TF1DChannels, DisplayMode: View>: View {
-  private let transferFunction: TF1DCurves
+public struct TransferFunction1DEditor<Channels: TF1DChannels>: View {
+  @AppStorage(TF1DYScale.preferenceKey) private var yScale = TF1DYScale.linear
+  private let samples: [SIMD4<UInt8>]
   private let revision: UInt64
   @Binding private var channels: Channels
   private let histogram: TransferFunctionHistogram
   private let onDrag: ([TF1DRamp]) -> Void
   private let onEnd: () -> Void
-  private let displayMode: DisplayMode
 
   public init(samples: [SIMD4<UInt8>], revision: UInt64, channels: Binding<Channels>,
               histogram: TransferFunctionHistogram, onDrag: @escaping ([TF1DRamp]) -> Void,
-              onEnd: @escaping () -> Void, @ViewBuilder displayMode: () -> DisplayMode) {
-    transferFunction = TF1DCurves(data: samples)
+              onEnd: @escaping () -> Void) {
+    self.samples = samples
     self.revision = revision
     _channels = channels
     self.histogram = histogram
     self.onDrag = onDrag
     self.onEnd = onEnd
-    self.displayMode = displayMode()
   }
 
   public var body: some View {
+    let transferFunction = TF1DCurves(data: samples, yScale: yScale)
     VStack(spacing: 20) {
       // Drawing canvas with transfer function preview
       GeometryReader { geometry in
@@ -70,7 +70,6 @@ public struct TransferFunction1DEditor<Channels: TF1DChannels, DisplayMode: View
       }
       .frame(height: 400)
 
-      displayMode
       // Global toggle: enable all channels
       GroupBox(label: Label("tf_editor_group_global", systemImage: "globe")) {
         Toggle("tf_editor_toggle_all", isOn: Binding(

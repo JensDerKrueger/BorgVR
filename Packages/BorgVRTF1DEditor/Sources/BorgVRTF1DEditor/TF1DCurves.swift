@@ -33,6 +33,7 @@ public struct TransferFunctionHistogram: Hashable {
 
 struct TF1DCurves {
   let data: [SIMD4<UInt8>]
+  var yScale: TF1DYScale = .linear
 
   /**
    Draws colored curves for each channel (red, green, blue, white) based on the
@@ -62,11 +63,13 @@ struct TF1DCurves {
       let x = fraction * width + rect.minX
       let values = data[dataIndex]
 
-      // Map each UInt8 (0...255) to a y coordinate in the rect.
-      let redY   = rect.maxY - (CGFloat(values.x) / 255.0 * height)
-      let greenY = rect.maxY - (CGFloat(values.y) / 255.0 * height)
-      let blueY  = rect.maxY - (CGFloat(values.z) / 255.0 * height)
-      let whiteY = rect.maxY - (CGFloat(values.w) / 255.0 * height)
+      func y(_ byte: UInt8) -> CGFloat {
+        rect.maxY - CGFloat(yScale.height(for: Float(byte) / 255)) * height
+      }
+      let redY = y(values.x)
+      let greenY = y(values.y)
+      let blueY = y(values.z)
+      let whiteY = y(values.w)
 
       let redPoint = CGPoint(x: x, y: redY)
       let greenPoint = CGPoint(x: x, y: greenY)
@@ -103,7 +106,7 @@ struct TF1DCurves {
   /**
    Draws a grid in the specified rectangle.
 
-   Vertical and horizontal grid lines are drawn at regular intervals.
+   Horizontal ticks follow the selected value scale.
 
    - Parameters:
    - context: The GraphicsContext to draw the grid.
@@ -119,10 +122,19 @@ struct TF1DCurves {
       gridPath.addLine(to: CGPoint(x: x, y: rect.maxY))
     }
 
-    // Draw horizontal grid lines.
-    for y in stride(from: rect.minY, through: rect.maxY, by: gridSpacing) {
+    func horizontalLine(at y: CGFloat) {
       gridPath.move(to: CGPoint(x: rect.minX, y: y))
       gridPath.addLine(to: CGPoint(x: rect.maxX, y: y))
+    }
+    switch yScale {
+    case .linear:
+      for y in stride(from: rect.minY, through: rect.maxY, by: gridSpacing) {
+        horizontalLine(at: y)
+      }
+    case .logarithmic:
+      for level: Float in [1, 2, 5, 10, 20, 50, 100, 200] {
+        horizontalLine(at: rect.maxY - CGFloat(yScale.height(for: level / 255)) * rect.height)
+      }
     }
 
     context.stroke(gridPath,
@@ -130,82 +142,31 @@ struct TF1DCurves {
                    style: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
   }
 
-  /**
-   Computes optimized gradient stops from the transfer function data.
-
-   Only adds a gradient stop if the value has changed from the last stop and limits
-   the total number of stops to at most maxStops.
-
-   - Parameter maxStops: The maximum number of gradient stops to include (default is 40).
-   - Returns: An array of Gradient.Stop values representing the transfer function.
-   */
-  private func optimizedGradientStops(maxStops: Int = 40) -> [Gradient.Stop] {
-    guard data.count > 1 else { return [] }
-
-    var stops: [Gradient.Stop] = []
-    let totalCount = data.count
-    let step = max(1, totalCount / maxStops)
-
-    // Always add the first stop.
-    let first = data[0]
-    let firstColor = Color(
-      red: Double(first.x) / 255.0,
-      green: Double(first.y) / 255.0,
-      blue: Double(first.z) / 255.0,
-      opacity: Double(first.w) / 255.0)
-    stops.append(Gradient.Stop(color: firstColor, location: 0))
-
-    var lastStopValue = first
-    // Iterate through data with the chosen step.
-    for index in stride(from: 1, to: totalCount - 1, by: step) {
-      let current = data[index]
-      if current != lastStopValue {
-        let location = Double(index) / Double(totalCount - 1)
-        let currentColor = Color(
-          red: Double(current.x) / 255.0,
-          green: Double(current.y) / 255.0,
-          blue: Double(current.z) / 255.0,
-          opacity: Double(current.w) / 255.0)
-        stops.append(Gradient.Stop(color: currentColor, location: location))
-        lastStopValue = current
-      }
+  /// Sample the same value axis as the curves. A sparse gradient makes moving
+  /// edges jump between stops and can smear a plateau across a transparent gap.
+  func drawRibbon(in context: GraphicsContext, rect: CGRect) {
+    guard !data.isEmpty, rect.width > 0, rect.height > 0 else { return }
+    let width = max(1, Int((rect.width * context.environment.displayScale).rounded()))
+    let step = Float(data.count - 1) / Float(width)
+    let row: [SIMD4<UInt8>] = (0..<width).map { column in
+      let position = (Float(column) + 0.5) * step
+      let lower = Int(position)
+      let upper = min(lower + 1, data.count - 1)
+      let fraction = position - Float(lower)
+      let first = SIMD4<Float>(data[lower])
+      let second = SIMD4<Float>(data[upper])
+      return SIMD4<UInt8>((first + (second - first) * fraction).rounded(.toNearestOrAwayFromZero))
     }
 
-    // Always add the final stop.
-    let last = data[totalCount - 1]
-    let lastColor = Color(
-      red: Double(last.x) / 255.0,
-      green: Double(last.y) / 255.0,
-      blue: Double(last.z) / 255.0,
-      opacity: Double(last.w) / 255.0)
-    stops.append(Gradient.Stop(color: lastColor, location: 1))
-
-    return stops
-  }
-
-  /**
-   Draws a ribbon using a linear gradient computed from the transfer function data.
-
-   The gradient is computed from optimized gradient stops and fills the specified rectangle.
-
-   - Parameters:
-   - context: The GraphicsContext to draw the ribbon.
-   - rect: The rectangle to fill with the gradient.
-   - maxStops: The maximum number of gradient stops to use (default is 40).
-   */
-  func drawRibbon(in context: GraphicsContext, rect: CGRect, maxStops: Int = 40) {
-    guard data.count > 1 else { return }
-    let stops = optimizedGradientStops(maxStops: maxStops)
-    let gradient = Gradient(stops: stops)
-
-    context.fill(
-      Path(rect),
-      with: .linearGradient(
-        gradient,
-        startPoint: CGPoint(x: rect.minX, y: rect.minY),
-        endPoint: CGPoint(x: rect.maxX, y: rect.minY)
-      )
-    )
+    let bytes = row.withUnsafeBytes { Data($0) }
+    guard let provider = CGDataProvider(data: bytes as CFData),
+          let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let image = CGImage(width: width, height: 1, bitsPerComponent: 8, bitsPerPixel: 32,
+                              bytesPerRow: bytes.count, space: space,
+                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                              provider: provider, decode: nil, shouldInterpolate: false,
+                              intent: .defaultIntent) else { return }
+    context.draw(Image(decorative: image, scale: 1).interpolation(.none), in: rect)
   }
 
   /**

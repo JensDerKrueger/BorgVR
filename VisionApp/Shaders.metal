@@ -1,7 +1,7 @@
 //
 //  Shaders.metal
 //
-//  visionOS volume renderer and HUD shader entry points.
+//  visionOS volume renderer shader entry points.
 //
 
 #define VOLUME_VERTEX_SHADER_NAME vertexShader

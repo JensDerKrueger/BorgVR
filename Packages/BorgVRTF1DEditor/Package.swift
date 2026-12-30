@@ -3,10 +3,11 @@ import PackageDescription
 
 let package = Package(
   name: "BorgVRTF1DEditor",
+  defaultLocalization: "en",
   platforms: [.macOS(.v14), .iOS(.v17), .visionOS(.v1)],
   products: [.library(name: "BorgVRTF1DEditor", targets: ["BorgVRTF1DEditor"])],
   targets: [
-    .target(name: "BorgVRTF1DEditor")
+    .target(name: "BorgVRTF1DEditor", resources: [.process("Resources")])
   ]
 )
 

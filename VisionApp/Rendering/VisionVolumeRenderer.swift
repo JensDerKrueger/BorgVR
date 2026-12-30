@@ -112,21 +112,8 @@ final actor VisionVolumeRenderer {
   /// Depth stencil state for volume rendering.
   var depthState: MTLDepthStencilState
 
-  /// Render pipeline state for the transfer function HUD overlay.
-  var pipelineStateTFHUD: MTLRenderPipelineState
-  /// Render pipeline state for transfer function HUD channel controls.
-  var pipelineStateTFHUDControls: MTLRenderPipelineState
-  /// Depth stencil state for the HUD overlay (no depth writes, always passes).
-  var depthStateHUD: MTLDepthStencilState
-  // TF panel (3D HUD) configuration
-  var tfPanelSizeMeters = SIMD2<Float>(0.55, 0.20)   // width, height in meters
-  var tfPanelDistance: Float = 0.80                  // meters in front of head
-  var tfPanelYOffset: Float = -0.18                  // meters down
-  var tfPanelXOffset: Float = 0.0
-
   // Updated each frame in updateRenderState
   var lastOriginFromDevice: simd_float4x4 = matrix_identity_float4x4
-  var tfPanelWorldMatrix: simd_float4x4 = matrix_identity_float4x4
   var lastModelMatrix: simd_float4x4 = matrix_identity_float4x4
   var lastUnscaledModelMatrix: simd_float4x4 = matrix_identity_float4x4
   var lastClipMatrix: simd_float4x4 = matrix_identity_float4x4
@@ -207,8 +194,6 @@ final actor VisionVolumeRenderer {
   let storedAppModel: StoredAppModel
   /// Rendering parameters such as transfer functions and isosurface values.
   let sharedAppModel: SharedAppModel
-  /// Shared picking state for the transfer function HUD/object panel.
-  let transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState
   /// Shared semantic interaction layer for hands, styli, and spatial controllers.
   let immersiveInteraction: ImmersiveInteraction
   /// Thread-safe snapshot of UI-owned interaction state.
@@ -261,7 +246,6 @@ final actor VisionVolumeRenderer {
        requestID: UUID,
        initialFrameSnapshot: BorgVRFrameSnapshot,
        mixedImmersion: Bool,
-       transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState,
        immersiveInteraction: ImmersiveInteraction,
        logger: LoggerBase? = nil) throws {
 
@@ -308,7 +292,6 @@ final actor VisionVolumeRenderer {
     self.commandQueue = self.device.makeCommandQueue()!
     self.runtimeAppModel = runtimeAppModel
     self.sharedAppModel = sharedAppModel
-    self.transferFunctionPanelInteractionState = transferFunctionPanelInteractionState
     self.immersiveInteraction = immersiveInteraction
     self.spatialInputContext = runtimeAppModel.spatialInputContext
 
@@ -417,8 +400,6 @@ final actor VisionVolumeRenderer {
        pipelineStateScreenViewLabel,
        pipelineStateScreenViewOverlayLabel,
        pipelineStateMarkerComposite,
-       pipelineStateTFHUD,
-       pipelineStateTFHUDControls,
        pipelineStateMarkerCompositeDepth,
        pipelineStateBoundingBoxDepth) =
       try VisionVolumeRenderer.buildRenderPipelinesWithDevice(
@@ -438,11 +419,6 @@ final actor VisionVolumeRenderer {
     depthStateDescriptor.depthCompareFunction = .always
     depthStateDescriptor.isDepthWriteEnabled = true
     self.depthState = device.makeDepthStencilState(descriptor: depthStateDescriptor)!
-
-    let hudDepthStateDescriptor = MTLDepthStencilDescriptor()
-    hudDepthStateDescriptor.depthCompareFunction = .always
-    hudDepthStateDescriptor.isDepthWriteEnabled = true
-    self.depthStateHUD = device.makeDepthStencilState(descriptor: hudDepthStateDescriptor)!
 
     let cube = Tesselation.genBrick(
       center: SIMD3<Float>(x: 0, y: 0, z: 0),
@@ -542,7 +518,7 @@ extension VisionVolumeRenderer {
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
-   MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
+   MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState) {
     // Build a render state pipeline object.
     let shaderSource = try RuntimeMetalShaderLoader.loadSource(named: "Shaders")
@@ -623,11 +599,6 @@ extension VisionVolumeRenderer {
     pipelineDescriptorBoundingBoxDepth.colorAttachments[0].writeMask = []
     pipelineDescriptorBoundingBoxDepth.colorAttachments[1].writeMask = []
 
-    // TF HUD overlay pipeline (2D screen-space panel)
-    let hudVertexFunction = library.makeFunction(name: "vertexShaderTFPanel")
-    let hudFragmentFunction = library.makeFunction(name: "fragmentShaderTFHUD")
-    let hudControlsVertexFunction = library.makeFunction(name: "vertexShaderTFChannelControls")
-    let hudControlsFragmentFunction = library.makeFunction(name: "fragmentShaderTFChannelControls")
     let markerVertexFunction = library.makeFunction(name: "vertexShaderVolumeMarker")
     let markerFragmentFunction = library.makeFunction(name: "fragmentShaderVolumeMarker")
     let sceneMeshVertexFunction = library.makeFunction(name: "vertexShaderSceneMesh")
@@ -774,48 +745,6 @@ extension VisionVolumeRenderer {
     pipelineDescriptorMarkerCompositeDepth.colorAttachments[0].writeMask = []
     pipelineDescriptorMarkerCompositeDepth.colorAttachments[0].isBlendingEnabled = false
 
-    let pipelineDescriptorTFHUD = MTLRenderPipelineDescriptor()
-    pipelineDescriptorTFHUD.label = "Render Pipeline for TF HUD"
-    pipelineDescriptorTFHUD.vertexFunction = hudVertexFunction
-    pipelineDescriptorTFHUD.fragmentFunction = hudFragmentFunction
-    pipelineDescriptorTFHUD.rasterSampleCount = rasterSampleCount
-    pipelineDescriptorTFHUD.colorAttachments[0].pixelFormat = layerRenderer.configuration.colorFormat
-    pipelineDescriptorTFHUD.colorAttachments[1].pixelFormat = .r32Float
-    pipelineDescriptorTFHUD.colorAttachments[1].writeMask = []
-    pipelineDescriptorTFHUD.depthAttachmentPixelFormat = layerRenderer.configuration.depthFormat
-    pipelineDescriptorTFHUD.maxVertexAmplificationCount = layerRenderer.properties.viewCount
-
-    if let ca = pipelineDescriptorTFHUD.colorAttachments[0] {
-      ca.isBlendingEnabled = true
-      ca.rgbBlendOperation = .add
-      ca.alphaBlendOperation = .add
-      ca.sourceRGBBlendFactor = .sourceAlpha
-      ca.destinationRGBBlendFactor = .oneMinusSourceAlpha
-      ca.sourceAlphaBlendFactor = .one
-      ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-    }
-
-    let pipelineDescriptorTFHUDControls = MTLRenderPipelineDescriptor()
-    pipelineDescriptorTFHUDControls.label = "Render Pipeline for TF HUD Channel Controls"
-    pipelineDescriptorTFHUDControls.vertexFunction = hudControlsVertexFunction
-    pipelineDescriptorTFHUDControls.fragmentFunction = hudControlsFragmentFunction
-    pipelineDescriptorTFHUDControls.rasterSampleCount = rasterSampleCount
-    pipelineDescriptorTFHUDControls.colorAttachments[0].pixelFormat = layerRenderer.configuration.colorFormat
-    pipelineDescriptorTFHUDControls.colorAttachments[1].pixelFormat = .r32Float
-    pipelineDescriptorTFHUDControls.colorAttachments[1].writeMask = []
-    pipelineDescriptorTFHUDControls.depthAttachmentPixelFormat = layerRenderer.configuration.depthFormat
-    pipelineDescriptorTFHUDControls.maxVertexAmplificationCount = layerRenderer.properties.viewCount
-
-    if let ca = pipelineDescriptorTFHUDControls.colorAttachments[0] {
-      ca.isBlendingEnabled = true
-      ca.rgbBlendOperation = .add
-      ca.alphaBlendOperation = .add
-      ca.sourceRGBBlendFactor = .sourceAlpha
-      ca.destinationRGBBlendFactor = .oneMinusSourceAlpha
-      ca.sourceAlphaBlendFactor = .one
-      ca.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-    }
-
     return (
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorTF),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorTFL),
@@ -830,8 +759,6 @@ extension VisionVolumeRenderer {
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorScreenViewLabel),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorScreenViewOverlayLabel),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorMarkerComposite),
-      try device.makeRenderPipelineState(descriptor: pipelineDescriptorTFHUD),
-      try device.makeRenderPipelineState(descriptor: pipelineDescriptorTFHUDControls),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorMarkerCompositeDepth),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorBoundingBoxDepth)
     )
@@ -1051,15 +978,6 @@ extension VisionVolumeRenderer {
       modelMatrix = unscaledModelMatrix * volumeScale
     }
 
-    // Place panel in front of head in "view" coordinates:
-    // In camera/view coordinates, forward is typically -Z, so z = -distance is in front.
-    let panelLocalFromPanel = Transform(
-      translation: SIMD3<Float>(tfPanelXOffset, tfPanelYOffset, -tfPanelDistance)
-    ).matrix
-
-    // World/origin transform of the panel
-    self.tfPanelWorldMatrix = headOriginFromView * panelLocalFromPanel
-
     func pos(_ m: simd_float4x4) -> SIMD3<Float> {
       SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
     }
@@ -1261,135 +1179,6 @@ extension VisionVolumeRenderer {
     uniformBufferVertex.advance()
     uniformBufferFragment.advance()
   }
-
-  private func renderTransferfunction(_ renderEncoder: MTLRenderCommandEncoder,
-                                      drawable: LayerRenderer.Drawable) {
-    guard borgData.getMetadata().channelInterpretation == .independentChannels else { return }
-    renderEncoder.pushDebugGroup("Transfer Function Panel (3D)")
-
-    renderEncoder.setRenderPipelineState(pipelineStateTFHUD)   // keep your name or rename
-    renderEncoder.setCullMode(.none)
-    renderEncoder.setDepthStencilState(depthStateHUD)
-    do {
-      try renderTransferFunctions.bind(
-        channel: transferFunctionPanelInteractionState.selectedTransferFunctionChannel(),
-        to: renderEncoder,
-        index: TextureIndex.transferFunction.rawValue
-      )
-    } catch {
-      logger?.error("Failed to bind TF texture for panel: \(error)")
-    }
-
-    let viewCount = drawable.views.count
-    var mvp = [simd_float4x4](repeating: matrix_identity_float4x4, count: viewCount)
-
-    var panelSize : SIMD2<Float>
-    var panelWorldForPicking = tfPanelWorldMatrix
-    if frameSnapshot.settings.transferFunctionDisplayMode ==
-      TransferFunctionDisplayMode.HUD.rawValue {
-      for i in 0..<viewCount {
-        let view = drawable.views[i]
-        let viewMatrix = (lastOriginFromDevice * view.transform).inverse
-        let projection = drawable.computeProjection(viewIndex: i)
-        mvp[i] = projection * viewMatrix * tfPanelWorldMatrix
-      }
-      panelSize = tfPanelSizeMeters
-      panelWorldForPicking = tfPanelWorldMatrix
-    } else {
-      // --- Compute panel transform for Object mode ---
-      let worldUp = SIMD3<Float>(0, 1, 0)
-
-      // If you want it under the clipped volume, include clipMatrix.
-      // If you want it under the full dataset bounds, use lastModelMatrix only.
-      let volumeXform = lastModelMatrix * lastClipMatrix
-
-      let volCenter = translation3(volumeXform)
-      let volWidth  = length3(volumeXform.columns.0)  // world width of the cube
-      let volHeight = length3(volumeXform.columns.1)
-
-      // Panel size derived from volume width (tune clamps/ratios)
-      let panelWidth  = clamp(volWidth * 1.05, 0.25, 1.20)
-      let panelHeight = panelWidth * 0.35
-      panelSize = SIMD2<Float>(panelWidth, panelHeight)
-
-      // Position: under the volume bottom, with margin
-      let margin: Float = 0.08
-      let bottomCenter = volCenter - worldUp * (0.5 * volHeight)
-      let panelPos = bottomCenter - worldUp * (margin + 0.5 * panelHeight)
-
-      // Billboard toward the viewer. Full billboarding keeps the local panel tilt
-      // visually stable when the object is moved up, down, or deeper into the scene.
-      let (billboard, forward) = VisionRenderMath.billboardMatrix(position: panelPos,
-                                                     camera: lastHeadPosition,
-                                                     up: worldUp,
-                                                     cylindrical: false)
-
-      // Optional: push slightly toward the camera to avoid depth fighting with the volume
-      let pushTowardCamera: Float = 0.005
-      var panelWorld = billboard
-      panelWorld.columns.3.x += forward.x * pushTowardCamera
-      panelWorld.columns.3.y += forward.y * pushTowardCamera
-      panelWorld.columns.3.z += forward.z * pushTowardCamera
-      panelWorldForPicking = panelWorld
-
-      for i in 0..<viewCount {
-        let view = drawable.views[i]
-        let viewMatrix = (lastOriginFromDevice * view.transform).inverse
-        let projection = drawable.computeProjection(viewIndex: i)
-        mvp[i] = projection * viewMatrix * panelWorld
-      }
-    }
-
-    transferFunctionPanelInteractionState.updatePanel(
-      matrix: panelWorldForPicking,
-      size: panelSize,
-      isVisible: true
-    )
-
-    // buffer(20): mvp array
-    mvp.withUnsafeBytes { bytes in
-      renderEncoder.setVertexBytes(bytes.baseAddress!,
-                                   length: bytes.count,
-                                   index: 20)
-    }
-
-    renderEncoder.setVertexBytes(&panelSize,
-                                 length: MemoryLayout<SIMD2<Float>>.stride,
-                                 index: 21)
-    let panelInteractionShaderState = transferFunctionPanelInteractionState.shaderState()
-    var isFocused: UInt32 = panelInteractionShaderState.isFocused ? 1 : 0
-    var hitUV = SIMD4<Float>(
-      panelInteractionShaderState.hitUV?.x ?? 0,
-      panelInteractionShaderState.hitUV?.y ?? 0,
-      panelInteractionShaderState.hitUV == nil ? 0 : panelInteractionShaderState.hitOpacity,
-      0
-    )
-    var channelMask = panelInteractionShaderState.channelMask
-    renderEncoder.setFragmentBytes(&panelSize,
-                                   length: MemoryLayout<SIMD2<Float>>.stride,
-                                   index: 21)
-    renderEncoder.setFragmentBytes(&isFocused,
-                                   length: MemoryLayout<UInt32>.stride,
-                                   index: 22)
-    renderEncoder.setFragmentBytes(&hitUV,
-                                   length: MemoryLayout<SIMD4<Float>>.stride,
-                                   index: 23)
-    renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-
-    renderEncoder.setRenderPipelineState(pipelineStateTFHUDControls)
-    renderEncoder.setVertexBytes(&panelSize,
-                                 length: MemoryLayout<SIMD2<Float>>.stride,
-                                 index: 21)
-    renderEncoder.setFragmentBytes(&channelMask,
-                                   length: MemoryLayout<UInt32>.stride,
-                                   index: 24)
-    renderEncoder.drawPrimitives(type: .triangle,
-                                 vertexStart: 0,
-                                 vertexCount: 6,
-                                 instanceCount: 4)
-    renderEncoder.popDebugGroup()
-  }
-
 
   private func finishSpatialStylusStroke() {
     let completedStroke = activeSpatialStylusStrokeID != nil
@@ -2211,18 +2000,6 @@ extension VisionVolumeRenderer {
       drawable: drawable
     )
 
-    if !frameState.renderMode.is2D && frameSnapshot.settings.transferFunctionDisplayMode !=
-      TransferFunctionDisplayMode.windowOnly.rawValue {
-      renderTransferfunction(renderEncoder, drawable: drawable)
-    } else {
-      transferFunctionPanelInteractionState.updatePanel(
-        matrix: matrix_identity_float4x4,
-        size: .zero,
-        isVisible: false
-      )
-      transferFunctionPanelInteractionState.setFocused(false)
-    }
-
     // Temporary test: overwrite final compositor depth with the same bounding-box
     // back faces used by the raycaster. Color and interaction depth are write-masked.
     renderEncoder.pushDebugGroup("Temporary Bounding Box Reprojection Depth")
@@ -2476,7 +2253,6 @@ extension VisionVolumeRenderer {
                               timer: GPUFrameTimer,
                               dataset: BORGVRDatasetProtocol,
                               datasetID: String,
-                              transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState,
                               immersiveInteraction: ImmersiveInteraction,
                               speechGesture: VisionSpeechGesture.Handler?,
                               logger: LoggerBase? = nil) {
@@ -2498,7 +2274,6 @@ extension VisionVolumeRenderer {
           requestID: requestID,
           initialFrameSnapshot: initialFrameSnapshot,
           mixedImmersion: mixedImmersion,
-          transferFunctionPanelInteractionState: transferFunctionPanelInteractionState,
           immersiveInteraction: immersiveInteraction,
           logger: logger
         )

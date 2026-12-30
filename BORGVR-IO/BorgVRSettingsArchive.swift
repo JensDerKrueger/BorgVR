@@ -96,7 +96,7 @@ struct BorgVRSettingsStore {
     "oversamplingMode", "dropFPS", "recoveryFPS", "screenFieldOfView", "parallelProjection",
     "showDatasetBoundingBox", "sampleJitter", "blueNoiseJitter", "alphaEpsilon", "subbrickSkipping", "opacityAdaptiveSampling",
     "atlasCompression", "requestLowResLOD", "stopOnMiss", "disableFoveation", "foveationSamplingStrength",
-    "tfMode", "uiRenderModes", "uiInteractionModes", "uiPanelButtons", "showModeResetButtons", "showPanelButtons",
+    "uiRenderModes", "uiInteractionModes", "uiPanelButtons", "showModeResetButtons", "showPanelButtons",
     "showBrickVisualization", "showLogButton", "showPerformanceButton", "showProfiling", "quickMarker",
     "quickMarkerDoublePinchInterval", "markerSpawnAtGaze", "projectObjectsOntoVolume", "projectMeasurementsOntoVolume",
     "markerDefaultRed", "markerDefaultGreen", "markerDefaultBlue", "markerDefaultColorInitialized",
@@ -282,7 +282,6 @@ struct BorgVRSettingsStore {
       case "uiPanelButtons": return 0...31
       case "alphaEpsilon": return 0...1
       case "dropFPS", "recoveryFPS": return 1...1000
-      case "tfMode": return 0...2
       case "quickMarkerDoublePinchInterval": return 0.01...10
       default: return -Double.greatestFiniteMagnitude...Double.greatestFiniteMagnitude
     }

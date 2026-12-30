@@ -8,6 +8,7 @@ struct TransferFunctionEditorView: View {
   @EnvironmentObject private var session: ScreenBorgVRSession
 #if os(macOS)
   @Environment(\.panelWindow) private var panelWindow
+  @AppStorage(TF1DYScale.preferenceKey) private var yScale = TF1DYScale.linear
 #endif
   @EnvironmentObject private var appModel: AppModel
   @EnvironmentObject private var renderingParameters: RenderingParameters
@@ -17,6 +18,7 @@ struct TransferFunctionEditorView: View {
   var catalogDirectoryURLs: [URL] = []
   var onMutation: (() -> Void)?
   var onClose: (() -> Void)?
+  @State private var editorMode = TF1DEditorMode.mixer
   @State private var histogram = TransferFunctionHistogram()
   @State private var histogram2D: BorgVRHistogram2D?
   @State private var transferFunctionCatalog: [TransferFunctionCatalogEntry] = []
@@ -64,7 +66,11 @@ struct TransferFunctionEditorView: View {
       if renderingParameters.componentCount > 1 {
         dataChannelPicker
       }
-
+#if os(macOS)
+      if panelWindow == nil { TF1DModePicker(selection: $editorMode) }
+#else
+      TF1DModePicker(selection: $editorMode)
+#endif
       transferFunctionCanvas
     }
     .onAppear(perform: refreshTransferFunctionCatalog)
@@ -85,7 +91,13 @@ struct TransferFunctionEditorView: View {
         enabled: transferFunctionFileURL != nil) {
           saveDescription = currentTransferFunctionDescription
           showingSaveDescriptionPrompt = true
-        }))
+        },
+      additional: [.button("logY", icon: "chart.line.uptrend.xyaxis", text: TF1DYScale.logLabel,
+                           selected: yScale == .logarithmic) { yScale.toggle() }],
+      titlePicker: PanelTitlePicker(labels: TF1DEditorMode.allCases.map(\.label),
+                                    selectedIndex: editorMode.rawValue) { index in
+        if let mode = TF1DEditorMode(rawValue: index) { editorMode = mode }
+      }))
 #endif
     .alert("tf_save_dialog_title", isPresented: $showingSaveDescriptionPrompt) {
       TextField("tf_save_dialog_description_placeholder", text: $saveDescription)
@@ -135,22 +147,34 @@ struct TransferFunctionEditorView: View {
 
   private var transferFunctionCanvas: some View {
     let tf = renderingParameters.transferFunction
-    return TransferFunction1DEditor(
-      samples: Binding(get: { tf.data }, set: { samples in
-        do {
-          try tf.updateData(with: samples)
-          onMutation?()
-          sharePlay.synchronize(kind: .full)
-        } catch { appModel.logger.warning(error.localizedDescription) }
-      }),
-      revision: tf.revision,
-      channels: Binding(get: { renderingParameters.transferEditing }, set: { channels in
-        renderingParameters.transferEditing = channels
-        sharePlay.synchronize(kind: .stateOnly)
-      }),
-      histogram: histogram, flexibleHeight: usesFlexibleCanvasHeight,
-      onEnd: { sharePlay.flushSynchronization() }, commands: commandControls)
-    .id(ObjectIdentifier(tf))
+    func update(_ samples: [SIMD4<UInt8>], recipe: TF1DMix?) {
+      do {
+        try tf.updateData(with: samples, mixerRecipe: recipe)
+        onMutation?()
+        sharePlay.synchronize(kind: .full)
+      } catch { appModel.logger.warning(error.localizedDescription) }
+    }
+    return TF1DEditorModes(
+      mode: editorMode, mixer: session.tf1DMixer, function: tf,
+      channel: renderingParameters.selectedTransferFunctionChannel,
+      revision: { tf.revision }, samples: tf.data, recipe: tf.mixerRecipe, histogram: histogram,
+      apply: { samples, recipe in
+        renderingParameters.objectWillChange.send()
+        update(samples, recipe: recipe)
+        sharePlay.flushSynchronization()
+      }
+    ) {
+      TransferFunction1DEditor(
+        samples: Binding(get: { tf.data }, set: { update($0, recipe: nil) }), revision: tf.revision,
+        channels: Binding(get: { renderingParameters.transferEditing }, set: { channels in
+          renderingParameters.transferEditing = channels
+          sharePlay.synchronize(kind: .stateOnly)
+        }),
+        histogram: histogram, flexibleHeight: usesFlexibleCanvasHeight,
+        onEnd: { sharePlay.flushSynchronization() }, commands: commandControls)
+    } commands: {
+      commandControls(menuMaxWidth: nil)
+    }
     .onReceive(appModel.volumeBrush.$currentHistogram) { source in
       histogram = TransferFunctionHistogram(source, channel: renderingParameters.selectedTransferFunctionChannel)
     }

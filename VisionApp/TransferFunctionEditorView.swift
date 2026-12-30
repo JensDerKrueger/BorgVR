@@ -37,33 +37,14 @@ struct TransferFunctionEditorView: View {
 
   @State private var showICloudImporter = false
   @State private var showICloudExporter = false
+  @State private var exportDocuments: [TransferFunctionDocument] = []
+  @State private var editorMode = TF1DEditorMode.mixer
   @State private var transferFunctionCatalog: [TransferFunctionCatalogEntry] = []
   @State private var histogram = TransferFunctionHistogram()
   @State private var histogram2D: BorgVRHistogram2D?
 
   private var transferFunction: TransferFunction1D {
     sharedAppModel.transferFunction(channel: runtimeAppModel.selectedTransferFunctionChannel)
-  }
-
-  private var transferFunctionDisplayMode: some View {
-    Picker(
-      "render_picker_title",
-      selection: Binding(
-        get: { storedAppModel.tfMode },
-        set: { newValue in
-          session.mutateSettings { storedAppModel.tfMode = newValue }
-        }
-      )
-    ) {
-      Text("tfMode_windowOnly")
-        .tag(TransferFunctionDisplayMode.windowOnly.rawValue)
-      Text("tfMode_HUD")
-        .tag(TransferFunctionDisplayMode.HUD.rawValue)
-      Text("tfMode_Object")
-        .tag(TransferFunctionDisplayMode.Object.rawValue)
-    }
-    .pickerStyle(.segmented)
-    .padding(.horizontal)
   }
 
   // MARK: - View Body
@@ -101,10 +82,15 @@ struct TransferFunctionEditorView: View {
 
   private var oneDimensionalEditor: some View {
     VStack(spacing: 20) {
-      // Title
-      Text("tf_editor_title")
-        .font(.title)
-        .bold()
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 16) {
+          Text("tf_editor_title").font(.title2).bold().fixedSize()
+          Spacer(minLength: 0)
+          TF1DModePicker(selection: $editorMode).fixedSize()
+        }
+        TF1DModePicker(selection: $editorMode)
+      }
+      .padding(.horizontal)
 
       if sharedAppModel.componentCount > 1 {
         Picker(
@@ -123,22 +109,39 @@ struct TransferFunctionEditorView: View {
         .padding(.horizontal)
       }
 
-      TransferFunction1DEditor(
-        samples: transferFunction.data, revision: transferFunction.revision,
-        channels: Binding(get: { runtimeAppModel.transferEditState },
-                          set: { runtimeAppModel.transferEditState = $0 }),
-        histogram: histogram,
-        onDrag: { ramps in
-          transferFunction.scheduleSmoothSteps(ramps.map {
-            .init(start: $0.start, shift: $0.shift, channels: $0.channels)
-          }) {
-            self.session.commitExternalMutation(source: .userInterface, domain: .transferFunction)
-            self.sharedAppModel.synchronize(kind: .full)
+      let tf = transferFunction
+      TF1DEditorModes(
+        mode: editorMode, mixer: session.tf1DMixer, function: tf,
+        channel: runtimeAppModel.selectedTransferFunctionChannel,
+        revision: { tf.revision }, samples: tf.data, recipe: tf.mixerRecipe, histogram: histogram,
+        apply: { samples, recipe in
+          do {
+            try tf.updateData(with: samples, mixerRecipe: recipe)
+            session.commitExternalMutation(source: .userInterface, domain: .transferFunction)
+            sharedAppModel.synchronize(kind: .full)
+            sharedAppModel.flushSynchronization()
+          } catch {
+            importError = error
+            showImportError = true
           }
-        },
-        onEnd: { sharedAppModel.flushSynchronization() }
-      ) { transferFunctionDisplayMode }
-      .id(runtimeAppModel.selectedTransferFunctionChannel)
+        }
+      ) {
+        TransferFunction1DEditor(
+          samples: tf.data, revision: tf.revision,
+          channels: Binding(get: { runtimeAppModel.transferEditState },
+                            set: { runtimeAppModel.transferEditState = $0 }),
+          histogram: histogram,
+          onDrag: { ramps in
+            tf.scheduleSmoothSteps(ramps.map {
+              .init(start: $0.start, shift: $0.shift, channels: $0.channels)
+            }) {
+              self.session.commitExternalMutation(source: .userInterface, domain: .transferFunction)
+              self.sharedAppModel.synchronize(kind: .full)
+            }
+          },
+          onEnd: { sharedAppModel.flushSynchronization() }
+        )
+      } commands: { EmptyView() }
       .onReceive(runtimeAppModel.volumeBrush.$currentHistogram) { source in
         histogram = TransferFunctionHistogram(source, channel: runtimeAppModel.selectedTransferFunctionChannel)
       }
@@ -254,48 +257,45 @@ struct TransferFunctionEditorView: View {
             }
             .fileImporter(
               isPresented: $showICloudImporter,
-              allowedContentTypes: [.transferFunction],
-              allowsMultipleSelection: false
+              allowedContentTypes: [.transferFunction, .json],
+              allowsMultipleSelection: true
             ) { result in
-              switch result {
-                case .success(let urls):
-                  if let url = urls.first {
-                    if url.startAccessingSecurityScopedResource() {
-                      defer { url.stopAccessingSecurityScopedResource() }
-                      do {
-                        try sharedAppModel.loadTransferFunction(
-                          from: url,
-                          channel: runtimeAppModel.selectedTransferFunctionChannel
-                        )
-                        sharedAppModel.synchronize(kind: .full)
-                      } catch {
-                        importError = error
-                        showImportError = true
-                      }
-                    }
-                  }
-                case .failure(let error):
-                  importError = error
-                  showImportError = true
+              do {
+                let urls = try result.get()
+                guard let url = urls.first(where: { $0.pathExtension.lowercased() == "tf1d" }),
+                      urls.allSatisfy({ $0 == url || $0 == TransferFunction1D.mixerURL(beside: url) })
+                else { throw CocoaError(.fileReadCorruptFile) }
+                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+                defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+                try sharedAppModel.loadTransferFunction(
+                  from: url, channel: runtimeAppModel.selectedTransferFunctionChannel
+                )
+                sharedAppModel.synchronize(kind: .full)
+              } catch {
+                importError = error
+                showImportError = true
               }
             }
 
             Button {
-              showICloudExporter = true
+              do {
+                exportDocuments = try TransferFunctionDocument.files(for: transferFunction)
+                showICloudExporter = true
+              } catch {
+                saveError = error
+                showSaveError = true
+              }
             } label: {
               Label("tf_editor_button_export", systemImage: "square.and.arrow.up.on.square")
             }
             .fileExporter(
               isPresented: $showICloudExporter,
-              document: TransferFunctionDocument(
-                transferFunction: transferFunction
-              ),
-              contentType: .data,
-              defaultFilename: "TransferFunction.tf1d"
+              documents: exportDocuments,
+              contentType: .data
             ) { result in
               do {
-                _ = try result.get()
-                try session.captureFileExport(result)
+                let urls = try result.get()
+                try session.performFileAction(outputs: urls) {}
               } catch {
                 saveError = error
                 showSaveError = true
@@ -511,13 +511,24 @@ struct SaveAsDialog: View {
   }
 }
 
-struct TransferFunctionDocument: FileDocument {
-  static var readableContentTypes: [UTType] = [.transferFunction]
+private struct TransferFunctionDocument: FileDocument {
+  static var readableContentTypes: [UTType] = [.data]
 
-  let transferFunction: TransferFunction1D
+  let filename: String
+  let data: Data
 
-  init(transferFunction: TransferFunction1D) {
-    self.transferFunction = transferFunction
+  init(filename: String, data: Data) {
+    self.filename = filename
+    self.data = data
+  }
+
+  static func files(for tf: TransferFunction1D) throws -> [Self] {
+    let name = "TransferFunction.tf1d"
+    var files = [Self(filename: name, data: tf.serialize())]
+    if let mix = tf.mixerRecipe {
+      files.append(Self(filename: name + ".mixer.json", data: try mix.encoded(rgbaID: tf.identifier)))
+    }
+    return files
   }
 
   init(configuration: ReadConfiguration) throws {
@@ -525,13 +536,9 @@ struct TransferFunctionDocument: FileDocument {
   }
 
   func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-    let tmpURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension("tf1d")
-
-    try transferFunction.save(to: tmpURL)
-    let data = try Data(contentsOf: tmpURL)
-    return .init(regularFileWithContents: data)
+    let wrapper = FileWrapper(regularFileWithContents: data)
+    wrapper.preferredFilename = filename
+    return wrapper
   }
 }
 

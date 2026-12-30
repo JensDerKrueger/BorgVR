@@ -15,8 +15,6 @@ class ImmersiveInteraction {
   var sharedAppModel: SharedAppModel
   var storedAppModel: StoredAppModel
   let session: VisionBorgVRSession
-  var transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState
-  private let toggleTransferFunctionChannelFromAccessory: @MainActor (Int) -> Void
   private let performControllerFaceButtonFromAccessory: @MainActor (
     SpatialControllerFaceButton,
     BorgSpatialInputChirality
@@ -42,11 +40,6 @@ class ImmersiveInteraction {
   private var translationClipping: SIMD3<Float> = .zero
 
   private var doubleEventIsRunning = false
-  private var transferFunctionPanelDragStart: SIMD2<Float>?
-  private var transferFunctionPanelHandStart: SIMD3<Float>?
-  private var transferFunctionPanelMarkerOpacity: Float = 1
-  private var transferFunctionPanelMarkerSuppressed = false
-  private var transferFunctionPanelChannelToggleActive = false
   private var transferGestureStartPosition: SIMD3<Float>?
   private var transferGestureStartIsoValue: Float?
   private var transferGestureStartCenter: Float = 0.25
@@ -86,7 +79,6 @@ class ImmersiveInteraction {
       case sceneMesh
       case measurementPoint
       case screenView
-      case transferFunction
     }
 
     let sourceID: UUID
@@ -100,7 +92,6 @@ class ImmersiveInteraction {
     let markerStartPositions: [UUID: SIMD3<Float>]
     let measurementID: UUID?
     let measurementPointID: UUID?
-    let transferFunctionStart: SIMD2<Float>?
     let markerStrokeUsesModifierButton: Bool
   }
   private var spatialAccessoryActions: [UUID: SpatialAccessoryAction] = [:]
@@ -243,8 +234,6 @@ class ImmersiveInteraction {
        volumeBrushContext: VolumeBrushContext,
        sharedAppModel: SharedAppModel,
        storedAppModel: StoredAppModel,
-       transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState,
-       toggleTransferFunctionChannel: @escaping @MainActor (Int) -> Void,
        performControllerFaceButton: @escaping @MainActor (
          SpatialControllerFaceButton,
          BorgSpatialInputChirality
@@ -253,8 +242,6 @@ class ImmersiveInteraction {
     self.volumeBrushContext = volumeBrushContext
     self.sharedAppModel = sharedAppModel
     self.storedAppModel = storedAppModel
-    self.transferFunctionPanelInteractionState = transferFunctionPanelInteractionState
-    self.toggleTransferFunctionChannelFromAccessory = toggleTransferFunctionChannel
     self.performControllerFaceButtonFromAccessory = performControllerFaceButton
   }
 
@@ -560,15 +547,6 @@ class ImmersiveInteraction {
       Float(position.y),
       Float(position.z)
     )
-  }
-
-  private func editableChannels(_ transferEditState: RuntimeAppModel.TransferEditState) -> [Int] {
-    var channels: [Int] = []
-    if transferEditState.red { channels.append(0) }
-    if transferEditState.green { channels.append(1) }
-    if transferEditState.blue { channels.append(2) }
-    if transferEditState.opacity { channels.append(3) }
-    return channels
   }
 
   private func clamp(_ value: Float, _ lower: Float = 0, _ upper: Float = 1) -> Float {
@@ -2001,137 +1979,112 @@ class ImmersiveInteraction {
     var markerStartPositions: [UUID: SIMD3<Float>] = [:]
     var measurementID: UUID?
     var measurementPointID: UUID?
-    var transferFunctionStart: SIMD2<Float>?
 
-    if !sharedAppModel.renderMode.is2D, let hit = transferFunctionPanelInteractionState.hitTest(
-      origin: sample.aimOrigin,
-      direction: sample.aimDirection
-    ) {
-      if let channelIndex = transferFunctionChannelIndex(for: hit) {
-        var channelMask = transferFunctionPanelInteractionState.shaderState().channelMask
-        channelMask ^= 1 << UInt32(channelIndex)
-        transferFunctionPanelInteractionState.updateChannelMask(channelMask)
-        Task { @MainActor in
-          toggleTransferFunctionChannelFromAccessory(channelIndex)
-        }
+    switch tool.interactionMode {
+      case .volumeEditing:
         return
-      }
-      guard hit.x >= 0, hit.x <= 1, hit.y >= 0, hit.y <= 1 else { return }
-      kind = .transferFunction
-      transferFunctionStart = hit
-      transferFunctionPanelDragStart = hit
-      transferFunctionPanelMarkerOpacity = 1
-      transferFunctionPanelMarkerSuppressed = false
-      transferFunctionPanelInteractionState.setFocused(true)
-      transferFunctionPanelInteractionState.updateHitUV(hit)
-    } else {
-
-      switch tool.interactionMode {
-        case .volumeEditing:
-          return
-        case .model:
-          kind = .model
-        case .clipping:
-          kind = .clipping
-        case .transferEditing:
-          return
-        case .screenView:
-          kind = .screenView
-          sharedAppModel.screenViewInteractionActive = true
-        case .drawing:
-          guard let datasetInfo else { return }
-          let existingMarker = markerHit(
-            origin: sample.aimOrigin,
-            direction: sample.aimDirection,
-            datasetInfo: datasetInfo
-          )
-          if let existingMarker {
-            sharedAppModel.selectedVolumeMarkerID = existingMarker.id
-            markerID = existingMarker.id
+      case .model:
+        kind = .model
+      case .clipping:
+        kind = .clipping
+      case .transferEditing:
+        return
+      case .screenView:
+        kind = .screenView
+        sharedAppModel.screenViewInteractionActive = true
+      case .drawing:
+        guard let datasetInfo else { return }
+        let existingMarker = markerHit(
+          origin: sample.aimOrigin,
+          direction: sample.aimDirection,
+          datasetInfo: datasetInfo
+        )
+        if let existingMarker {
+          sharedAppModel.selectedVolumeMarkerID = existingMarker.id
+          markerID = existingMarker.id
+        } else {
+          let position: SIMD3<Float>
+          if storedAppModel.projectObjectsOntoVolume,
+             let hit = projectedVolumePosition(toward: sample.aimOrigin) {
+            position = hit
+          } else if storedAppModel.markerSpawnAtGaze,
+             let hit = rayVolumeHit(
+              origin: sample.aimOrigin,
+              direction: sample.aimDirection,
+              datasetInfo: datasetInfo
+             ) {
+            position = hit
           } else {
-            let position: SIMD3<Float>
-            if storedAppModel.projectObjectsOntoVolume,
-               let hit = projectedVolumePosition(toward: sample.aimOrigin) {
-              position = hit
-            } else if storedAppModel.markerSpawnAtGaze,
-               let hit = rayVolumeHit(
-                origin: sample.aimOrigin,
-                direction: sample.aimDirection,
-                datasetInfo: datasetInfo
-               ) {
-              position = hit
-            } else {
-              position = markerPosition(
-                fromWorldPosition: sample.aimOrigin,
-                datasetInfo: datasetInfo
-              )
-            }
-            let marker = makeMarker(
-              at: position,
-              directionOrigin: markerPosition(
-                fromWorldPosition: sample.aimOrigin,
-                datasetInfo: datasetInfo
-              ),
-              color: sharedAppModel.defaultVolumeStrokeColor
+            position = markerPosition(
+              fromWorldPosition: sample.aimOrigin,
+              datasetInfo: datasetInfo
             )
-            sharedAppModel.volumeMarkers.append(marker)
-            sharedAppModel.selectedVolumeMarkerID = marker.id
-            markerID = marker.id
-            commit(.objects, source: commandSource(for: sample))
-            sharedAppModel.synchronizeMarkers()
           }
-          markerStartPositions = Dictionary(
-            uniqueKeysWithValues: sharedAppModel.volumeMarkers.compactMap {
-              sharedAppModel.selectedVolumeMarkerIDs.contains($0.id)
-                ? ($0.id, $0.position) : nil
-            }
+          let marker = makeMarker(
+            at: position,
+            directionOrigin: markerPosition(
+              fromWorldPosition: sample.aimOrigin,
+              datasetInfo: datasetInfo
+            ),
+            color: sharedAppModel.defaultVolumeStrokeColor
           )
-          kind = .markerSphere
-        case .objectPlacement:
-          return
-        case .measurement:
-          guard let datasetInfo, let measurementKind = tool.measurementKind else { return }
-          if let hit = measurementPointHit(
-            origin: sample.aimOrigin,
-            direction: sample.aimDirection,
-            datasetInfo: datasetInfo
-          ) {
-            measurementID = hit.measurementID
-            measurementPointID = hit.point.id
-            spatialAccessoryMeasurementIDs[sample.id] = hit.measurementID
-            sharedAppModel.selectedVolumeMeasurementID = hit.measurementID
-            sharedAppModel.selectedVolumeMeasurementPointID = hit.point.id
-          } else {
-            let position: SIMD3<Float>
-            if storedAppModel.projectMeasurementsOntoVolume,
-               let hit = projectedVolumePosition(toward: sample.aimOrigin) {
-              position = hit
-            } else if storedAppModel.markerSpawnAtGaze,
-               let hit = rayVolumeHit(
-                origin: sample.aimOrigin,
-                direction: sample.aimDirection,
-                datasetInfo: datasetInfo
-               ) {
-              position = hit
-            } else {
-              position = markerPosition(
-                fromWorldPosition: sample.aimOrigin,
-                datasetInfo: datasetInfo
-              )
-            }
-            guard let added = appendMeasurementPoint(
-              at: position,
-              datasetInfo: datasetInfo,
-              kind: measurementKind,
-              preferredMeasurementID: spatialAccessoryMeasurementIDs[sample.id],
-              source: commandSource(for: sample)
-            ) else { return }
-            measurementID = added.measurementID
-            measurementPointID = added.pointID
-            spatialAccessoryMeasurementIDs[sample.id] = added.measurementID
+          sharedAppModel.volumeMarkers.append(marker)
+          sharedAppModel.selectedVolumeMarkerID = marker.id
+          markerID = marker.id
+          commit(.objects, source: commandSource(for: sample))
+          sharedAppModel.synchronizeMarkers()
+        }
+        markerStartPositions = Dictionary(
+          uniqueKeysWithValues: sharedAppModel.volumeMarkers.compactMap {
+            sharedAppModel.selectedVolumeMarkerIDs.contains($0.id)
+              ? ($0.id, $0.position) : nil
           }
-          kind = .measurementPoint
-      }
+        )
+        kind = .markerSphere
+      case .objectPlacement:
+        return
+      case .measurement:
+        guard let datasetInfo, let measurementKind = tool.measurementKind else { return }
+        if let hit = measurementPointHit(
+          origin: sample.aimOrigin,
+          direction: sample.aimDirection,
+          datasetInfo: datasetInfo
+        ) {
+          measurementID = hit.measurementID
+          measurementPointID = hit.point.id
+          spatialAccessoryMeasurementIDs[sample.id] = hit.measurementID
+          sharedAppModel.selectedVolumeMeasurementID = hit.measurementID
+          sharedAppModel.selectedVolumeMeasurementPointID = hit.point.id
+        } else {
+          let position: SIMD3<Float>
+          if storedAppModel.projectMeasurementsOntoVolume,
+             let hit = projectedVolumePosition(toward: sample.aimOrigin) {
+            position = hit
+          } else if storedAppModel.markerSpawnAtGaze,
+             let hit = rayVolumeHit(
+              origin: sample.aimOrigin,
+              direction: sample.aimDirection,
+              datasetInfo: datasetInfo
+             ) {
+            position = hit
+          } else {
+            position = markerPosition(
+              fromWorldPosition: sample.aimOrigin,
+              datasetInfo: datasetInfo
+            )
+          }
+          guard let added = appendMeasurementPoint(
+            at: position,
+            datasetInfo: datasetInfo,
+            kind: measurementKind,
+            preferredMeasurementID: spatialAccessoryMeasurementIDs[sample.id],
+            source: commandSource(for: sample)
+          ) else { return }
+          measurementID = added.measurementID
+          measurementPointID = added.pointID
+          spatialAccessoryMeasurementIDs[sample.id] = added.measurementID
+        }
+        kind = .measurementPoint
     }
 
     spatialAccessoryActions[sample.id] = SpatialAccessoryAction(
@@ -2146,7 +2099,6 @@ class ImmersiveInteraction {
       markerStartPositions: markerStartPositions,
       measurementID: measurementID,
       measurementPointID: measurementPointID,
-      transferFunctionStart: transferFunctionStart,
       markerStrokeUsesModifierButton: false
     )
   }
@@ -2192,7 +2144,6 @@ class ImmersiveInteraction {
       markerStartPositions: [:],
       measurementID: nil,
       measurementPointID: nil,
-      transferFunctionStart: nil,
       markerStrokeUsesModifierButton: usesModifierButton
     )
   }
@@ -2222,7 +2173,6 @@ class ImmersiveInteraction {
       markerStartPositions: [:],
       measurementID: nil,
       measurementPointID: nil,
-      transferFunctionStart: nil,
       markerStrokeUsesModifierButton: false
     )
   }
@@ -2358,49 +2308,6 @@ class ImmersiveInteraction {
       case .screenView:
         updateScreenView(fromWorldTransform: sample.gripTransform)
 
-      case .transferFunction:
-        guard !sharedAppModel.renderMode.is2D, let start = action.transferFunctionStart,
-              let hit = transferFunctionPanelInteractionState.hitTest(
-                origin: sample.aimOrigin,
-                direction: sample.aimDirection
-              ) else { return }
-        let delta = hit - start
-        transferFunctionPanelMarkerOpacity = min(
-          transferFunctionPanelMarkerOpacity,
-          markerOpacity(forDragDelta: delta)
-        )
-        transferFunctionPanelInteractionState.updateHitUV(
-          start,
-          opacity: transferFunctionPanelMarkerOpacity
-        )
-        let center = clamp(start.x + delta.x)
-        let signedShift = delta.y < 0
-          ? clamp(-0.08 + delta.y * 2, -1, -0.01)
-          : clamp(0.08 + delta.y * 2, 0.01, 1)
-        let channelMask = transferFunctionPanelInteractionState.shaderState().channelMask
-        let colorChannels = (0..<3).filter { channelMask & (1 << UInt32($0)) != 0 }
-        var operations: [TransferFunction1D.SmoothStepOperation] = []
-        if !colorChannels.isEmpty {
-          operations.append(.init(
-            start: center - signedShift * 0.5,
-            shift: signedShift,
-            channels: colorChannels
-          ))
-        }
-        if channelMask & (1 << 3) != 0 {
-          let alphaShift = abs(signedShift)
-          operations.append(.init(
-            start: center - alphaShift * 0.5,
-            shift: alphaShift,
-            channels: [3]
-          ))
-        }
-        sharedAppModel.transferFunction(
-          channel: transferFunctionPanelInteractionState.selectedTransferFunctionChannel()
-        ).scheduleSmoothSteps(operations) {
-          self.commit(.transferFunction, source: action.commandSource)
-          self.sharedAppModel.synchronize(kind: .full)
-        }
     }
   }
 
@@ -2431,13 +2338,6 @@ class ImmersiveInteraction {
         sharedAppModel.screenViewInteractionActive = false
         sharedAppModel.synchronizeScreenView()
         sharedAppModel.flushSynchronization()
-      case .transferFunction:
-        sharedAppModel.flushSynchronization()
-        transferFunctionPanelDragStart = nil
-        transferFunctionPanelHandStart = nil
-        transferFunctionPanelMarkerOpacity = 1
-        transferFunctionPanelMarkerSuppressed = true
-        transferFunctionPanelInteractionState.updateHitUV(nil)
     }
     spatialAccessoryActions[sourceID] = nil
   }
@@ -2515,7 +2415,6 @@ class ImmersiveInteraction {
     startTranslation != .zero ||
       startTranslationClipping != .zero ||
       doubleEventIsRunning ||
-      transferFunctionPanelDragStart != nil ||
       markerDragID != nil ||
       markerScaleID != nil ||
       handStrokeID != nil ||
@@ -2820,14 +2719,6 @@ class ImmersiveInteraction {
       controllerProbeDepth = nil
     }
     for sample in controllers {
-      if spatialAccessoryActions.isEmpty {
-        let hit = transferFunctionPanelInteractionState.hitTest(
-          origin: sample.aimOrigin,
-          direction: sample.aimDirection
-        )
-        transferFunctionPanelInteractionState.setFocused(hit != nil)
-        transferFunctionPanelInteractionState.updateHitUV(hit)
-      }
       let wasPressed = spatialAccessoryPrimaryStates[sample.id] ?? false
       if let mode = probeMode {
         if sample.primaryPressed {
@@ -2968,175 +2859,7 @@ class ImmersiveInteraction {
     return clamp(1 - max(0, dragDistance - 0.01) * 20)
   }
 
-  private func transferFunctionChannelIndex(for hit: SIMD2<Float>) -> Int? {
-    transferFunctionPanelInteractionState.channelIndex(for: hit)
-  }
-
-  private func toggleTransferFunctionChannel(
-    _ channelIndex: Int,
-    currentState: RuntimeAppModel.TransferEditState,
-    toggleChannel: @escaping @MainActor (Int) -> Void
-  ) {
-    var channelMask = currentState.channelMask
-    channelMask ^= 1 << UInt32(channelIndex)
-    transferFunctionPanelInteractionState.updateChannelMask(channelMask)
-    Task { @MainActor in
-      toggleChannel(channelIndex)
-    }
-  }
-
-  private func handleTransferFunctionPanel(
-    _ event: SpatialEventCollection.Event,
-    _ transferEditState: RuntimeAppModel.TransferEditState,
-    toggleChannel: @escaping @MainActor (Int) -> Void
-  ) -> Bool {
-    guard !sharedAppModel.renderMode.is2D else {
-      transferFunctionPanelDragStart = nil
-      transferFunctionPanelHandStart = nil
-      transferFunctionPanelChannelToggleActive = false
-      return false
-    }
-    let isEditingPanel = transferFunctionPanelDragStart != nil
-    let hit = ray(from: event).flatMap {
-      transferFunctionPanelInteractionState.hitTest(
-        origin: $0.origin,
-        direction: $0.direction
-      )
-    }
-
-    if isEditingPanel {
-      transferFunctionPanelInteractionState.setFocused(true)
-      transferFunctionPanelInteractionState.updateHitUV(
-        transferFunctionPanelDragStart,
-        opacity: transferFunctionPanelMarkerOpacity
-      )
-    } else {
-      if hit == nil {
-        transferFunctionPanelMarkerSuppressed = false
-      }
-      transferFunctionPanelInteractionState.setFocused(hit != nil)
-      transferFunctionPanelInteractionState.updateHitUV(
-        transferFunctionPanelMarkerSuppressed ? nil : hit
-      )
-    }
-
-    switch event.phase {
-      case .active:
-        if transferFunctionPanelDragStart == nil {
-          guard let hit else { return false }
-          if let channelIndex = transferFunctionChannelIndex(for: hit) {
-            if !transferFunctionPanelChannelToggleActive {
-              toggleTransferFunctionChannel(
-                channelIndex,
-                currentState: transferEditState,
-                toggleChannel: toggleChannel
-              )
-              transferFunctionPanelChannelToggleActive = true
-            }
-            transferFunctionPanelInteractionState.setFocused(true)
-            transferFunctionPanelInteractionState.updateHitUV(nil)
-            return true
-          }
-          guard hit.x >= 0, hit.x <= 1, hit.y >= 0, hit.y <= 1 else {
-            return false
-          }
-          transferFunctionPanelDragStart = hit
-          transferFunctionPanelMarkerOpacity = 1
-          transferFunctionPanelMarkerSuppressed = false
-          if let worldPosition = inputWorldPosition(from: event),
-             let localPoint = transferFunctionPanelInteractionState.localPoint(
-              forWorldPosition: worldPosition
-             ) {
-            transferFunctionPanelHandStart = localPoint.point
-          } else {
-            transferFunctionPanelHandStart = nil
-          }
-          transferFunctionPanelInteractionState.setFocused(true)
-          transferFunctionPanelInteractionState.updateHitUV(hit, opacity: 1)
-        }
-
-        guard let start = transferFunctionPanelDragStart else { return true }
-        let delta: SIMD2<Float>
-        if let handStart = transferFunctionPanelHandStart,
-           let worldPosition = inputWorldPosition(from: event),
-           let localPoint = transferFunctionPanelInteractionState.localPoint(
-            forWorldPosition: worldPosition
-           ) {
-          delta = SIMD2<Float>(
-            (localPoint.point.x - handStart.x) / max(localPoint.size.x, 0.0001),
-            (localPoint.point.y - handStart.y) / max(localPoint.size.y, 0.0001)
-          )
-        } else {
-          delta = .zero
-        }
-
-        transferFunctionPanelMarkerOpacity = min(
-          transferFunctionPanelMarkerOpacity,
-          markerOpacity(forDragDelta: delta)
-        )
-        transferFunctionPanelInteractionState.updateHitUV(
-          start,
-          opacity: transferFunctionPanelMarkerOpacity
-        )
-
-        let center = clamp(start.x + delta.x)
-        let signedShift = delta.y < 0
-          ? clamp(-0.08 + delta.y * 2, -1, -0.01)
-          : clamp(0.08 + delta.y * 2, 0.01, 1)
-        let channels = editableChannels(transferEditState)
-        let colorChannels = channels.filter { $0 != 3 }
-        var operations: [TransferFunction1D.SmoothStepOperation] = []
-        if !colorChannels.isEmpty {
-          operations.append(.init(
-            start: center - signedShift * 0.5,
-            shift: signedShift,
-            channels: colorChannels
-          ))
-        }
-        if channels.contains(3) {
-          let alphaShift = abs(signedShift)
-          operations.append(.init(
-            start: center - alphaShift * 0.5,
-            shift: alphaShift,
-            channels: [3]
-          ))
-        }
-        sharedAppModel.transferFunction(
-          channel: transferFunctionPanelInteractionState.selectedTransferFunctionChannel()
-        ).scheduleSmoothSteps(operations) {
-          self.commit(.transferFunction, source: .hand)
-          self.sharedAppModel.synchronize(kind: .full)
-        }
-        return true
-
-      case .ended, .cancelled:
-        if isEditingPanel {
-          sharedAppModel.flushSynchronization()
-          transferFunctionPanelDragStart = nil
-          transferFunctionPanelHandStart = nil
-          transferFunctionPanelMarkerOpacity = 1
-          transferFunctionPanelMarkerSuppressed = hit != nil
-          transferFunctionPanelChannelToggleActive = false
-          transferFunctionPanelInteractionState.setFocused(hit != nil)
-          transferFunctionPanelInteractionState.updateHitUV(nil)
-          return true
-        }
-        transferFunctionPanelChannelToggleActive = false
-        return hit != nil
-
-      @unknown default:
-        transferFunctionPanelDragStart = nil
-        transferFunctionPanelHandStart = nil
-        transferFunctionPanelMarkerOpacity = 1
-        transferFunctionPanelMarkerSuppressed = false
-        transferFunctionPanelChannelToggleActive = false
-        transferFunctionPanelInteractionState.setFocused(hit != nil)
-        transferFunctionPanelInteractionState.updateHitUV(nil)
-        return hit != nil
-    }
-  }
-
-  private func handleTransferGesture(_ event: SpatialEventCollection.Event) {
+  private func handleTransferGesture(_ event: SpatialEventCollection.Event, channel: Int) {
     switch event.phase {
       case .active:
         guard let position = inputWorldPosition(from: event) else { return }
@@ -3187,7 +2910,7 @@ class ImmersiveInteraction {
           transferSmoothStepShift = rawShift
         }
         sharedAppModel.transferFunction(
-          channel: transferFunctionPanelInteractionState.selectedTransferFunctionChannel()
+          channel: channel
         ).scheduleSmoothSteps([
           .init(
             start: transferSmoothStepCenter - transferSmoothStepShift * 0.5,
@@ -3307,9 +3030,8 @@ class ImmersiveInteraction {
 
   func handleSpatialEvents(_ events: SpatialEventCollection,
                            _ interactionMode: RuntimeAppModel.InteractionMode,
-                           _ transferEditState: RuntimeAppModel.TransferEditState,
-                           datasetInfo: RuntimeAppModel.DatasetInfo?,
-                           toggleChannel: @escaping @MainActor (Int) -> Void) {
+                           transferChannel: Int,
+                           datasetInfo: RuntimeAppModel.DatasetInfo?) {
     if interactionMode != .model || events.count > 1 || doubleEventIsRunning {
       focusPinch = nil
       previousFocusTap = nil
@@ -3360,9 +3082,7 @@ class ImmersiveInteraction {
         transferGestureStartIsoValue = nil
         return
       }
-      transferFunctionPanelInteractionState.setFocused(false)
-      transferFunctionPanelInteractionState.updateHitUV(nil)
-      handleTransferGesture(event)
+      handleTransferGesture(event, channel: transferChannel)
       return
     }
     transferGestureStartPosition = nil
@@ -3382,15 +3102,6 @@ class ImmersiveInteraction {
     }
     if interactionMode != .screenView {
       sharedAppModel.screenViewInteractionActive = false
-    }
-    if events.count == 1,
-       let event = events.first,
-       handleTransferFunctionPanel(
-        event,
-        transferEditState,
-        toggleChannel: toggleChannel
-       ) {
-      return
     }
     if interactionMode == .drawing || interactionMode == .objectPlacement || interactionMode == .model {
       resetQuickMarkerState()

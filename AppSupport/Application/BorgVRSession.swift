@@ -1,3 +1,4 @@
+import BorgVRTF1DEditor
 import BorgVRTF2D
 import Foundation
 import Combine
@@ -179,7 +180,6 @@ struct BorgVRRenderSettingsSnapshot: Sendable {
   let alphaEpsilon: Float
   let subbrickSkipping: Bool
   let opacityAdaptiveSampling: Bool
-  let transferFunctionDisplayMode: Int
   let purgeAtlas: Bool
   let rotationCaptureRequestID: UInt64
   var screenFieldOfView: Float = 45
@@ -193,7 +193,6 @@ struct BorgVRRenderSettingsSnapshot: Sendable {
     alphaEpsilon: 0,
     subbrickSkipping: true,
     opacityAdaptiveSampling: true,
-    transferFunctionDisplayMode: 0,
     purgeAtlas: false,
     rotationCaptureRequestID: 0
   )
@@ -201,7 +200,7 @@ struct BorgVRRenderSettingsSnapshot: Sendable {
 
 struct BorgVRFrameSnapshot: Sendable {
   let visualization: BorgVRVisualizationSnapshot
-  let transferFunctions: [BorgVRTransferFunctionSnapshot]
+  var transferFunctions: [BorgVRTransferFunctionSnapshot]
   var transferFunctions2D: [TransferFunction2D] = []
 
   func visibilityPixels2D(overlap: Int) -> [[SIMD4<UInt8>]] {
@@ -448,6 +447,7 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
   private let annotationSnapshotProvider: AnnotationSnapshotProvider
   private let transferFunctionSnapshotProvider: TransferFunctionSnapshotProvider
   nonisolated private let renderSnapshotStore: BorgVRRenderSnapshotStore
+  nonisolated let tf1DMixer = TF1DMixer()
   nonisolated let tf2DProbe = TF2DProbe()
   nonisolated private let externalMutationMailbox = BorgVRExternalMutationMailbox()
   private var cachedAnnotationSnapshot: BorgVRAnnotationSnapshot
@@ -776,6 +776,12 @@ final class BorgVRSession<VisualizationState: AnyObject, RuntimeState: AnyObject
     var frame = frameSnapshot()
     if frame.visualization.renderMode.is2D {
       tf2DProbe.apply(to: &frame.transferFunctions2D)
+    } else if let preview = tf1DMixer.displayPreview(),
+              frame.transferFunctions.indices.contains(preview.channel),
+              frame.transferFunctions[preview.channel].revision == preview.source,
+              frame.transferFunctions[preview.channel].samples.count == preview.samples.count {
+      frame.transferFunctions[preview.channel] = BorgVRTransferFunctionSnapshot(
+        channel: preview.channel, samples: preview.samples, revision: preview.revision)
     }
     return frame
   }
@@ -1583,7 +1589,6 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
             alphaEpsilon: Float(appSettings.alphaEpsilon),
             subbrickSkipping: appSettings.subbrickSkipping,
             opacityAdaptiveSampling: appSettings.opacityAdaptiveSampling,
-            transferFunctionDisplayMode: 0,
             purgeAtlas: false,
             rotationCaptureRequestID: 0,
             screenFieldOfView: Float(appSettings.screenFieldOfView),

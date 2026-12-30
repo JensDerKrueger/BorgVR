@@ -62,17 +62,29 @@ struct PanelTitleProgress: Equatable {
   var statusText: String
 }
 
+struct PanelTitlePicker: Equatable {
+  let labels: [String]
+  let selectedIndex: Int
+  let select: (Int) -> Void
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.labels == rhs.labels && lhs.selectedIndex == rhs.selectedIndex
+  }
+}
+
 struct PanelWindowConfiguration: Equatable {
   var title: String?
   var titleFormat = PanelTitleFormat()
   var titleProgress: PanelTitleProgress?
+  var titlePicker: PanelTitlePicker?
   var leading: [PanelAction] = []
   var actions: [PanelAction] = []
 
   static func standard(title: String? = nil, titleFormat: PanelTitleFormat = .init(),
                        titleProgress: PanelTitleProgress? = nil, reset: PanelAction, load: PanelAction,
-                       save: PanelAction, additional: [PanelAction] = [], leading: [PanelAction] = []) -> Self {
-    Self(title: title, titleFormat: titleFormat, titleProgress: titleProgress, leading: leading,
+                       save: PanelAction, additional: [PanelAction] = [], leading: [PanelAction] = [],
+                       titlePicker: PanelTitlePicker? = nil) -> Self {
+    Self(title: title, titleFormat: titleFormat, titleProgress: titleProgress, titlePicker: titlePicker, leading: leading,
       actions: [reset, .spacer("files"), load, save] + (additional.isEmpty ? [] : [.spacer("additional")] + additional))
   }
 }
