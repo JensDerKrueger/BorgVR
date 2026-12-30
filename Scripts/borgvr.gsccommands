@@ -175,6 +175,11 @@ savetf(string)
 settransferfunction(int,string)
 # Zero-based channel; RGBA bytes in Base64, compatible with settransferfunction.
 gettransferfunction(int) -> string
+# true reads the pre-mix curve.
+gettransferfunction(int,bool) -> string
+# Editable 1D TF: {"bands":[{"shape":"smooth","center":0.5,"width":0.1,"color":[1,0,0],"opacity":1}],"include_original":false}
+gettransferfunctionmixer(int) -> string
+settransferfunctionmixer(int,string)
 # JSON voxel counts for a zero-based channel, optionally pooled to a power of two bins per axis.
 gethistogram1d(int) -> string
 gethistogram1d(int,int) -> string

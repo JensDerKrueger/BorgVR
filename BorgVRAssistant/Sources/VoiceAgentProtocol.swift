@@ -172,7 +172,8 @@ public struct VoiceAgentFeatures: Equatable, Sendable {
 
   func offers(_ name: String) -> Bool {
     switch name {
-    case "get_histogram_1d", "get_transfer_function", "set_transfer_function", "set_transfer_function_component": transfer1D
+    case "get_histogram_1d", "get_transfer_function", "set_transfer_function", "set_transfer_function_component",
+         "get_transfer_function_mixer", "set_transfer_function_mixer": transfer1D
     case "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d": transfer2D
     case "set_iso_value": transferEditor && modes.contains(.iso)
     case "set_render_mode": modes.count > 1
@@ -267,10 +268,10 @@ public enum VoiceAgentPolicy {
     "wait_until_rendered", "capture_screenshot", "pick_screenshot_positions"
   ]
   static let additionalTools: Set<String> = [
-    "set_transfer_function_component",
+    "set_transfer_function_component", "get_transfer_function_mixer", "set_transfer_function_mixer",
     "get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d",
   ]
-  static let reads: Set<String> = ["search_datasets", "get_application_state", "get_transfer_function", "get_background",
+  static let reads: Set<String> = ["get_transfer_function_mixer", "search_datasets", "get_application_state", "get_transfer_function", "get_background",
                                     "get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d",
                                     "wait_until_rendered", "capture_screenshot", "pick_screenshot_positions", "list_objects", "list_measurements",
                                     "get_volume_edit_state", "wait_volume_edits", "get_command_history", "get_import_status"]
@@ -587,6 +588,7 @@ public enum VoiceAgentPolicy {
     case "list_objects", "list_measurements": 8 * 1024
     case AssistantHelp.workflowHelp, AssistantHelp.toolHelp: AssistantKnowledge.maximumGuidanceBytes
     case commandHistoryTool: 16 * 1024
+    case "get_transfer_function_mixer": 16 * 1024
     case "get_transfer_function_2d": 16 * 1024 // A primitive can include 256 RGBA8 rows and polygon vertices.
     case "get_histogram_1d", "get_histogram_2d": 8 * 1024
     default: 3800

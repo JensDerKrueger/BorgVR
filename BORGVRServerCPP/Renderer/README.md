@@ -244,6 +244,11 @@ scene. Opening a new dataset clears edits, annotations and TFs.
   `settransferfunctionjson 0 '[[0,0,0,0],[255,255,255,255]]'` sets RGBA8
   samples. `settransferfunctioncomponent 0 3 '[[0,0],[0.5,1],[1,1]]'`
   replaces only alpha with linear interpolation of stops (R/G/B/A=0..3).
+- `settransferfunctionmixer 0 '{"bands":[{"shape":"gaussian","center":0.4,"width":0.08,"color":[1,0,0],"opacity":0.75}]}'`
+  replaces all editable bands. Read them with `set recipe gettransferfunctionmixer 0`.
+  Empty bands restore the base; `gettransferfunction 0 true` returns the base rather
+  than the current mix. See [the common mixer contract](../../README.md) for all
+  parameters. Keep both files written by `savetf` for editable exchange with BorgVR.
 - `settransferfunction2d 0 '[{"shape":"ellipse","center":[0.45,0.2],"size":[0.3,0.4]}]'`
   uses normalized scalar/gradient magnitude. Rectangle, ellipse, polygon
   and arc support color, gradients, curves, opacity, softness and cutouts.

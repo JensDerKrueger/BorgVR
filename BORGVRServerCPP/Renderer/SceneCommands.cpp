@@ -162,7 +162,7 @@ void SceneSession::resetRendering(View& v) {
   rotate(v.rotation,0,.25f/0.01745329252f);
   v.translation={}; v.zoom=1; v.spatialView.reset();
   v.low={}; v.high={1,1,1};
-  v.tf={}; v.tf2d={}; v.primitives={}; v.tfDescriptions={};
+  v.tf={}; v.mixers={}; v.tf2d={}; v.primitives={}; v.tfDescriptions={};
   v.mode=Mode::TF; v.iso=.1f; v.bricks=false; v.light=Lighting{};
 }
 
@@ -257,14 +257,21 @@ void SceneSession::registerCommands(GSCInterpreter& gsc,View& v,std::ostream& lo
     require(width>0 && low+width<=1.5f && (a.size()==3 || a[3]=="grayscale" || a[3]=="rainbow"));
     v.tfDescriptions[channel(a)].clear();
     v.tf[channel(a)]=ramp(low,width,a.size()==4 && a[3]=="rainbow");
+    v.mixers[channel(a)].reset();
   });
-  gsc.command("resettf",[&v](const Args& a){require(a.empty());v.tf={};v.tf2d={};v.primitives={};v.tfDescriptions={};});
+  gsc.command("resettf",[&v](const Args& a){require(a.empty());v.tf={};v.mixers={};v.tf2d={};v.primitives={};v.tfDescriptions={};});
   gsc.command("settransferfunctionjson",[&v,channel](const Args& a){
-    require(a.size()==2);auto c=channel(a);v.tf[c]=transferJSON(a[1],false);v.tfDescriptions[c].clear();
+    require(a.size()==2);auto c=channel(a);v.tf[c]=transferJSON(a[1],false);v.mixers[c].reset();v.tfDescriptions[c].clear();
   });
   gsc.command("settransferfunctioncomponent",[&v,channel](const Args& a){
     require(a.size()==3 && a[1].size()==1 && a[1][0]>='0' && a[1][0]<='3');
-    setComponent(v.tf[channel(a)],a[1][0]-'0',a[2]);
+    auto c=channel(a);
+    auto samples=v.tf[c];
+    setComponent(samples,a[1][0]-'0',a[2]);
+    if (samples!=v.tf[c]) {
+      v.tf[c]=std::move(samples);
+      v.mixers[c].reset();
+    }
   });
   gsc.command("settransferfunction2d",[&v,channel](const Args& a){
     require(a.size()==2);auto c=channel(a);v.tf2d[c]=transferJSON(a[1],true,&v.primitives[c]);

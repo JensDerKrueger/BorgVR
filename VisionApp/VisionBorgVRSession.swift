@@ -123,7 +123,7 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
               throw BorgVRSessionCommandError.invalidTransferFunction
             }
             try sharedAppModel.transferFunctions[snapshot.channel].updateData(
-              with: snapshot.samples
+              with: snapshot.samples, mixerRecipe: snapshot.mixerRecipe
             )
             sharedAppModel.synchronize(kind: .full)
           case .setBackground(let value):

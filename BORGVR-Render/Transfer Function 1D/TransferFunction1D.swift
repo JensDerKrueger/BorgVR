@@ -740,7 +740,7 @@ class TransferFunction1D: Equatable {
     url.appendingPathExtension("mixer.json")
   }
 
-  private func loadMixerRecipe(beside url: URL) {
+  func loadMixerRecipe(beside url: URL) {
     let sidecar = Self.mixerURL(beside: url)
     guard let info = try? sidecar.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
           info.isRegularFile == true, let size = info.fileSize, size <= TF1DMix.maximumFileBytes,
@@ -748,13 +748,17 @@ class TransferFunction1D: Equatable {
     mixerRecipe = TF1DMix.decode(bytes, rgbaID: identifier, count: data.count)
   }
 
-  func save(to url: URL, description: String = "") throws {
+  func save(to url: URL, description: String = "", overwrite: Bool = true) throws {
     let sidecar = Self.mixerURL(beside: url)
+    if !overwrite && FileManager.default.fileExists(atPath: sidecar.path) {
+      throw CocoaError(.fileWriteFileExists)
+    }
+    let options: Data.WritingOptions = overwrite ? .atomic : .withoutOverwriting
     let recipe = try mixerRecipe?.encoded(rgbaID: identifier)
-    try serialize(description: description).write(to: url, options: .atomic)
+    try serialize(description: description).write(to: url, options: options)
     if let recipe {
-      try recipe.write(to: sidecar, options: .atomic)
-    } else if (try? sidecar.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+      try recipe.write(to: sidecar, options: options)
+    } else if overwrite, (try? sidecar.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
       try FileManager.default.removeItem(at: sidecar)
     }
   }

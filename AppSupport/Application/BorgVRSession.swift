@@ -98,7 +98,12 @@ struct BorgVRTransferFunctionSnapshot: Codable, Equatable, Sendable {
   let samples: [SIMD4<UInt8>]
   let revision: UInt64
 
-  init(channel: Int, samples: [SIMD4<UInt8>], revision: UInt64 = 0) {
+  // Recorded frame snapshots remain flat RGBA; local edits also carry the editable recipe.
+  var mixerRecipe: TF1DMix?
+  private enum CodingKeys: String, CodingKey { case channel, samples, revision }
+
+  init(channel: Int, samples: [SIMD4<UInt8>], revision: UInt64 = 0, mixerRecipe: TF1DMix? = nil) {
+    self.mixerRecipe = mixerRecipe
     self.channel = channel
     self.samples = samples
     self.revision = revision
@@ -1374,7 +1379,7 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
             }
             renderingParameters.objectWillChange.send()
             try renderingParameters.transferFunctions[snapshot.channel].updateData(
-              with: snapshot.samples
+              with: snapshot.samples, mixerRecipe: snapshot.mixerRecipe
             )
             synchronizeFullState()
           case .setBackground(let background):

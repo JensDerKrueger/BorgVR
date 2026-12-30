@@ -144,6 +144,7 @@ final class VisionBorgVRCommandService: BorgVRMCPCommandService {
       ? session.visualizationState.componentCount : 0
   }
 
+  var transferFunctions1D: [TransferFunction1D] { session.visualizationState.transferFunctions }
   var transferFunctions2D: [TransferFunction2D] { session.visualizationState.transferFunctions2D }
 
   func transferFunction(channel: Int) throws -> BorgVRMCPTransferFunction {

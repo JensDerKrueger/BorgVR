@@ -958,7 +958,7 @@ final class BorgVRAssistantCore {
       attachments.removeAll()
       currentFrame = nil
 
-      if preview == nil && !preservingPreviews && !["set_transfer_function", "set_transfer_function_component"].contains(name) {
+      if preview == nil && !preservingPreviews && !["set_transfer_function", "set_transfer_function_component", "set_transfer_function_mixer"].contains(name) {
         scripts.tools.clear()
       }
     }

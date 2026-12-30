@@ -321,6 +321,7 @@ struct MCPVisualizationTests {
     let tools = try await request("tools/list")
     let names = Set(((tools["result"] as! [String: Any])["tools"] as! [[String: Any]]).compactMap { $0["name"] as? String })
     try expect(Set(["get_transfer_function", "set_transfer_function", "set_transfer_function_component",
+      "get_transfer_function_mixer", "set_transfer_function_mixer",
       "get_histogram_1d", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d",
       "save_transfer_function", "load_transfer_function",
       "get_background", "set_background", "save_visualization_state", "load_visualization_state",
@@ -421,6 +422,25 @@ struct MCPVisualizationTests {
     _ = try await tool("set_transfer_function", ["channel": 1, "samples": [[255, 0, 32, 100]]])
     let otherTF = try service.transferFunction(channel: 1)
     try expect(otherTF.samples.first == [255, 0, 32, 100], "MCP TF setter failed")
+    let mixerTool = "set_transfer_function_mixer"
+    let mixJSON = #"{"bands":[{"shape":"pulse","center":0.25,"width":0.25,"opacity":0.5,"color":[1,0,0]},{"shape":"smooth","center":0.25,"width":0.125,"opacity":1,"color":[0,0,1]},{"shape":"gaussian","center":0.75,"width":0.125,"opacity":0.5,"color":[0,1,0]},{"shape":"pulse","center":0.5,"width":1,"opacity":1,"color":[1,1,1],"enabled":false}]}"#
+    let mixArgs = try JSONSerialization.jsonObject(with: Data(mixJSON.utf8)) as! [String: Any]
+    let mixed = try await tool(mixerTool, mixArgs)
+    let mixedTF = try service.transferFunction(channel: 0)
+    try expect((mixed["structuredContent"] as? [String: Any])?["changed"] as? Bool == true &&
+               mixedTF.samples[1024] == [85, 0, 170, 255] && mixedTF.samples[3072] == [0, 255, 0, 127],
+               "Mixer did not blend straight RGBA correctly")
+    let readMix = try await tool("get_transfer_function_mixer", [:])
+    let recipe = readMix["structuredContent"] as! [String: Any]
+    let updated = try await tool(mixerTool, recipe)
+    try expect((updated["structuredContent"] as? [String: Any])?["changed"] as? Bool == false,
+               "Reapplying the same mixer settings mutated the TF")
+    let badMix = try await tool(mixerTool, ["bands": [["shape":"pulse", "center":0, "width":0, "opacity":1, "color":[0,1,0]]]])
+    try expect(badMix["isError"] as? Bool == true && service.transferFunction(channel: 0) == mixedTF,
+               "Invalid mixture changed the TF")
+    _ = try await tool(mixerTool, ["bands":[]])
+    try expect(try service.transferFunction(channel: 0) == afterResetTF && service.transferFunction(channel: 1) == otherTF,
+               "Mixer failed to restore base or changed another channel")
     let componentTool = "set_transfer_function_component"
     let points = [[0.25, 0.0], [0.75, 1.0]]
     let componentResult = try await tool(componentTool, ["channel": 0, "component": 2, "points": points])
@@ -745,7 +765,19 @@ struct MCPVisualizationTests {
     settransferfunctionjson 0 '[[0,0,0,0],[12,34,56,255]]'
     settransferfunctioncomponent 0 2 '[[0.25,0],[0.35,1],[0.5,0],[0.75,1]]'
     set savedTF gettransferfunction 0
+    settransferfunctionmixer 0 '\(mixJSON)'
+    set base gettransferfunction 0 true
+    expect $base == $savedTF
+    set mix gettransferfunctionmixer 0
+    settransferfunctionmixer 0 "$mix"
+    savetf 0 "\(root.path)/mixer.tf1d"
     settransferfunction 0 $savedTF
+    loadtf 0 "\(root.path)/mixer.tf1d"
+    set restoredMix gettransferfunctionmixer 0
+    log $restoredMix
+    settransferfunctionmixer 0 '{"bands":[]}'
+    set restoredTF gettransferfunction 0
+    expect $restoredTF == $savedTF
     set hist1 gethistogram1d 0
     set hist2 gethistogram2d 0 16
     log $hist1
@@ -788,6 +820,7 @@ struct MCPVisualizationTests {
     try expect(scriptedCapture.prefix(8) == Data("BVRPOS1\n".utf8), "GSC did not save the extended screenshot")
     try expect(try service.windowState().frameSizePixels == [frameWidth, frameHeight] &&
       runner.scriptLogText.contains("backingScaleFactor"), "GSC window commands/getter failed")
+    try expect(runner.scriptLogText.contains("gaussian"), "GSC lost the editable TF mixer")
     let scriptedTF = try service.transferFunction(channel: 0).samples
     model.volumeBrush.close()
     try expect(runner.scriptLogText.contains("\"available\":true") && runner.scriptLogText.contains("\"gradientBins\":16") &&

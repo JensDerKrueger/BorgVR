@@ -74,6 +74,12 @@ per function/channel. Otherwise selection uses fresh images by default.
 Matching descriptions and IDs are visible; `restore_analyzed_view` applies
 the original settings locally. Without a knowledge directory this is read-only.
 
+The 1D mixer is exposed to the model as `get_transfer_function_mixer` and
+`set_transfer_function_mixer` on scalar volumes. Read before editing: a call
+replaces all bands in that channel. Batch scripts use the same
+[gettransferfunctionmixer and settransferfunctionmixer](../Renderer/README.md)
+commands as the renderer. These commands do not change the render mode.
+
 The local catalog exposes descriptions and IDs only. Opening or closing a
 dataset replaces its session scene. Histogram, pick, marker, measurement,
 annotation visibility and state file operations are available on open data.

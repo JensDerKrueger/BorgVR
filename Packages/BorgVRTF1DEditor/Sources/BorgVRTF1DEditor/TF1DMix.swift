@@ -37,7 +37,7 @@ struct TF1DBand: Identifiable, Equatable, Codable, Sendable {
   }
 }
 
-public struct TF1DMix: Sendable {
+public struct TF1DMix: Sendable, Equatable {
   let original: [SIMD4<UInt8>]
   var bands: [TF1DBand] = []
   var includeOriginal = false
@@ -71,6 +71,50 @@ public struct TF1DMix: Sendable {
 }
 
 extension TF1DMix {
+  /// GSC and model tools exchange parameters, never the base LUT or UI identities.
+  public struct Settings: Codable, Equatable, Sendable {
+    public static let limit = 64
+    struct Band: Codable, Equatable, Sendable {
+      let shape: TF1DBand.Shape
+      let center, width, opacity: Float
+      let color: SIMD3<Float>
+      let enabled: Bool?
+    }
+    let bands: [Band]
+    let includeOriginal: Bool?
+    enum CodingKeys: String, CodingKey {
+      case bands
+      case includeOriginal = "include_original"
+    }
+    public static let empty = Self(bands: [], includeOriginal: false)
+    public var count: Int { bands.count }
+
+    public func applying(to base: [SIMD4<UInt8>], previous: TF1DMix?) throws -> TF1DMix {
+      guard !base.isEmpty, bands.count <= Self.limit else { throw CocoaError(.coderInvalidValue) }
+      let original = previous?.original ?? base
+      let values = try bands.map { b in
+        guard (0...1).contains(b.center), b.width > 0, b.width <= 1,
+              (0...1).contains(b.opacity), (0..<3).allSatisfy({ (0...1).contains(b.color[$0]) })
+        else { throw CocoaError(.coderInvalidValue) }
+        return TF1DBand(shape: b.shape, center: b.center, width: b.width, opacity: b.opacity,
+                         color: b.color, enabled: b.enabled ?? true)
+      }
+      return TF1DMix(original: original, bands: values, includeOriginal: includeOriginal ?? false)
+    }
+  }
+
+  public var baseSamples: [SIMD4<UInt8>] { original }
+
+  public func replacingBase(_ samples: [SIMD4<UInt8>]) -> TF1DMix {
+    TF1DMix(original: samples, bands: bands, includeOriginal: includeOriginal)
+  }
+
+  public var settings: Settings {
+    Settings(bands: bands.map { .init(shape: $0.shape, center: $0.center, width: $0.width,
+                                       opacity: $0.opacity, color: $0.color, enabled: $0.enabled) },
+             includeOriginal: includeOriginal)
+  }
+
   // Keep the original curve even when muted: removing the last band must restore it.
   private struct Document: Codable {
     let version: Int

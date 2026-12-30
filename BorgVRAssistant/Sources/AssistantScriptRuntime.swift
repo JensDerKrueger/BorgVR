@@ -221,7 +221,8 @@ extension AssistantKnowledge {
       guard imagesAllowed else { return false }
       return script.usesIsovalue
         ? native.isSuperset(of: ["set_iso_value", "wait_until_rendered", "capture_screenshot"])
-        : native.isSuperset(of: ["get_transfer_function", "set_transfer_function", "wait_until_rendered", "capture_screenshot"])
+        : native.isSuperset(of: ["get_transfer_function", "set_transfer_function", "get_transfer_function_mixer",
+                                 "set_transfer_function_mixer", "wait_until_rendered", "capture_screenshot"])
     }
 
     var definition: [String: Any] {
@@ -447,7 +448,7 @@ final class AssistantScriptRuntime {
       return result
     }
     enum Original {
-      case transfer([[Int]])
+      case transfer([[Int]], mixer: [String: Any]?)
       case isovalue(Float)
     }
     var original: Original?
@@ -456,8 +457,9 @@ final class AssistantScriptRuntime {
     var useRaw = timing.prefersRawCapture
     func restore() async throws {
       switch original {
-      case .transfer(let samples):
+      case .transfer(let samples, let mixer):
         _ = try await command("set_transfer_function", ["channel": channel, "samples": samples])
+        if let mixer { _ = try await command("set_transfer_function_mixer", mixer) }
       case .isovalue(let value):
         _ = try await command("set_iso_value", ["value": value])
       case nil: throw VoiceAgentError.protocolViolation
@@ -473,11 +475,17 @@ final class AssistantScriptRuntime {
       guard let script, !stored, !report.published else { return .invalidArguments }
       stored = true
       return script.suspend {
-        let state = try await command("get_transfer_function", ["channel": channel])
+        // A temporary ramp replaces the editable mix. Preserve its base separately
+        // so restoring it never mixes the bands into their own flattened result.
+        let result = try await command("get_transfer_function_mixer", ["channel": channel])
+        guard var settings = result["structuredContent"] as? [String: Any],
+              let bands = settings["bands"] as? [Any] else { throw VoiceAgentError.commandFailed }
+        settings["channel"] = channel
+        let state = try await command("get_transfer_function", ["channel": channel, "original": true])
         let table = state["structuredContent"] as? [String: Any]
         guard let samples = table?["samples"] as? [[Int]], (2...65536).contains(samples.count),
               table?["samplesArePreview"] as? Bool != true else { throw VoiceAgentError.commandFailed }
-        original = .transfer(samples)
+        original = .transfer(samples, mixer: bands.isEmpty ? nil : settings)
         return ""
       }
     }
@@ -548,7 +556,7 @@ final class AssistantScriptRuntime {
       }
     }
     imaging.register(in: script, smoothstep: { [self] target, ramp, palette in
-      guard target == channel, case .transfer(let original) = original, writes < 512 else { throw VoiceAgentError.protocolViolation }
+      guard target == channel, case .transfer(let original, _) = original, writes < 512 else { throw VoiceAgentError.protocolViolation }
       writes += 1
       let samples = ramp.samples(count: original.count, rainbow: palette == "rainbow")
         .map { [Int($0.x), Int($0.y), Int($0.z), Int($0.w)] }

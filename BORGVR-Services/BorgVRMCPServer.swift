@@ -1,3 +1,4 @@
+import BorgVRTF1DEditor
 import BorgVRTF2D
 import Combine
 import CoreFoundation
@@ -579,8 +580,21 @@ final class BorgVRMCPToolRouter {
           let changed: Bool
         }
         return structuredToolResult(Receipt(channel: channel, primitiveCount: primitives.count, changed: changed))
+      case "get_transfer_function_mixer":
+        return structuredToolResult(try service.transferFunctionMixer(channel: channel(in: arguments)))
+      case "set_transfer_function_mixer":
+        let channel = try channel(in: arguments)
+        let json = try JSONSerialization.data(withJSONObject: arguments.filter { $0.key != "channel" })
+        let changed = try service.setTransferFunctionMixer(channel: channel, json: json)
+        struct MixerReceipt: Encodable {
+          let channel, bandCount: Int
+          let changed: Bool
+        }
+        let count = try service.transferFunctionMixer(channel: channel).count
+        return structuredToolResult(MixerReceipt(channel: channel, bandCount: count, changed: changed))
       case "get_transfer_function":
-        return structuredToolResult(try service.transferFunction(channel: channel(in: arguments)))
+        return structuredToolResult(try service.transferFunction(channel: channel(in: arguments),
+                                                                  original: arguments["original"] as? Bool ?? false))
       case "set_transfer_function":
         let channel = try channel(in: arguments)
         guard let rows = arguments["samples"] as? [[NSNumber]], !rows.isEmpty,
@@ -1317,7 +1331,9 @@ final class BorgVRMCPToolRouter {
         + " Does not switch render mode: use transfer_function_2d or transfer_function_2d_lighting to display it.",
         properties: ["channel": channelSchema, "primitives": TransferFunction2D.primitiveListSchema],
         required: ["primitives"]),
-      tool("get_transfer_function", "Read a zero-based channel's 1D TF as an ordered array of straight RGBA bytes (0...255). RGB/RGBA volumes have no TFs.", properties: ["channel": channelSchema]),
+      tool("get_transfer_function_mixer", "Read editable 1D intensity bands and include_original for a scalar channel. Empty bands mean no active mixer; use get_transfer_function for the underlying RGBA curve.", properties: ["channel": channelSchema]),
+      tool("set_transfer_function_mixer", "Replace all 1D mixer bands together to color or isolate intensity ranges. Use pulse (hard), smooth (soft edges) or gaussian. Center, full width at half maximum, opacity and RGB are normalized. Colors blend by opacity; the largest opacity wins. include_original adds the pre-mix curve (default false). Read first to preserve other bands. Empty bands restore that curve. Does not switch render mode.", properties: mixerSchema, required: ["bands"]),
+      tool("get_transfer_function", "Read a zero-based channel's 1D TF as an ordered array of straight RGBA bytes (0...255). RGB/RGBA volumes have no TFs. Set original=true for the pre-mix curve.", properties: ["channel": channelSchema, "original": ["type": "boolean", "default": false]]),
       tool("set_transfer_function", "Set a zero-based channel's TF. Each sample is four integer bytes [R,G,B,A] in 0...255. Rows are uniformly spaced across the intensity range and are linearly resampled to the current TF resolution. The position is implicit in the row index; do not add an intensity column or supply control points. Other channels remain unchanged; updates render immediately and synchronize through SharePlay.", properties: [
         "channel": channelSchema, "samples": ["type": "array", "minItems": 1, "maxItems": 65536,
           "items": ["type": "array", "minItems": 4, "maxItems": 4,
@@ -1424,6 +1440,20 @@ final class BorgVRMCPToolRouter {
       throw BorgVRMCPCommandError.invalidArgument("Missing string argument '\(key)'.")
     }
     return value
+  }
+
+  private var mixerSchema: [String: Any] {
+    let unit: [String: Any] = ["type": "number", "minimum": 0, "maximum": 1]
+    let band: [String: Any] = [
+      "shape": ["type": "string", "enum": ["pulse", "smooth", "gaussian"]],
+      "center": unit, "width": ["type": "number", "exclusiveMinimum": 0, "maximum": 1],
+      "opacity": unit, "color": ["type": "array", "minItems": 3, "maxItems": 3, "items": unit],
+      "enabled": ["type": "boolean", "default": true]
+    ]
+    return ["channel": channelSchema, "include_original": ["type": "boolean", "default": false],
+            "bands": ["type": "array", "minItems": 0, "maxItems": TF1DMix.Settings.limit,
+                      "items": ["type": "object", "additionalProperties": false, "properties": band,
+                                "required": ["shape", "center", "width", "opacity", "color"]]]]
   }
 
   private var channelSchema: [String: Any] { ["type": "integer", "minimum": 0, "maximum": 3, "default": 0] }

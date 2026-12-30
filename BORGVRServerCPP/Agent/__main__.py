@@ -14,11 +14,11 @@ from .viewer import Viewer, line
 
 COMMANDS = """opendataset reset resetlighting resetclip resettf setparallelprojection setfieldofview
 showboundingbox setrotationquaternion setscale settranslation addrotationx addrotationy addrotationz
-rendermode background setbackgroundstate clip isovalueNormalized smoothstep settransferfunctioncomponent
+rendermode background setbackgroundstate clip isovalueNormalized smoothstep settransferfunctioncomponent settransferfunctionmixer
 rendersize resize waitloaded waitframes screenshot savetf zoom_to_fit focus_at rotate_around_point
 getfacts setfacts clearfacts clearallfacts exportfacts setspeech setagent setmodel setprompttimeout setfactcache clearcontext setdir log test expect
 savetestresults saveconversation prompt aprompt waitprompt"""
-VALUES = """getfacts getstate viewangle getbackground gettransferfunction prompt waitprompt
+VALUES = """getfacts getstate viewangle getbackground gettransferfunction gettransferfunctionmixer prompt waitprompt
 promptstatus promptduration promptcalls promptsteps promptused"""
 
 

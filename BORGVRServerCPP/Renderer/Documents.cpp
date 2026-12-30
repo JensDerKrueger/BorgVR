@@ -2,6 +2,8 @@
 #include "BorgVRFormatConstants.h"
 #include "GSCInterpreter.h"
 #include "TransferReader.h"
+#include "TransferMixer.h"
+#include "BorgVRContentID.h"
 
 #include <algorithm>
 #include <cstring>
@@ -265,6 +267,7 @@ static void loadState(View& v,const Volume& volume,const std::string& text) {
         });
         check(channel<count && seen.insert(channel).second && !samples.empty());
         v.tf[channel]=std::move(samples);
+        v.mixers[channel].reset();
         v.tfDescriptions[channel].clear();
       });
       functions=seen.size()==count;
@@ -334,6 +337,41 @@ static std::string transferDocument(View& v,unsigned channel) {
   return std::string("{\"version\":")+version+",\"primitives\":"+json+"}";
 }
 
+static std::string rgbaBytes(const std::vector<uint32_t>& table) {
+  Output bytes{};
+  for (auto sample:table) bytes.integer(sample);
+  return std::move(bytes.bytes);
+}
+
+static std::string rgbaID(const std::vector<uint32_t>& table) {
+  auto bytes=rgbaBytes(table);
+  return md5Hex(reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size());
+}
+
+// Sidecars are optional. A stale recipe must never override the flat .tf1d.
+static std::shared_ptr<const TransferMix> readMixer(const fs::path& path,const std::vector<uint32_t>& samples) {
+  try {
+    if (fs::is_symlink(path) || !fs::is_regular_file(path)) return {};
+    auto mix=std::make_shared<TransferMix>();
+    Reader in(read(path,4194304));
+    std::string id,original;
+    bool version=false,include=false;
+    in.fields([&](const std::string& field){
+      if (field=="version") version=in.number(1,1)==1;
+      else if (field=="rgbaID") id=in.word();
+      else if (field=="originalRGBA") original=decode64(in.word());
+      else if (field=="includeOriginal") { mix->includeOriginal=in.boolean(); include=true; }
+      else if (field=="bands") mix->readBands(in,true);
+      else check(false);
+    });
+    in.finish();
+    check(version && include && !mix->bands.empty() && original.size()==4*samples.size() && id==rgbaID(samples));
+    Input data{original};
+    for (size_t i=0;i<samples.size();++i) mix->original.push_back(data.integer());
+    return mix;
+  } catch (const std::exception&) { return {}; }
+}
+
 static void transfer(View& v,const Volume& volume,const Args& args,bool save) {
   check(args.size()==1 || args.size()==2);
   unsigned c=0;
@@ -350,6 +388,8 @@ static void transfer(View& v,const Volume& volume,const Args& args,bool save) {
     return;
   }
   auto path=file(name,".tf1d");
+  auto sidecar=path;
+  sidecar+=".mixer.json";
   if (save) {
     Output out{"BTF1"};
     const auto& desc=v.tfDescriptions[c];
@@ -361,7 +401,14 @@ static void transfer(View& v,const Volume& volume,const Args& args,bool save) {
     out.integer(uint32_t(samples.size()));
     out.bytes+=desc;
     for (auto sample:samples) out.integer(sample);
+    check(!fs::is_symlink(sidecar));
     write(path,out.bytes);
+    if (const auto& mix=v.mixers[c]) {
+      auto json=mix->settings(true);
+      json.pop_back();
+      json+=",\"version\":1,\"rgbaID\":\""+rgbaID(samples)+"\",\"originalRGBA\":\""+base64(rgbaBytes(mix->original))+"\"}";
+      write(sidecar,json);
+    } else if (fs::is_regular_file(sidecar)) fs::remove(sidecar);
   } else {
     auto bytes=read(path,16+65536*5);
     Input in{bytes};
@@ -378,6 +425,7 @@ static void transfer(View& v,const Volume& volume,const Args& args,bool save) {
     for (auto& sample:samples) sample=in.integer();
     in.finish();
     v.tf[c]=std::move(samples);
+    v.mixers[c]=readMixer(sidecar,v.tf[c]);
     v.tfDescriptions[c]=std::move(desc);
   }
 }
@@ -644,11 +692,11 @@ void SceneSession::registerDocuments(GSCInterpreter& gsc,View& v,std::ostream& l
     return unsigned(a[0][0]-'0');
   };
   gsc.value("gettransferfunction",[&v,channel](const Args& a) {
-    check(a.size()==1);
-    auto& data=v.tf[channel(a)];
-    Output bytes{};
-    for (auto sample:data.empty()?defaultTransfer(false):data) bytes.integer(sample);
-    return base64(bytes.bytes);
+    check(a.size()==1 || (a.size()==2 && (a[1]=="true" || a[1]=="false" || a[1]=="0" || a[1]=="1")));
+    auto c=channel(a);
+    bool original=a.size()==2 && (a[1]=="true" || a[1]=="1");
+    const auto& data=original && v.mixers[c]?v.mixers[c]->original:v.tf[c];
+    return base64(rgbaBytes(data.empty()?defaultTransfer(false):data));
   });
   gsc.command("settransferfunction",[&v,channel](const Args& a) {
     check(a.size()==2 && a[1].size()<=349528);
@@ -659,7 +707,17 @@ void SceneSession::registerDocuments(GSCInterpreter& gsc,View& v,std::ostream& l
     std::vector<uint32_t> samples(data.size()/4);
     for (auto& sample:samples) sample=in.integer();
     v.tf[c]=std::move(samples);
+    v.mixers[c].reset();
     v.tfDescriptions[c].clear();
+  });
+  gsc.value("gettransferfunctionmixer",[&v,channel](const Args& a) {
+    check(a.size()==1);
+    auto& mix=v.mixers[channel(a)];
+    return mix?mix->settings():TransferMix{}.settings();
+  });
+  gsc.command("settransferfunctionmixer",[&v,channel](const Args& a) {
+    check(a.size()==2);
+    setMixer(v,channel(a),a[1]);
   });
   gsc.value("gettransferfunction2d",[&v,channel](const Args& a) {
     check(a.size()==1);

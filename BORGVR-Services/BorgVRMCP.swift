@@ -1,3 +1,4 @@
+import BorgVRTF1DEditor
 import BorgVRTF2D
 import Foundation
 import simd
@@ -528,6 +529,7 @@ protocol BorgVRMCPCommandService: AnyObject {
   func applicationState() -> BorgVRMCPApplicationState
   func setRenderMode(_ mode: String) throws
   var transferFunctionCount: Int { get }
+  var transferFunctions1D: [TransferFunction1D] { get }
   var transferFunctions2D: [TransferFunction2D] { get }
   func settingsStore() -> BorgVRSettingsStore
   func transferFunction(channel: Int) throws -> BorgVRMCPTransferFunction
@@ -894,6 +896,40 @@ extension BorgVRMCPCommandService {
     return .init(channel: channel, valueBins: bins, gradientBins: rows, available: counts != nil, counts: counts ?? [])
   }
 
+  private func editableTF(_ channel: Int) throws -> TransferFunction1D {
+    try validateScalarChannel(channel)
+    guard transferFunctions1D.indices.contains(channel) else { throw BorgVRMCPCommandError.rendererUnavailable }
+    return transferFunctions1D[channel]
+  }
+
+  func transferFunction(channel: Int, original: Bool) throws -> BorgVRMCPTransferFunction {
+    if original, let base = try editableTF(channel).mixerRecipe?.baseSamples {
+      return .init(channel: channel, samples: base)
+    }
+    return try transferFunction(channel: channel)
+  }
+
+  func transferFunctionMixer(channel: Int) throws -> TF1DMix.Settings {
+    try editableTF(channel).mixerRecipe?.settings ?? .empty
+  }
+
+  @discardableResult
+  func setTransferFunctionMixer(channel: Int, json: Data, source: BorgVRCommandSource = .mcp) throws -> Bool {
+    let tf = try editableTF(channel)
+    let previous = tf.mixerRecipe
+    guard json.count <= TF1DMix.maximumFileBytes,
+          let settings = try? JSONDecoder().decode(TF1DMix.Settings.self, from: json),
+          let mix = try? settings.applying(to: tf.data, previous: previous) else {
+      throw BorgVRMCPCommandError.invalidArgument("Expected up to 64 pulse, smooth or gaussian bands: center, width (>0), opacity and RGB color in 0...1.")
+    }
+    let recipe = settings.count == 0 ? nil : mix
+    guard recipe?.settings != previous?.settings else { return false }
+    guard let commandExecutor else { throw BorgVRMCPCommandError.rendererUnavailable }
+    try commandExecutor.perform(.setTransferFunction(.init(channel: channel, samples: mix.samples(),
+                                                            mixerRecipe: recipe)), source: source)
+    return true
+  }
+
   func transferFunction2D(channel: Int) throws -> TransferFunction2D {
     try validateScalarChannel(channel)
     guard transferFunctions2D.indices.contains(channel) else { throw BorgVRMCPCommandError.rendererUnavailable }
@@ -927,7 +963,18 @@ extension BorgVRMCPCommandService {
     }
     let data = try BorgVRAutomationFile.read(url, maximumBytes: TransferFunction1D.maximumFileByteCount)
     let tf = try TransferFunction1D(from: data)
-    try setTransferFunction(.init(channel: channel, samples: tf.data))
+    tf.loadMixerRecipe(beside: url)
+    let current = try editableTF(channel)
+    if let recipe = tf.mixerRecipe, let commandExecutor {
+      let base = try BorgVRMCPTransferFunction(channel: channel, samples: recipe.baseSamples)
+        .validatedSamples(count: current.data.count)
+      let mix = recipe.replacingBase(base)
+      let samples = current.data.count == tf.data.count ? tf.data : mix.samples()
+      try commandExecutor.perform(.setTransferFunction(.init(channel: channel, samples: samples,
+                                                              mixerRecipe: mix)), source: .mcp)
+    } else {
+      try setTransferFunction(.init(channel: channel, samples: tf.data))
+    }
   }
 
   @discardableResult
@@ -980,9 +1027,11 @@ extension BorgVRMCPCommandService {
     if url.pathExtension.lowercased() == "tf2d" {
       try BorgVRAutomationFile.write(transferFunction2D(channel: channel).encoded(), to: url, overwrite: overwrite)
     } else {
-      let value = try transferFunction(channel: channel)
-      let tf = try TransferFunction1D(samples: value.validatedSamples())
-      try BorgVRAutomationFile.write(tf.serialize(), to: url, overwrite: overwrite)
+      let tf = try editableTF(channel)
+      let access = url.startAccessingSecurityScopedResource()
+      defer { if access { url.stopAccessingSecurityScopedResource() } }
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try tf.save(to: url, overwrite: overwrite)
     }
   }
 

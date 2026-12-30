@@ -376,6 +376,30 @@ Older v5-only clients and servers need updating before they can open v6 files.
   Values interpolate linearly between points and hold the endpoint values outside them.
   For example, GSC `settransferfunctioncomponent 0 2 '[[0.25,0],[0.75,1]]'` creates a blue ramp
   without changing the red, green or alpha values.
+- `get_transfer_function_mixer` / `set_transfer_function_mixer` read and replace all
+  editable bands of one scalar channel (default 0). This does **not** change the render
+  mode. Choose `transfer_function` or `transfer_function_lighting` to see the result.
+  The GSC equivalents work in the desktop app and on the Vulkan server:
+
+  ```text
+  rendermode tf
+  settransferfunctionmixer 0 '{"bands":[{"shape":"smooth","center":0.25,"width":0.12,"color":[1,0.6,0.3],"opacity":0.12},{"shape":"gaussian","center":0.63,"width":0.08,"color":[0.9,0.95,1],"opacity":1}]}'
+  set mix gettransferfunctionmixer 0
+  savetf 0 "example.tf1d"
+  settransferfunctionmixer 0 '{"bands":[]}'
+  settransferfunctionmixer 0 "$mix"
+  ```
+
+  Each of up to 64 bands has a shape (`pulse`, `smooth` or `gaussian`), center,
+  width (full width at half maximum, greater than zero), RGB color, opacity
+  and optional `enabled` (default true). Numeric values are normalized to 0...1.
+  Colors are averaged by opacity; the largest opacity wins. `include_original`
+  (default false) blends in the curve preceding the **first** mix, not the last
+  result. Empty bands restore that curve. `gettransferfunction 0 true` reads it
+  as RGBA bytes in Base64. The tool equivalent uses `original: true`.
+  Preserve the .tf1d.mixer.json sidecar with the .tf1d file to reopen an editable
+  mix. The normal .tf1d file alone contains the flattened RGBA table. Editing the
+  curve directly replaces the mix.
 - `get_transfer_function_2d` / `set_transfer_function_2d` read or replace one channel's
   complete list of ellipses, rectangles and polygons in normalized (value, gradient magnitude)
   space. For example, GSC `settransferfunction2d 0 '[{"shape":"ellipse","center":[0.5,0.2]}]'`

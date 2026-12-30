@@ -820,13 +820,15 @@ final class BorgVRScriptRunner: ObservableObject {
       self?.setTransferFunction(channel: args.int(0), encodedSamples: args.string(1))
         ?? .callbackError
     }
-    registerValue("gettransferfunction", [.int]) { [weak self] args in
-      guard let self, let service = self.commandService else { return .status(.callbackError) }
-      do {
-        let value = try service.transferFunction(channel: args.int(0))
-        return .value(BorgVRTransferFunctionSnapshot(channel: value.channel,
-          samples: try value.validatedSamples()).base64EncodedSamples)
-      } catch { self.logError(error.localizedDescription); return .status(.callbackError) }
+    for signature: [ArgType] in [[.int], [.int, .bool]] {
+      registerValue("gettransferfunction", signature) { [weak self] args in
+        guard let self, let service = self.commandService else { return .status(.callbackError) }
+        do {
+          let value = try service.transferFunction(channel: args.int(0), original: signature.count == 2 && args.bool(1))
+          return .value(BorgVRTransferFunctionSnapshot(channel: value.channel,
+            samples: try value.validatedSamples()).base64EncodedSamples)
+        } catch { self.logError(error.localizedDescription); return .status(.callbackError) }
+      }
     }
     for dimension in BorgVRMCPHistogram.Dimension.allCases {
       for signature: [ArgType] in [[.int], [.int, .int]] {
@@ -838,6 +840,19 @@ final class BorgVRScriptRunner: ObservableObject {
             return .value(String(decoding: try JSONEncoder().encode(histogram), as: UTF8.self))
           } catch { self.logError(error.localizedDescription); return .status(.callbackError) }
         }
+      }
+    }
+    registerValue("gettransferfunctionmixer", [.int]) { [weak self] args in
+      guard let self, let service = self.commandService else { return .status(.callbackError) }
+      do {
+        let mix = try service.transferFunctionMixer(channel: args.int(0))
+        return .value(String(decoding: try JSONEncoder().encode(mix), as: UTF8.self))
+      } catch { self.logError(error.localizedDescription); return .status(.callbackError) }
+    }
+    register("settransferfunctionmixer", [.int, .string]) { [weak self] args in
+      guard let self else { return .callbackError }
+      return self.performAutomation { service in
+        try service.setTransferFunctionMixer(channel: args.int(0), json: Data(args.string(1).utf8), source: .gsc)
       }
     }
     registerValue("gettransferfunction2d", [.int]) { [weak self] args in

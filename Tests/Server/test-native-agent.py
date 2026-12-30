@@ -49,7 +49,9 @@ def integration(lib, session, work, dataset):
                  ("rotate_view", {"axis":[0,1,0],"degrees":90}),
                  ("rotate_view", {"axis":[0,1,0],"degrees":90}),
                  ("set_iso_value", {"value":0.5}), ("set_iso_value", {"value":0.5}),
-                 ("sweep_iso", {}), ("sweep_1d_tf", {})])
+                 ("set_transfer_function_mixer", {"bands":[dict(shape="smooth",center=.4,width=.3,
+                                                              opacity=.6,color=[1,.5,0])],"include_original":True}),
+                 ("sweep_iso", {}), ("sweep_1d_tf", {}), ("get_transfer_function_mixer", {})])
     statuses = []
     viewer = Viewer(session)
 
@@ -69,6 +71,8 @@ def integration(lib, session, work, dataset):
             assert history[-2]["tool_call_id"] == history[-3]["tool_calls"][0]["id"]
             receipt = json.loads(history[-2]["content"])
             statuses.append(receipt["execution"])
+            if receipt["operation"] == "get_transfer_function_mixer":
+                assert receipt["result"]["include_original"] and len(receipt["result"]["bands"]) == 1
             assert receipt["current_context"]["state"]["renderMode"] == "isovalue"
         name, args = next(turn, ("", {}))
         if not name:
@@ -89,6 +93,11 @@ set before gettransferfunction 0
 aprompt "Drehung"
 set answer waitprompt 120
 expect "$answer" == "Erledigt."
+set base gettransferfunction 0 true
+expect $before == $base
+set recipe gettransferfunctionmixer 0
+settransferfunctionmixer 0 "$recipe"
+settransferfunctionmixer 0 '{{"bands":[]}}'
 set after gettransferfunction 0
 expect $before == $after
 set v getstate normalizedIsoValue
@@ -96,10 +105,10 @@ expect $v == 0.5
 saveconversation "test.zip"
 """, "test")
     assert statuses == ["not_applied", "not_applied", "applied", "applied", "applied",
-                        "unchanged", "observed", "observed"], statuses
+                        "unchanged", "applied", "observed", "observed", "observed"], statuses
     assert abs(viewer.snapshot()["transform"]["rotation"][1]) > 0.99999
     with zipfile.ZipFile(work / "test.zip") as archive:
-        assert json.loads(archive.read("run/history.json"))[0]["metrics"]["calls"] == 11
+        assert json.loads(archive.read("run/history.json"))[0]["metrics"]["calls"] == 13
         assert json.loads(archive.read("run/requests/001.json"))["model"] == "test/Qwen"
 
 
@@ -172,6 +181,32 @@ def capabilities(lib, session, work):
     assert not call("list_objects")
     call("set_render_mode",mode="transfer_function_lighting")
     before = v.value("gettransferfunction",0)
+    import base64
+    bands = [dict(shape="pulse", center=.25, width=.25, opacity=.5, color=[1,0,0]),
+             dict(shape="smooth", center=.25, width=.125, opacity=1, color=[0,0,1]),
+             dict(shape="gaussian", center=.75, width=.125, opacity=.5, color=[0,1,0]),
+             dict(shape="pulse", center=.5, width=1, opacity=1, color=[1,1,1], enabled=False)]
+    call("set_transfer_function_mixer",bands=bands)
+    mixed = base64.b64decode(v.value("gettransferfunction",0))
+    assert list(mixed[4096:4100]) == [85,0,170,255] and list(mixed[12288:12292]) == [0,255,0,127]
+    recipe = call("get_transfer_function_mixer")
+    assert len(recipe["bands"]) == 4 and not recipe["bands"][-1]["enabled"]
+    call("set_transfer_function_mixer", **recipe)
+    assert base64.b64decode(v.value("gettransferfunction",0)) == mixed
+    try:
+        v.execute("settransferfunctionmixer", 0, json.dumps({"bands":[dict(bands[0],width=0)]}))
+        raise AssertionError("invalid width accepted")
+    except RuntimeError:
+        pass
+    assert call("get_transfer_function_mixer") == recipe
+    path = (work / "mixer.tf1d").as_posix()
+    v.execute("savetf",0,path)
+    v.execute("resettf")
+    assert not call("get_transfer_function_mixer")["bands"]
+    v.execute("loadtf",0,path)
+    assert call("get_transfer_function_mixer") == recipe
+    call("set_transfer_function_mixer",bands=[])
+    assert v.value("gettransferfunction",0) == before
     store.dispatch(v.snapshot(),"setfacts",["first"],work)
     assert call("remember_view",subject="test")["saved_1d_tf"]
     store = Knowledge(lib,work / "knowledge")
@@ -188,7 +223,6 @@ def capabilities(lib, session, work):
     call("set_transfer_function_component",channel=0,component=0,points=[[0,0],[1,0]])
     assert v.value("gettransferfunction",0) != before
     call("apply_saved_transfer_function",subject="test")
-    import base64
     restored = base64.b64decode(v.value("gettransferfunction",0))
     assert max(abs(x-y) for x,y in zip(base64.b64decode(before),restored)) <= 1
     call("load_visualization_state",id=saved)

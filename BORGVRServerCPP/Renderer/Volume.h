@@ -16,6 +16,8 @@ namespace server_renderer {
 using Vec3 = std::array<float, 3>;
 using Vec4 = std::array<float, 4>;
 
+struct TransferMix;
+
 struct VolumeLevel {
   uint32_t width, height, depth, first, count;
 };
@@ -153,6 +155,7 @@ struct View : Edits {
   bool bricks = false, resident = true, empty = true, missing = true;
   Lighting light;
   std::array<std::vector<uint32_t>, 4> tf, tf2d;
+  std::array<std::shared_ptr<const TransferMix>,4> mixers{};
   std::vector<Marker> markers;
   std::vector<MeshInstance> meshes;
   std::vector<Measurement> measurements;

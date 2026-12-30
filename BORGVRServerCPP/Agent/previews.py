@@ -1,5 +1,6 @@
 """GSC preview operations. Candidate generation and policy live in the app assets."""
 import base64
+import json
 import shlex
 from pathlib import Path
 
@@ -71,7 +72,8 @@ class Previews:
         if self.channel >= state["transferFunctionCount"]:
             raise ValueError("unavailable channel")
         self.before = state
-        self.tf = self.v.value("gettransferfunction", self.channel)
+        self.mix = self.v.value("gettransferfunctionmixer", self.channel)
+        self.tf = self.v.value("gettransferfunction", self.channel, True)
         self.series = self.function + ":" + str(self.channel)
         direct = int(not self.host.describe_previews)
         preamble = (f"set model 1\nset can_select_images {direct}\nset can_transfer_function 1\n"
@@ -92,6 +94,8 @@ class Previews:
 
     def restore(self):
         self.v.execute("settransferfunction", self.channel, self.tf)
+        if json.loads(self.mix)["bands"]:
+            self.v.execute("settransferfunctionmixer", self.channel, self.mix)
         self.v.execute("isovalueNormalized", self.before["normalizedIsoValue"])
         self.v.execute("rendermode", self.before["renderMode"])
         self.working = False

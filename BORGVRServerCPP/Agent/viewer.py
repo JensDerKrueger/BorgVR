@@ -135,7 +135,8 @@ class Viewer:
         tools = {f["name"]:f for f in capabilities.offers(self,state)}
         tools.update({f["name"]: f for f in TOOLS if f["name"] == "ask_user" or
                       (state["rendererReady"] and (scalar or f["name"] not in
-                ("get_transfer_function", "set_transfer_function_component", "set_iso_value", "set_render_mode")))})
+                ("get_transfer_function", "set_transfer_function_component", "get_transfer_function_mixer",
+                 "set_transfer_function_mixer", "set_iso_value", "set_render_mode")))})
         return tools
 
     def cut(self, state, side, fraction):
@@ -203,12 +204,19 @@ class Viewer:
                 self.session.execute("resetrotation\nsettranslation 0 0\nsetscale 1")
             else:
                 cmd({"clipping":"resetclip", "transfer_function":"resettf", "lighting":"resetlighting"}[scope])
-        elif name in ("set_transfer_function_component", "get_transfer_function"):
+        elif name in ("set_transfer_function_component", "get_transfer_function",
+                      "get_transfer_function_mixer", "set_transfer_function_mixer"):
             channel = args.get("channel", 0)
             if channel >= state["transferFunctionCount"]:
                 raise ValueError("unknown TF channel")
+            if name == "get_transfer_function_mixer":
+                return json.loads(self.value("gettransferfunctionmixer", channel))
+            if name == "set_transfer_function_mixer":
+                mix = {k:v for k,v in args.items() if k != "channel"}
+                cmd("settransferfunctionmixer", channel, json.dumps(mix, separators=(",", ":"), allow_nan=False))
+                return {"channel":channel, "bandCount":len(mix["bands"])}
             if name == "get_transfer_function":
-                raw = base64.b64decode(self.value("gettransferfunction", channel))
+                raw = base64.b64decode(self.value("gettransferfunction", channel, args.get("original", False)))
                 count = len(raw)//4
                 size = min(count, 192)
                 indices = [4*round(i*(count-1)/max(1,size-1)) for i in range(size)]

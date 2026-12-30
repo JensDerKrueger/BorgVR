@@ -160,11 +160,14 @@ class Host:
                         args = json.loads(arguments)
                         validate(args, tools[name]["parameters"])
                         self.remaining()
-                        affects_tf = (name in scripts or name in ("set_transfer_function_component",
+                        affects_tf = (name in scripts or name in ("set_transfer_function_component","set_transfer_function_mixer",
                                       "apply_saved_transfer_function","load_visualization_state","restore_analyzed_view")
                                       or args.get("scope") == "transfer_function")
                         channels = range(state["transferFunctionCount"]) if affects_tf else ()
-                        curves = [self.viewer.value("gettransferfunction", i) for i in channels]
+                        def curve(i):
+                            return (self.viewer.value("gettransferfunction", i),
+                                    self.viewer.value("gettransferfunctionmixer", i))
+                        curves = [curve(i) for i in channels]
                         self.metrics["steps"] += 1
                         if name == "restore_analyzed_view":
                             result = self.knowledge.restore(self.viewer,state,args["id"])
@@ -180,7 +183,7 @@ class Host:
                         self.used.append(name)
                         after = self.viewer.snapshot()
                         changes = {k:v for k,v in after.items() if v != state.get(k)}
-                        changed_tf = [i for i in channels if curves[i] != self.viewer.value("gettransferfunction", i)]
+                        changed_tf = [i for i in channels if curves[i] != curve(i)]
                         if changed_tf:
                             changes["changed_tf_channels"] = changed_tf
                         if self.viewer.revision() != revision and after["rendererReady"]:
@@ -201,7 +204,7 @@ class Host:
                         # A multi-command host operation might have partially succeeded.
                         # Never report a rejection or retry if the state no longer matches.
                         if (state != self.viewer.snapshot() or revision != self.viewer.revision()
-                                or any(before != self.viewer.value("gettransferfunction", i)
+                                or any(before != curve(i)
                                        for i, before in enumerate(curves))):
                             raise
                         receipt.update(execution="not_applied", result=str(error))

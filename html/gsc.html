@@ -104,6 +104,16 @@ screenshot "picture.png" false
 
 loadstate "picture.json"
 settransferfunction 0 $savedTF</code></pre>
+          <h3 data-de="1D-Mixer">1D mixer</h3>
+          <p data-de="Pro Kanal ersetzt ein Aufruf alle Bänder (maximal 64). Form: pulse, smooth oder gaussian. Mitte, volle Breite bei halber Höhe (größer als 0), RGB und Deckkraft liegen zwischen 0 und 1. enabled ist standardmäßig aktiv. include_original mischt die ursprüngliche Kurve hinzu. Eine leere Bandliste stellt diese Kurve wieder her.">One call replaces all bands of one channel (up to 64). Shapes: pulse, smooth or gaussian. Center, full width at half maximum (positive), RGB and opacity are normalized to 0...1. Bands are enabled by default. Set include_original to mix in the original curve; an empty list restores it.</p>
+          <pre><code>rendermode tf
+settransferfunctionmixer 0 '{"include_original":false,"bands":[{"shape":"smooth","center":0.25,"width":0.1,"color":[1,0,0],"opacity":0.3},{"shape":"gaussian","center":0.6,"width":0.08,"color":[0,1,1],"opacity":1}]}'
+set mix gettransferfunctionmixer 0
+set base gettransferfunction 0 true
+savetf 0 "mixed.tf1d"
+settransferfunctionmixer 0 '{"bands":[]}'
+settransferfunctionmixer 0 "$mix"</code></pre>
+          <p data-de="Für bearbeitbare Bänder beide Dateien aufbewahren: mixed.tf1d und mixed.tf1d.mixer.json.">Keep both mixed.tf1d and mixed.tf1d.mixer.json to reopen editable bands.</p>
         </section>
 
         <section id="window-control">
