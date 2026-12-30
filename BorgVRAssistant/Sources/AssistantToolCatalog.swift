@@ -40,19 +40,6 @@ struct AssistantToolCatalog {
     // Only the experimental short view uses the target-first labels.
     var choice: Definition { ["name": id, "description": spec.summary] }
 
-    func bound(selection: AssistantSelection?, sphere: VoiceAgentAnnotationPolicy.SphereEdit?, visual: Bool) -> Self {
-      var result = self
-      if let sphere, id == VoiceAgentAnnotationPolicy.SphereEdit.operation {
-        result.model = sphere.definition(model, visual: visual)
-        if visual { result.bindings["position"] = "current.pick" }
-      }
-      if let selection {
-        result.model = selection.definition(result.model)
-        let field = id == selection.read ? selection.key + "s" : selection.key
-        result.bindings[field] = "\(selection.read).\(selection.list).\(selection.key)"
-      }
-      return result
-    }
   }
 
   private(set) var offers: [Offer] = []
@@ -100,60 +87,6 @@ struct AssistantToolCatalog {
   }
 
   // Preview IDs, recipes and recognition results are supplied by their owning providers.
-  // Never query them a second time: they are bound to this attempt and may have side effects.
-  mutating func extend(workflows: [AssistantKnowledge.Workflow], mode: VoiceAgentFeatures.Mode?,
-                       images: Bool, runtime: [Definition], hasUnseenPreviews: Bool) {
-    let executable = Set(native.compactMap { $0["name"] as? String })
-    for workflow in workflows {
-      let id = workflow.id
-      if let modes = workflow.modes, !modes.contains(mode?.rawValue ?? "") {
-        excluded[id] = "render mode"
-        continue
-      }
-      if workflow.usesImages && !images { excluded[id] = "image role"; continue }
-      let missing = Set(workflow.steps.flatMap(\.requiredTools)).subtracting(executable)
-      if !missing.isEmpty { excluded[id] = missing.sorted().joined(separator: ","); continue }
-      let candidates = workflow.usesPreviews
-      let spec = AssistantToolSpec(workflow.offer?["target"] ?? "view", workflow.offer?["choice"] ?? workflow.description,
-                                   .workflow, candidates ? [.temporary, .propose] : [.read],
-                                   candidates ? .candidates : .report, workflow.usesImages ? [.images] : [])
-      append(id, spec, workflow.definition)
-    }
-    for definition in runtime {
-      guard let id = definition["name"] as? String else { issues.append("unnamed runtime"); continue }
-      guard let spec = AssistantToolSpec.registered[id], spec.surface == .runtime else {
-        issues.append("unclassified runtime:\(id)")
-        continue
-      }
-      switch spec.binding {
-      case .unseenPreviews where !hasUnseenPreviews:
-        excluded[id] = "no unseen previews"
-        continue
-      case let .choice(field, source):
-        let schema = definition["inputSchema"] as? Definition
-        let properties = schema?["properties"] as? [String: Definition]
-        guard let choices = properties?[field]?["enum"] as? [String] else {
-          issues.append("missing choices:\(id)")
-          continue
-        }
-        guard !choices.isEmpty else { excluded[id] = "empty \(source)"; continue }
-      default: break
-      }
-      append(id, spec, definition)
-    }
-  }
-
-  // Use the existing route as a scope, not the already-filtered model catalog.
-  func scoped(route: Set<String>?, selection: AssistantSelection?, sphere: VoiceAgentAnnotationPolicy.SphereEdit,
-              visual: Bool, pixelFrame: Bool, automatic: Bool) -> [Offer] {
-    offers.compactMap { offer in
-      if offer.id != selection?.read {
-        if selection?.isEmpty == true || route?.contains(offer.id) == false { return nil }
-      }
-      if !automatic && !pixelFrame, case .pixelFrame = offer.spec.binding { return nil }
-      return offer.bound(selection: selection, sphere: sphere, visual: visual)
-    }
-  }
 }
 
 /// One compact, argument-free diagnostic per request. Never retain prompts, IDs of

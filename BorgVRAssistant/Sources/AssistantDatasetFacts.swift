@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import Foundation
+internal import BVRNative
 
 enum AssistantFactMode: String, CaseIterable {
   case off, readonly, on
@@ -14,6 +15,16 @@ struct AssistantFactScope: Codable, Hashable {
 enum AssistantFact {
   static let stateFields: Set<String> = ["renderMode", "transform", "clipMinimum", "clipMaximum",
     "normalizedIsoValue", "lighting", "transferFunction"]
+  static let saveView = "remember_view"
+
+  static func tool(save: Bool, subjects: [String] = []) -> [String: Any] {
+    var subject: [String: Any] = ["type": "string", "maxLength": 120]
+    if !save { subject["enum"] = subjects; subject["maxLength"] = nil }
+    return ["name": save ? saveView : applyTF, "description": String(cString: bvr_knowledge_tool(save ? 1 : 0)),
+            "inputSchema": ["type": "object", "required": ["subject"], "additionalProperties": false,
+                            "properties": ["subject": subject]]]
+  }
+
   static let applyTF = "apply_saved_transfer_function"
 
   struct Finding {
@@ -74,26 +85,10 @@ enum AssistantFact {
     init?(_ rows: [[Int]]) {
       guard (2...65536).contains(rows.count),
             rows.allSatisfy({ $0.count == 4 && $0.allSatisfy { (0...255).contains($0) } }) else { return nil }
-      var indices = [0, rows.count - 1]
-      var spans = [(0, rows.count - 1)]
-      while let (a, b) = spans.popLast() {
-        var worst = 1.0
-        var next: Int?
-        for i in (a + 1)..<b {
-          let t = Double(i - a) / Double(b - a)
-          for c in 0..<4 {
-            let estimate = Double(rows[a][c]) * (1 - t) + Double(rows[b][c]) * t
-            let error = abs(Double(rows[i][c]) - estimate)
-            if error > worst { worst = error; next = i }
-          }
-        }
-        if let next {
-          guard indices.count < 128 else { return nil }
-          indices.append(next)
-          spans += [(a, next), (next, b)]
-        }
-      }
-      stops = indices.sorted().map { Stop(x: Double($0) / Double(rows.count - 1), rgba: rows[$0]) }
+      var indices = [UInt32](repeating: 0, count: 128)
+      let count = bvr_curve(rows.joined().map { UInt8($0) }, rows.count, &indices)
+      guard count > 0 else { return nil }
+      stops = indices.prefix(count).map { Stop(x: Double($0) / Double(rows.count - 1), rgba: rows[Int($0)]) }
     }
 
     func samples(count: Int) throws -> [[Int]] {

@@ -469,7 +469,6 @@ private struct VoiceModelPickers: View {
 
   var body: some View {
     Picker(voiceAgentText("Agent mode"), selection: $selection.engine) {
-      Text(voiceAgentText("Decision graph")).tag(VoiceAgentSettings.Engine.graph)
       Text(voiceAgentText("Baseline")).tag(VoiceAgentSettings.Engine.baseline)
       Text(voiceAgentText("Native function calling")).tag(VoiceAgentSettings.Engine.native)
       Text(voiceAgentText("Native with guided tools")).tag(VoiceAgentSettings.Engine.guided)
@@ -480,11 +479,9 @@ private struct VoiceModelPickers: View {
     Picker(voiceAgentText("General model"), selection: $selection.general) {
       profileOptions
     }
-    if selection.engine != .graph {
-      if profiles.first(where: { $0.id == selection.general })?.sharesImages != true {
-        Text(voiceAgentText("Image sharing is disabled for the general model."))
-          .font(.callout).foregroundStyle(.secondary)
-      }
+    if profiles.first(where: { $0.id == selection.general })?.sharesImages != true {
+      Text(voiceAgentText("Image sharing is disabled for the general model."))
+        .font(.callout).foregroundStyle(.secondary)
     }
     if selection.engine.usesSpecialists { specialists }
   }

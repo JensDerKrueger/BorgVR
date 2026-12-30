@@ -1,18 +1,16 @@
 # Agent comparisons
 
 Choose **AI Assistant → Model assignments → Agent mode** in settings (or the chat
-model dialog). Run the same files once with **Decision graph** and
-with **Baseline** and with **Native function calling** (default), in separate batches.
+model dialog). Run the same files with **Baseline** and **Native function calling**
+(default) in separate batches.
 The native variant uses the same baseline loop with API tools and linked
 tool results. It requires a model endpoint with automatic tool calling.
 Native runs now include available GSC functions (including sweeps); record
 the tool catalog when comparing against older runs without these functions.
 Keep the general model, viewport,
 feature flags, dataset copies and time limits constant. Enable image sharing
-on the **general** profile for visual baseline runs. For a single-model graph
-control, assign both specialist roles to the general profile. The baseline
-does not use specialist profiles, dataset knowledge, expert scripts or a
-separate verifier. Compare these as systems, not as an isolated graph effect.
+on the **general** profile for visual baseline runs. Use `setfactcache off` for
+a cold comparison without persistent knowledge.
 
 For a single-model comparison, run `setagent guided` (native with inline
 tool guidance, GSC workflows and local command-effect measurements; no
@@ -24,7 +22,7 @@ runs. Only the general model reviews; enable its image sharing for that comparis
 
 The desktop runner snapshots the selection per file. Optional `setagent baseline`, `setagent native`,
 `setagent guided`, `setagent assisted`, `setagent planned` (assistance plus one advisory plan per request),
-`setagent verified` or `setagent graph` overrides it for that script only. A change starts fresh
+or `setagent verified` overrides it for that script only. A change starts fresh
 conversation context. `set mode agentmode` reads the current selection.
 The CSV agent column and ZIP agent_mode entry identify the actual mode.
 Each run can send images to the configured endpoint and leaves the view changed.
@@ -37,7 +35,7 @@ background changes; check the exported model state as well.
 Compare two run directories without modifying the inputs:
 
 ```
-python3 Tests/AgentScripts/review.py /path/to/graph --compare /path/to/baseline --output /tmp/comparison.html
+python3 Tests/AgentScripts/review.py /path/to/native --compare /path/to/baseline --output /tmp/comparison.html
 ```
 
 The report pairs scripts and test names using the current script sources.
@@ -95,7 +93,7 @@ do not dominate. Keep at least one volume per domain out of prompt tuning.
 ## Original Visible Human scripts
 
 These are retained unchanged for historic comparison. The section prompts
-explicitly request a sweep, which is not a native baseline tool. Score these
+explicitly request a sweep, which requires scripted function support. Score these
 separately. The sequence's TF-change check for teeth can fail even when the
 teeth are clearly visible in the bone view. Accept either visual solution.
 

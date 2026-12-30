@@ -10,6 +10,7 @@
 #   make ASAN=1                  -> build with sanitizers
 #   make UNIVERSAL=1             -> macOS only: universal binary (arm64 + x86_64)
 #   make SERVER_RENDERER=1       -> local GSC shell and headless Vulkan
+#   make SERVER_AGENT=1          -> also build the optional agent host library
 #   make SERVER_RENDERER=1 MOLTENVK_ROOT=/opt/homebrew/opt/molten-vk  -> macOS GPU
 
 UNAME_S := $(shell uname -s)
@@ -34,6 +35,9 @@ WEB_ASSETS := $(shell find $(WEB_DIR) -type f ! -name '.*' 2>/dev/null)
 SRCS := $(filter-out $(GENERATED_WEB_SRC),$(wildcard $(SRC_DIR)/*.cpp)) $(GENERATED_WEB_SRC)
 OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/obj/%.o,$(SRCS))
 SERVER_RENDERER ?= 0
+SERVER_AGENT ?= 0
+NATIVE_DIR := ../BorgVRAssistant/Sources/Native
+AGENT_LIB := $(BUILD_DIR)/libborgvr_agent.$(if $(filter Darwin,$(UNAME_S)),dylib,so)
 
 CONFIG    ?= release
 ASAN      ?= 0
@@ -92,6 +96,17 @@ endif
 .PHONY: all clean run test test-renderer print-vars FORCE
 
 all: $(BUILD_DIR)/$(TARGET)
+ifeq ($(SERVER_AGENT),1)
+all: agent
+endif
+
+# Optional host library. No dependency on Swift or Vulkan, no agent in the TCP server.
+.PHONY: agent
+agent: $(AGENT_LIB)
+
+$(AGENT_LIB): $(NATIVE_DIR)/BVRNative.cpp $(NATIVE_DIR)/BVRNative.h Agent/ScriptBridge.cpp Renderer/GSCInterpreter.cpp Renderer/GSCInterpreter.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(filter-out -MMD -MP,$(CXXFLAGS)) -fPIC -shared -I$(NATIVE_DIR) -IRenderer $(filter %.cpp,$^) -o $@
 
 $(WEB_EMBED_TOOL): $(WEB_EMBED_TOOL_SRC) $(SRC_DIR)/LZ4.cpp $(INC_DIR)/LZ4.h
 	@mkdir -p $(dir $@)

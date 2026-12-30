@@ -78,7 +78,7 @@ def report(folder, output, compare=None):
                 status = row.get("status") or "kein Ergebnis"
                 duration = float(row.get("seconds") or 0)
                 count = int(row.get("calls") or 0)
-                mode = row.get("agent") or ("graph (Altformat)" if row else "unbekannt")
+                mode = row.get("agent") or ("Altformat" if row else "unbekannt")
                 if row:
                     stats["modes"].add(mode)
                 stats["calls"] += count

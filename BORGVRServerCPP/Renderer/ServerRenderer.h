@@ -14,6 +14,8 @@ bool vulkanBuiltIn() noexcept;
 // Local scripts only. Throws with file and line information on failure.
 using AssetLookup = std::function<std::filesystem::path(const std::string&)>;
 using DatasetLookup = AssetLookup;
+using DatasetVisitor = std::function<void(const std::string&, const std::string&)>;
+using DatasetCatalog = std::function<void(const DatasetVisitor&)>;
 using Analysis = std::function<std::string(const std::string& dataset, const std::string& prompt,
                                            const std::string& png, const std::string& visualization)>;
 std::string stdioAnalysis(const std::string&, const std::string&, const std::string&, const std::string&);
@@ -33,7 +35,7 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-void runStdioSession(const DatasetLookup& lookup, const AssetLookup& meshLookup);
+void runStdioSession(const DatasetLookup& lookup, const AssetLookup& meshLookup, const DatasetCatalog& catalog = {});
 void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetLookup& lookup = {},
             const AssetLookup& meshLookup = {}, const Analysis& analysis = {});
 

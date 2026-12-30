@@ -2180,6 +2180,7 @@
 				SDKROOT = auto;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator xros xrsimulator";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/BorgVRAssistant/Sources/Native";
 				SWIFT_VERSION = 5.0;
 				XROS_DEPLOYMENT_TARGET = 26.0;
 			};
@@ -2196,6 +2197,7 @@
 				SDKROOT = auto;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator xros xrsimulator";
+				SWIFT_INCLUDE_PATHS = "$(inherited) $(SRCROOT)/BorgVRAssistant/Sources/Native";
 				SWIFT_VERSION = 5.0;
 				XROS_DEPLOYMENT_TARGET = 26.0;
 			};

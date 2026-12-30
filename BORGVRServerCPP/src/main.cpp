@@ -876,7 +876,9 @@ int main(int argc, char** argv) {
       };
       auto dataset=[&](const std::string& id){return lookup(datasets,id);};
       auto mesh=[&](const std::string& id){return lookup(meshes,id);};
-      if (configuration.scriptSession) server_renderer::runStdioSession(dataset,mesh);
+      if (configuration.scriptSession) server_renderer::runStdioSession(dataset,mesh,[&](const auto& visit) {
+        for (const auto& entry:datasets) visit(entry.id,entry.datasetDescription);
+      });
       else server_renderer::runGSC(std::filesystem::u8path(configuration.script),
         configuration.scriptAgent?std::cerr:std::cout, dataset, mesh,
         configuration.scriptAgent?server_renderer::stdioAnalysis:server_renderer::Analysis{});

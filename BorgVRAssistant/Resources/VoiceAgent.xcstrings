@@ -537,14 +537,6 @@
         "es": { "stringUnit": { "state": "translated", "value": "Modo del agente" } }
       }
     },
-    "Decision graph": {
-      "extractionState": "manual",
-      "localizations": {
-        "de": { "stringUnit": { "state": "translated", "value": "Entscheidungsgraph" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Graphe de décision" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Grafo de decisión" } }
-      }
-    },
     "Baseline": {
       "extractionState": "manual",
       "localizations": {

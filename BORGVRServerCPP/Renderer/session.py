@@ -49,6 +49,13 @@ class RendererSession:
         """Run a local script. Relative paths refer to the session directory."""
         return self._request(b"FILE " + base64.b64encode(str(path).encode()), on_prompt)
 
+    def catalog(self):
+        """Only public identifiers and descriptions, never filesystem paths."""
+        def decode(value):
+            return base64.b64decode(value, validate=True).decode("utf-8")
+        return {decode(key): decode(text) for key, text in
+                (row.split(":", 1) for row in self._request(b"CATALOG", None).splitlines())}
+
     def reset(self, *, keep_device=False):
         """Drop all state, optionally keeping the selected Vulkan device warm."""
         self._request(b"CLEAR" if keep_device else b"RESET", None)

@@ -5,7 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <ostream>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 
 namespace server_renderer {
@@ -77,6 +78,67 @@ void rotate(Vec4& q,unsigned axis,float degrees) {
   q[3]=co*old[3]-s*old[axis];
   float len=std::sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);
   for (auto& k:q) k/=len;
+}
+std::string jsonString(const std::string& value) {
+  std::ostringstream stream;
+  stream << '"';
+  for (unsigned char c : value) {
+    if (c < 32) stream << "\\u00" << std::hex << std::setw(2) << std::setfill('0') << unsigned(c);
+    else {
+      if (c == '"' || c == '\\') stream << '\\';
+      stream << char(c);
+    }
+  }
+  return stream.str() + '"';
+}
+
+template<class T> void vectorJSON(std::ostream& out, const T& v) {
+  out << '[';
+  for (size_t i=0; i<v.size(); ++i) out << (i?",":"") << v[i];
+  out << ']';
+}
+
+std::string annotations(const View& v) {
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(9) << "{\"objects\":[";
+  bool first=true;
+  auto item=[&](const auto& entry, const std::string& kind) {
+    if (!first) out << ',';
+    first=false;
+    out << "{\"id\":" << jsonString(entry.id) << ",\"name\":" << jsonString(entry.name)
+        << ",\"kind\":" << jsonString(kind);
+  };
+  for (const auto& m : v.markers) {
+    item(m,m.stroke?"stroke":"sphere");
+    out << ",\"color\":";
+    vectorJSON(out,m.color);
+    if (m.origin) { out << ",\"direction_origin\":"; vectorJSON(out,*m.origin); }
+    out << ",\"points\":[";
+    for (size_t i=0;i<m.points.size();++i) {
+      auto& p=m.points[i];
+      out << (i?",":"") << "{\"position\":[" << p[0] << ',' << p[1] << ',' << p[2]
+          << "],\"radius\":" << p[3] << '}';
+    }
+    out << "]}";
+  }
+  for (const auto& mesh:v.meshes) {
+    item(mesh,"mesh");
+    out << ",\"visible\":" << (mesh.visible?"true":"false") << '}';
+  }
+  out << "],\"measurements\":[";
+  first=true;
+  for (const auto& m:v.measurements) {
+    item(m,m.kind);
+    out << ",\"points\":[";
+    for (size_t i=0;i<m.points.size();++i) {
+      out << (i?",":"") << "{\"id\":" << jsonString(m.pointIDs.at(i)) << ",\"position\":";
+      vectorJSON(out,m.points[i]);
+      out << '}';
+    }
+    out << "]}";
+  }
+  return out.str()+"]}";
 }
 } // namespace
 
@@ -362,6 +424,22 @@ void SceneSession::registerCommands(GSCInterpreter& gsc,View& v,std::ostream& lo
       active=name;
       static_cast<Edits&>(v)=states.at(name);
     });
+  gsc.value("getannotations",[&v,open](const Args& a) {
+    open(); require(a.empty()); return annotations(v);
+  });
+  gsc.value("geteditstate",[this,&v,open](const Args& a) {
+    open(); require(a.empty());
+    std::ostringstream out;
+    out << "{\"active\":" << jsonString(active.empty()?"original":active)
+        << ",\"brushMask\":" << mask << ",\"samples\":" << v.edits.size()
+        << ",\"modified\":" << (v.unmodified()?"false":"true") << ",\"states\":[";
+    bool first=true;
+    for (const auto& entry:states) {
+      out << (first?"":",") << jsonString(entry.first);
+      first=false;
+    }
+    return out.str()+"]}";
+  });
   gsc.command("logeditstates",[this,&log](const Args& a){
     require(a.empty());
     for (auto& entry:states) log<<(active==entry.first?"* ":"  ")<<entry.first<<'\n';

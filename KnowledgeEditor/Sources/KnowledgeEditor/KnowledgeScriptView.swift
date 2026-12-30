@@ -11,7 +11,7 @@ struct KnowledgeScriptView: View {
   @State private var confirmingDelete = false
 
   private var addButton: some View {
-    IdentifierButton(title: "New script", icon: "plus", iconOnly: true) { name, _ in
+    IdentifierButton(title: "New script", icon: "plus", iconOnly: true) { name in
       try create(name, source: "")
     }
   }
@@ -36,10 +36,10 @@ struct KnowledgeScriptView: View {
           Spacer(minLength: 0)
           addButton
           IdentifierButton(title: "Duplicate script", icon: "plus.square.on.square",
-                           initial: String(script.name.dropLast(4)) + "-copy.gsc", iconOnly: true) { name, _ in
+                           initial: String(script.name.dropLast(4)) + "-copy.gsc", iconOnly: true) { name in
             try create(name, source: script.text)
           }
-          if script.original == nil && references(script).isEmpty {
+          if script.original == nil {
             Button { confirmingDelete = true } label: { Image(systemName: "trash") }
               .help(ke("Delete"))
               .accessibilityLabel(ke("Delete"))
@@ -59,12 +59,6 @@ struct KnowledgeScriptView: View {
         }
         .font(.callout)
         .padding(.horizontal, 12).padding(.vertical, 8)
-        if !references(script).isEmpty {
-          Text(verbatim: references(script).joined(separator: ", "))
-            .font(.caption.monospaced()).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.bottom, 6)
-        }
         Divider()
         if editing {
           TextEditor(text: Binding(get: { script.text }, set: { update(script, source: $0) }))
@@ -105,9 +99,6 @@ struct KnowledgeScriptView: View {
     }
   }
 
-  private func references(_ script: KnowledgeScript) -> [String] {
-    session.document?.scriptReferences.filter { $0.value == script.name }.keys.sorted() ?? []
-  }
 
   private func create(_ name: String, source: String) throws {
     try session.edit { selected = try $0.addScript(name, source: source) }

@@ -1,9 +1,11 @@
 """Opt-in, local batch analysis for the BorgVR Vulkan renderer. Standard library only."""
 import argparse
+import ipaddress
 import json
 import os
 from pathlib import Path
 import ssl
+import subprocess
 import tempfile
 import time
 import urllib.parse
@@ -21,7 +23,23 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # never forward images or credentials to a different URL
 
 
-def client(args):
+def transport(args):
+    container = getattr(args, "local_container", None)
+    if container:
+        if not container.isascii() or not container.replace("-", "").replace("_", "").isalnum() or container.startswith("-"):
+            raise ValueError("invalid local model container name")
+        # No proxy, redirects or user-supplied plaintext destination for this path.
+        def base():
+            networks = json.loads(subprocess.check_output(
+                ["docker", "--host", "unix:///var/run/docker.sock", "inspect", "--type", "container",
+                 "--format", "{{json .NetworkSettings.Networks}}", container], timeout=5))
+            network, = networks.values()
+            address = ipaddress.IPv4Address(network["IPAddress"])
+            if not address.is_private or address.is_link_local or address.is_unspecified:
+                raise ValueError("expected private Docker bridge address")
+            return f"http://{address}:8000/v1"
+        return sender(args, base, urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()))
+
     url = urllib.parse.urlsplit(args.endpoint)
     if not url.hostname or url.username or url.password or url.query or url.fragment:
         raise ValueError("expected an API base URL without credentials or query")
@@ -29,19 +47,30 @@ def client(args):
         raise ValueError("use HTTPS or a literal loopback HTTP address")
     context = ssl.create_default_context(cafile=args.ca)
     opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), NoRedirect())
+    return sender(args, lambda: args.endpoint.rstrip("/"), opener)
+
+
+def sender(args, base, opener):
     headers = {"Content-Type": "application/json"}
     if args.token_file:
         headers["Authorization"] = "Bearer " + args.token_file.read_text().strip()
+
+    def send(data, timeout):
+        request = urllib.request.Request(base() + "/chat/completions", data, headers)
+        with opener.open(request, timeout=timeout) as response:
+            return json.loads(response.read(2**20))
+    return send
+
+
+def client(args):
+    send = transport(args)
 
     def ask(question, png):
         body = {"model": args.model, "temperature": 0, "max_tokens": 512,
                 "messages": [{"role": "user", "content": [
                     {"type": "text", "text": question},
                     {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}}]}]}
-        request = urllib.request.Request(args.endpoint.rstrip("/") + "/chat/completions",
-                                         json.dumps(body).encode(), headers)
-        with opener.open(request, timeout=args.timeout) as response:
-            choice = json.loads(response.read(2**20))["choices"][0]
+        choice = send(json.dumps(body).encode(), args.timeout)["choices"][0]
         text = choice["message"]["content"]
         if choice.get("finish_reason") != "stop" or not isinstance(text, str) or not text.strip():
             raise RuntimeError("model did not return a complete description")

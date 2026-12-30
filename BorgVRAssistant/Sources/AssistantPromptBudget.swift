@@ -11,25 +11,7 @@ struct AssistantPromptBudget {
     reserve = window.map { min(requested, max(1, $0 / 4)) } ?? requested
   }
 
-  static func estimate(_ text: String) -> Int {
-    var units = 0, letters = 0, digits = 0
-    for byte in text.utf8 {
-      if (65...90).contains(byte) || (97...122).contains(byte) {
-        if letters % 5 == 0 { units += 4 }
-        letters += 1
-        digits = 0
-      } else if (48...57).contains(byte) {
-        if digits % 3 == 0 { units += 4 }
-        digits += 1
-        letters = 0
-      } else {
-        units += byte == 32 ? 1 : 3
-        letters = 0
-        digits = 0
-      }
-    }
-    return (units + 3) / 4
-  }
+  static func estimate(_ text: String) -> Int { NativeSession.estimate(text) }
 
   private static func imageCost(_ png: Data) -> Int {
     guard png.count >= 24 else { return 1024 }
@@ -52,7 +34,7 @@ struct AssistantPromptBudget {
     // Only navigation and execution have optional context. In a dedicated model
     // call the same field can be the entire input (e.g. selecting from knowledge).
     if cost > target, var context = input.conversation?.budgetFields ?? (try? VoiceAgentPolicy.decode(input.context)),
-       context["events"] != nil || original.optionCount > 0 {
+       context["events"] != nil {
       var events = input.conversation?.events ?? (context["events"] as? [[String: Any]])?.map {
         AssistantModelConversation.Event(call: nil, fields: $0)
       } ?? []
@@ -82,7 +64,7 @@ struct AssistantPromptBudget {
           try refresh()
         }
       }
-      for key in ["earlier_trials", "dataset_knowledge", "conversation_state"] where cost > target && context[key] != nil {
+      for key in ["dataset_knowledge"] where cost > target && context[key] != nil {
         context.removeValue(forKey: key)
         context[key + "_omitted"] = true
         input.conversation?.snapshot.removeValue(forKey: key)
@@ -95,7 +77,7 @@ struct AssistantPromptBudget {
          let tool = input.catalog.first(where: { $0["name"] as? String == name }),
          let schema = tool["inputSchema"] as? [String: Any], let properties = schema["properties"] as? [String: Any],
          properties["offset"] != nil, var result = last["result"] as? [String: Any],
-         let field = input.selection?.read == name ? input.selection?.list : VoiceAgentPolicy.pageField(for: name),
+         let field = VoiceAgentPolicy.pageField(for: name),
          var rows = result[field] as? [Any] {
         let offset = (last["arguments"] as? [String: Any])?["offset"] as? Int ?? 0
         while cost > target && rows.count > 1 {
@@ -111,7 +93,6 @@ struct AssistantPromptBudget {
         }
       }
       input.conversation?.events = events
-      if context["events"] != nil { input.selection?.restrict(to: events.map(\.fields)) }
     }
     // An estimate is useful for dropping optional input, not for refusing a
     // request or starving its reply. Only downsize after a real rejection.

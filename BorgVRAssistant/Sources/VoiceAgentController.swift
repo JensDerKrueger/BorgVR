@@ -39,7 +39,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   let settings: VoiceAgentSettings
   let datasetFacts: AssistantDatasetFacts
   private var engine: VoiceAgentSettings.Engine { activeScript?.engine ?? settings.engine }
-  var factMode: AssistantFactMode { engine == .graph ? (activeScript?.factMode ?? settings.factMode) : .off }
+  var factMode: AssistantFactMode { activeScript?.factMode ?? settings.factMode }
   @Published var investigationDraft: String?
   func captureVolume() throws -> VoiceVolumeCapture {
     guard let bridge, bridge.rendererReady else { throw VoiceAgentError.contextChanged }
@@ -70,7 +70,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   @Published private(set) var model = ""
   @Published private(set) var messages: [VoiceAgentMessage] = []
   @Published private(set) var stepText: String?
-  @Published private(set) var knowledgeActivity: (package: Data, opening: UUID?, state: AssistantKnowledgeActivity)?
+  @Published private(set) var runningScript: String?
   @Published private(set) var knowledgeRunState: KnowledgeRunState = .idle
   @Published private(set) var knowledgeWorkspace = KnowledgeWorkspace()
   struct KnowledgeWorkspace: Equatable {
@@ -375,12 +375,11 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     settingsIdentity = settings.identity
     let mode = engine
     let previous = conversation.continuation.flatMap { $0.core.engine == mode ? $0 : nil }
-    let responseLength = settings.responseLength
     conversation.continuation = nil
     append(prompt, user: true)
     busy = true
     stepText = nil
-    knowledgeActivity = nil
+    runningScript = nil
     knowledgeRunState = .running
     revisionEvents.removeAll(keepingCapacity: true)
     communication.begin(id: id, prompt: prompt)
@@ -434,12 +433,16 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           }
           assistant = BorgVRAssistantCore(workspace: self, model: client, knowledge: knowledge,
             imagesAllowed: self.sharesImages(.imageRecognition),
-            conversationState: mode == .guided ? nil : self.conversation.history.assistantState, imageModel: clientFor(.imageRecognition),
+            imageModel: clientFor(.imageRecognition),
             orientationModel: clientFor(.orientation), orientationImagesAllowed: self.sharesImages(.orientation),
             engine: mode, generalImagesAllowed: (script?.profile(nil) ?? self.settings.selectedProfile)?.sharesImages == true)
         }
         core = assistant
         self.knowledgeEditorSession.executingLine(nil)
+        assistant.onScript = { [weak self] name in
+          guard let self, self.generation == id else { return }
+          self.runningScript = name
+        }
         assistant.onScriptLine = { [weak self] line in
           guard let self, self.generation == id else { return }
           self.knowledgeEditorSession.executingLine(line)
@@ -456,22 +459,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         }
         let result = try await VoiceAgentError.$contextDiagnostic.withValue(report) {
           try await assistant.run(prompt, answering: previous?.question,
-            timeLimit: .seconds(self.settings.workMinutes * 60), previousLanguage: self.conversation.history.replyLanguage,
-            responseLength: responseLength,
-            onConversationStateChange: { state in
-              guard self.generation == id, !Task.isCancelled, self.conversation.history.assistantState != state else { return }
-              self.conversation.history.assistantState = state
-              if script == nil { self.conversationDirty = true }
-            }, onKnowledgeActivity: { state in
-              guard self.generation == id, !Task.isCancelled else { return }
-              self.knowledgeActivity = (package, self.evidenceVersion.opening, state)
-              switch state.phase {
-              case .executing where state.progress != nil: break
-              case .capturingStart, .capturingResult, .executing:
-                self.communication.operation(state.operation ?? state.phase.rawValue)
-              default: self.communication.endOperation()
-              }
-            }) { operation, text in
+            timeLimit: .seconds(self.settings.workMinutes * 60), previousLanguage: self.conversation.history.replyLanguage) { operation, text in
             guard self.generation == id, !Task.isCancelled else { return }
             self.stepText = text
             if script?.speech ?? self.settings.speaksProgress, let text {
@@ -496,18 +484,6 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         script?.answer = result.text
         self.communication.note("assistant", detail: result.text)
         self.communication.finish(id: id)
-        if self.factMode == .on, !assistant.findings.isEmpty {
-          let calls = self.communication.runs.first(where: { $0.id == id })?.entries ?? []
-          let models = Set(calls.compactMap { call in call.model.map { "\(call.title): \($0)" } }).sorted()
-          for (scope, updates) in assistant.findings {
-            do {
-              try self.datasetFacts.learn(updates, in: scope, run: id, models: models,
-                                          package: package, sources: assistant.resolvedSources)
-            } catch {
-              self.communication.note("knowledge_not_saved", detail: error.localizedDescription)
-            }
-          }
-        }
         if script?.speech ?? self.settings.speaks {
           if self.speech.hasProgressSpeech { self.speech.stopSpeaking() }
           await self.speech.speak(result.text, language: assistant.replyLanguage, rateMultiplier: self.settings.speechRateMultiplier)
@@ -665,7 +641,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     } else {
       result = try await bridge.executeTool(name: name, arguments: arguments, validateContext: validate)
     }
-    // Classify once, before both the command history and graph consume the receipt.
+    // Classify once, before both the command history and assistant consume the receipt.
     if let stateBefore, version.opening == evidenceVersion.opening,
        var payload = result["structuredContent"] as? [String: Any],
        VoiceAgentPolicy.unchangedSnapshot(payload, tool: name, arguments: arguments, before: stateBefore) {
@@ -805,7 +781,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     investigationDraft = nil
     cancel()
     communication.clear()
-    knowledgeActivity = nil
+    runningScript = nil
     knowledgeRunState = .idle
     messages.removeAll()
     chat.history.clear()
@@ -864,7 +840,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     guard storeOwner != settings.archiveOwnerID else { return }
     storeOwner = settings.archiveOwnerID
     communication.clear()
-    knowledgeActivity = nil
+    runningScript = nil
     knowledgeRunState = .idle
     messages.removeAll(); chat.history.clear(); removeConversation()
     conversationDirty = false

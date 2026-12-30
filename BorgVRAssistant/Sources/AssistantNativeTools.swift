@@ -13,8 +13,7 @@ struct AssistantModelAdapter {
   init(model: String, provider: VoiceAgentModelProvider) {
     self.model = model
     responses = provider == .openAI
-    let name = model.lowercased().split(separator: "/").last
-    profile = provider == .vllm && name?.hasPrefix("qwen") == true ? .qwen : .serverDefault
+    profile = provider == .vllm && NativeSession.disableThinking(model) ? .qwen : .serverDefault
   }
 
   func configure(_ payload: inout Object) {
@@ -40,18 +39,16 @@ struct AssistantModelAdapter {
 
   func payload(system: String, conversation: AssistantModelConversation, tools: [Object],
                images: [Object], maxTokens: Int) throws -> Object {
-    let messages = try messages(conversation, images: images)
-    var payload: Object = ["model": model, "tools": tools, "tool_choice": "auto",
-                           "parallel_tool_calls": false, "stream": false]
+    let messages = try NativeSession.messages(conversation, responses: responses, images: images)
+    var payload = try NativeSession.requestOptions(responses: responses)
+    payload["model"] = model
+    payload["tools"] = tools
     if responses {
-      payload["store"] = false
       payload["instructions"] = system
       payload["max_output_tokens"] = maxTokens
-      payload["include"] = ["reasoning.encrypted_content"]
       payload["input"] = messages
     } else {
       payload["messages"] = [["role": "system", "content": system]] + messages
-      payload["temperature"] = 0
       payload["max_tokens"] = maxTokens
     }
     configure(&payload)
@@ -78,59 +75,6 @@ struct AssistantModelAdapter {
     }
   }
 
-  private func messages(_ conversation: AssistantModelConversation, images: [Object]) throws -> [Object] {
-    guard case .user = conversation.dialogue.last else { throw AssistantRunFailure.contextInvalid }
-    var context = conversation.snapshot
-    var turns: [Int: [(AssistantModelConversation.Call, Object)]] = [:]
-    var observations: [Object] = []
-    for event in conversation.events {
-      if let call = event.call {
-        guard conversation.dialogue.indices.contains(call.turn - 1),
-              case .user = conversation.dialogue[call.turn - 1] else { throw AssistantRunFailure.contextInvalid }
-        turns[call.turn, default: []].append((call, event.fields))
-      } else {
-        observations.append(event.fields)
-      }
-    }
-    if !observations.isEmpty { context["observations"] = observations }
-    var items: [Object] = []
-    let textType = responses ? "input_text" : "text"
-    for (index, line) in conversation.dialogue.enumerated() {
-      let latest = index + 1 == conversation.dialogue.count
-      let calls = turns[index + 1] ?? []
-      switch line {
-      case .question(let text):
-        items.append(["role": "assistant", "content": text])
-      case .user(let text) where latest && calls.isEmpty:
-        let content: [Object] = [["type": textType, "text": text],
-                                 ["type": textType, "text": try VoiceAgentPolicy.encoded(context)]]
-        items.append(["role": "user", "content": content + images])
-      case .user(let text):
-        items.append(["role": "user", "content": text])
-      }
-      for (offset, pair) in calls.enumerated() {
-        let call = pair.0
-        var result = pair.1
-        if latest && offset + 1 == calls.count { result["current_context"] = context }
-        let output = try VoiceAgentPolicy.encoded(result)
-        if responses {
-          for item in call.continuation { items.append(try VoiceAgentPolicy.decode(item)) }
-          if !call.progress.isEmpty { items.append(["role": "assistant", "content": call.progress]) }
-          items.append(["type": "function_call", "call_id": call.id, "name": call.name, "arguments": call.arguments])
-          items.append(["type": "function_call_output", "call_id": call.id, "output": output])
-        } else {
-          let tool: Object = ["id": call.id, "type": "function",
-                              "function": ["name": call.name, "arguments": call.arguments]]
-          items.append(["role": "assistant", "content": call.progress, "tool_calls": [tool]])
-          items.append(["role": "tool", "tool_call_id": call.id, "name": call.name, "content": output])
-        }
-      }
-      // Chat Completions tool messages are text-only. Image attachments are
-      // observations, not a new user turn in the agent's conversation.
-      if latest && !calls.isEmpty && !images.isEmpty { items.append(["role": "user", "content": images]) }
-    }
-    return items
-  }
 
   func decision(_ data: Data, capture: (String) -> Void) throws -> AssistantDecision {
     guard let body = try JSONSerialization.jsonObject(with: data) as? Object else {
@@ -194,7 +138,7 @@ struct AssistantModelAdapter {
   }
 }
 
-/// Native callers see just the capabilities currently usable, never graph edges.
+/// Native callers see just the capabilities currently usable, including GSC functions.
 @MainActor
 struct AssistantHelp {
   typealias Object = [String: Any]
@@ -219,30 +163,19 @@ struct AssistantHelp {
     if functionsOnly { return }
     if !inline && hasImage && vision {
       add(Self.vision, "Locate a structure in the current rendering. Supply just its English name. If returned, center_xy_normalized is ready to use as x,y from the top left.", properties: ["target": ["type": "string", "minLength": 1, "maxLength": 512]])
-      available.insert(AssistantKnowledge.recognitionTool)
+      available.insert(Self.vision)
     }
     if !inline && hasImage && orientation {
       add(Self.pose, "Estimate the viewing side, up direction and tilt from the single current image. Does not change the view or lighting.")
-      available.insert(AssistantKnowledge.orientationTool)
+      available.insert(Self.pose)
     }
     // The target indexes the manual; operations independently gate prerequisites.
     // The full sample table is internal to scripts, not a native model tool.
     available.remove("set_transfer_function")
-    var aliases = [AssistantKnowledge.orientationTool: Self.pose, AssistantKnowledge.recognitionTool: Self.vision]
-    // Rules can refer to a legacy graph ID, but graph links never publish a native function.
-    for workflow in knowledge.workflows {
-      if let name = workflow.function?.name, workflows[name] != nil {
-        aliases[workflow.id] = name
-        available.insert(workflow.id)
-      }
-    }
+    available.formUnion(workflows.keys)
     for rule in knowledge.rules where rule.applies(to: available) {
       guard let target = rule.help, target == "workflow" || available.contains(target) else { continue }
-      var text = rule.text
-      for (id, name) in aliases where available.contains(id) {
-        text = text.replacingOccurrences(of: id, with: name)
-      }
-      entries[aliases[target] ?? target, default: []].append(["source": rule.id, "text": text])
+      entries[target, default: []].append(["source": rule.id, "text": rule.text])
     }
     if inline { return }
     if entries["workflow"] != nil {

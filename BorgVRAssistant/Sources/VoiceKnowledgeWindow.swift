@@ -28,8 +28,8 @@ public struct VoiceKnowledgeButton: View {
       openWindow(id: VoiceKnowledgeWindow.windowID)
       #endif
     } label: {
-      if iconOnly { Image(systemName: "point.3.connected.trianglepath.dotted") }
-      else { Label(VoiceKnowledgeWindow.title, systemImage: "point.3.connected.trianglepath.dotted") }
+      if iconOnly { Image(systemName: "book.closed") }
+      else { Label(VoiceKnowledgeWindow.title, systemImage: "book.closed") }
     }
     .help(VoiceKnowledgeWindow.title)
     .accessibilityLabel(VoiceKnowledgeWindow.title)
@@ -63,40 +63,8 @@ public struct VoiceKnowledgeWindow: View {
   }
 
   public var body: some View {
-    let observations = VoiceAgentPolicy.reads.union(["inspect.previews", AssistantKnowledge.orientationTool])
-    let changes = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(AssistantKnowledge.previewWriteTools)
-      .union([AssistantFact.applyTF]).subtracting(observations)
-    let helpTools = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools)
-      .filter(VoiceAgentFeatures().offers).subtracting(["set_transfer_function"])
-      .union([AssistantKnowledge.orientationTool, AssistantKnowledge.recognitionTool, VoiceAgentPolicy.commandHistoryTool])
-    let activity = agent.knowledgeActivity.flatMap { trace -> KnowledgeActivity? in
-      guard trace.opening == agent.evidenceVersion.opening else { return nil }
-      return KnowledgeActivity(package: trace.package, path: trace.state.path, stepIDs: trace.state.stepIDs,
-        ruleIDs: trace.state.ruleIDs, operation: trace.state.operation, isRunning: agent.knowledgeRunState == .running,
-        phase: .init(rawValue: trace.state.phase.rawValue) ?? .deciding, goal: trace.state.goal,
-        previousOperation: trace.state.previousOperation, progress: trace.state.progress, choices: trace.state.choices)
-    }
-    let workspace: KnowledgeStatus.Workspace = if let dataset = agent.knowledgeWorkspace.datasetTitle ?? agent.knowledgeWorkspace.datasetID {
-      agent.knowledgeWorkspace.ready ? .rendering(dataset) : .loading(dataset)
-    } else { .noDataset }
-    let request: KnowledgeStatus.Request = switch agent.knowledgeRunState {
-      case .idle: .idle
-      case .running:
-        if agent.presentedFileSelection != nil { .waitingForFile }
-        else if agent.annotationDeletion != nil || agent.editStateDeletion != nil || agent.volumeEditApproval != nil {
-          .waitingForApproval
-        } else { .running }
-      case .awaitingReply: .awaitingReply
-      case .completed: .completed
-      case .stopping: .stopping
-      case .cancelled: .cancelled
-      case .failed: .failed
-    }
     KnowledgeEditorView(session: agent.knowledgeEditorSession, activePackage: settings.knowledgeData,
-      bundledPackage: VoiceAgentSettings.bundledKnowledge,
-      operations: .init(observations: observations, changes: changes, automatic: AssistantKnowledge.automaticTools,
-                        protocols: [ResearchQuestion.connectivity], helpTools: helpTools),
-      activity: activity, status: KnowledgeStatus(workspace: workspace, request: request),
+      bundledPackage: VoiceAgentSettings.bundledKnowledge, runningScript: agent.runningScript,
       communication: agent.communication,
       datasetKnowledge: (voiceAgentText("Dataset knowledge"), AnyView(
         VoiceDatasetFactsView(agent: agent, settings: settings, store: agent.datasetFacts,

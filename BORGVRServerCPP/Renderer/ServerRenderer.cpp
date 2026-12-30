@@ -580,7 +580,7 @@ public:
 };
 } // namespace
 
-void runStdioSession(const DatasetLookup& lookup, const AssetLookup& meshLookup) {
+void runStdioSession(const DatasetLookup& lookup, const AssetLookup& meshLookup, const DatasetCatalog& catalog) {
   SessionLog buffer;
   std::ostream log(&buffer);
   RendererSession session(log, lookup, meshLookup, stdioAnalysis);
@@ -588,6 +588,12 @@ void runStdioSession(const DatasetLookup& lookup, const AssetLookup& meshLookup)
   while (std::getline(std::cin, line)) {
     try {
       if (line == "RESET") session.reset();
+      else if (line == "CATALOG" && catalog) {
+        catalog([&](const std::string& id, const std::string& description) {
+          log << document::base64(id) << ':' << document::base64(description) << '\n';
+        });
+        log.flush();
+      }
       else if (line == "CLEAR") session.reset(true);
       else if (line.compare(0, 4, "RUN ") == 0) session.execute(document::decode64(line.substr(4)));
       else if (line.compare(0, 5, "FILE ") == 0)

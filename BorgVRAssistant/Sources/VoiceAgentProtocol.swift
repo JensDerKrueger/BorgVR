@@ -229,7 +229,7 @@ public enum VoiceAgentPolicy {
   static let positionTools: Set<String> = ["focus_at", "rotate_around_point", "pick_screenshot_positions", "clip_relative"]
   static let imageTools = positionTools.union(["capture_screenshot"])
 
-  // The graph and MCP keep their native schemas. A model only addresses the current image.
+  // MCP keeps its native schema. A model only addresses the current image.
   static func modelDefinition(_ original: [String: Any]) -> [String: Any] {
     guard let name = original["name"] as? String, imageTools.contains(name) else { return original }
     var tool = original

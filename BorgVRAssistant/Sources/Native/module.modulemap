@@ -1,0 +1,5 @@
+module BVRNative {
+  header "BVRNative.h"
+  link "c++"
+  export *
+}

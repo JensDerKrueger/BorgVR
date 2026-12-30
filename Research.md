@@ -14,10 +14,9 @@ dataset server protocol, ai2 containers, or deployed C++ server is required.
 2. Open **Research notebook** from the assistant toolbar (book) or from
    **Dataset knowledge**. Select **Read and learn** for writes. The notebook
    works without making model requests. Optionally ask the assistant whether
-   the regions are connected in other specimens. With the bundled graph this
-   can supply a neutral *draft*, not an automatic execution. In a custom graph
-   link a rule for `scalar.path6.v1` to the open workspace. The graph editor
-   exposes it as a rule operation, not a remotely callable tool.
+   the regions are connected in other specimens. With the bundled rules in an
+   assisted mode this can supply a neutral notebook draft. The assistant does
+   not run the investigation or select the points.
 3. Enter an author and a neutral question. Confirm A and B, choose the side of
    the threshold and a padding in voxels. Record the question and use **Measure**.
    The point coordinates, selection identifiers and BorgVR dataset view are

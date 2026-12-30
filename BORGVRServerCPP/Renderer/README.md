@@ -7,6 +7,10 @@ implementation. Each session creates a device only on the first graphics
 operation. The one-shot `runGSC(path, log)` wrapper still uses a fresh session.
 There is no network endpoint for executing scripts.
 
+For a local native function-calling run, see the [optional agent host](../Agent/README.md).
+It drives this session without a Swift installation. The existing session callback
+and analysis CLI remain single-image description interfaces.
+
 ## Build from BORGVRServerCPP
 
 Linux requires Vulkan headers, the loader and an installed driver with

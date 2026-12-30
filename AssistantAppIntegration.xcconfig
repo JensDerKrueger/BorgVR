@@ -1,5 +1,6 @@
 // Shared by the three viewer targets. The library owns the editor sources.
 EXCLUDED_SOURCE_FILE_NAMES = $(inherited) */KnowledgeEditor/Sources/KnowledgeEditor/*.swift
-OTHER_LDFLAGS = $(inherited) -lBorgVRAssistant
+OTHER_LDFLAGS = $(inherited) -lBorgVRAssistant -lc++
+SWIFT_INCLUDE_PATHS = $(inherited) "$(SRCROOT)/BorgVRAssistant/Sources/Native"
 INFOPLIST_FILE = $(DERIVED_FILE_DIR)/BorgVR-Info.plist
 ENABLE_RESOURCE_ACCESS_AUDIO_INPUT[sdk=macosx*] = YES

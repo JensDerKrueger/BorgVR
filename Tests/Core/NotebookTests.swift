@@ -22,9 +22,14 @@ struct NotebookTests {
     }
     package["scripts"] = scripts
     let knowledge = try AssistantKnowledge.load(JSONSerialization.data(withJSONObject: package))
-    let open = knowledge.decisionGraph!.scoped(datasetOpen: true)
-    let linked = knowledge.initialRuleIDs(in: open)
-    precondition(knowledge.rules.contains { linked.contains($0.id) && $0.operations.contains(ResearchQuestion.connectivity) })
+    precondition(Set(knowledge.functions.map(\.id)).isSuperset(of: ["sweep_iso", "sweep_1d_tf"]))
+    let migrated = try JSONDecoder().decode(VoiceAgentSettings.Engine.self, from: Data("\"graph\"".utf8))
+    precondition(migrated == .native)
+    let table = (0...255).map { [$0, 0, 128, $0] }
+    let curve = AssistantFact.Curve(table)
+    precondition(curve?.stops.count == 2)
+    let restored = try curve?.samples(count: table.count)
+    precondition(restored == table)
     let dataset = UUID().uuidString
     let scope = AssistantFactScope(dataset: dataset, editState: nil)
     let store = AssistantDatasetFacts(secrets: TemporarySecrets.self, directory: root)
@@ -53,7 +58,7 @@ struct NotebookTests {
     try fresh.deleteNotebook(scope)
     let deleted = try fresh.research(scope)
     precondition(deleted.entries.isEmpty)
-    print("Bundled graph, script assets, notebook and cache isolation passed")
+    print("Bundled rules, script assets, notebook and cache isolation passed")
   }
 }
 

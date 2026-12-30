@@ -71,12 +71,18 @@ final class VoiceAgentSettings: ObservableObject {
   }
 
   enum Engine: String, Codable {
-    case graph, baseline, native, guided, assisted, planned, verified
+    case baseline, native, guided, assisted, planned, verified
 
     static let defaultMode: Self = .native
 
+    // A retired engine must not invalidate the user's entire profile store.
+    init(from decoder: Decoder) throws {
+      let name = try decoder.singleValueContainer().decode(String.self)
+      self = Self(rawValue: name) ?? .defaultMode
+    }
+
     var offersHelp: Bool { self == .assisted || self == .planned || self == .verified }
-    var usesSpecialists: Bool { self == .graph || offersHelp }
+    var usesSpecialists: Bool { offersHelp }
     var usesNativeCalls: Bool { self == .native || self == .guided || offersHelp }
   }
 

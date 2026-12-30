@@ -17,7 +17,7 @@ extension AssistantKnowledge {
       }
       let reserved = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools)
         .union([AssistantModelAdapter.ask, AssistantHelp.workflowHelp, AssistantHelp.toolHelp,
-                AssistantHelp.vision, AssistantHelp.pose])
+                AssistantHelp.vision, AssistantHelp.pose, AssistantFact.applyTF, AssistantFact.saveView, "draft_investigation"])
       guard first.tokens.count == 2, first.tokens[0] == "@function",
             first.tokens[1].range(of: #"^[a-z][a-z0-9_]{0,63}$"#, options: .regularExpression) != nil,
             !reserved.contains(first.tokens[1]) else {
@@ -209,66 +209,25 @@ extension AssistantKnowledge {
     }
   }
 
-  // A workflow is a bounded sequence of investigation steps. New compositions do not require Swift code.
-  struct Step: Decodable {
-    enum Kind: String, Decodable { case screenshot, script }
-    let kind: Kind
-    let width: Int?
-    var script: Script?
-
-    var valid: Bool {
-      switch kind {
-        case .screenshot: script == nil && width.map { (64...512).contains($0) } == true
-        case .script: width == nil && script.map { Script.validName($0.assetName) } == true
-      }
-    }
-    var requiredTools: Set<String> {
-      switch kind {
-        case .screenshot: return ["capture_screenshot"]
-        case .script:
-          guard let script, script.usesPreviews else { return [] }
-          return script.usesIsovalue
-            ? ["set_iso_value", "wait_until_rendered", "capture_screenshot"]
-            : ["get_transfer_function", "set_transfer_function", "wait_until_rendered", "capture_screenshot"]
-      }
-    }
-  }
-
-  struct Workflow: Decodable {
-    let id: String
-    let fallbackDescription: String?
-    let fallbackModes: [String]?
-    private enum CodingKeys: String, CodingKey {
-      case id, fallbackDescription = "description", fallbackModes = "modes", offer, steps
-    }
-    // Optional presentation metadata; capabilities always come from the compiled steps.
-    let offer: [String: String]?
-    var steps: [Step]
-
-    var function: ScriptFunction? { steps.compactMap { $0.script?.function }.first }
-    var description: String { function?.description ?? fallbackDescription ?? "" }
-    var modes: [String]? { function?.modes ?? fallbackModes }
-    var usesIsovalue: Bool { steps.contains { $0.script?.usesIsovalue == true } }
-    var usesPreviews: Bool { steps.contains { $0.script?.usesPreviews == true } }
-    var usesImages: Bool { usesPreviews || steps.contains { $0.kind == .screenshot } }
+  struct Workflow {
+    let script: Script
+    let function: ScriptFunction
+    var id: String { function.name }
+    var usesPreviews: Bool { script.usesPreviews }
 
     func available(native: Set<String>, mode: VoiceAgentFeatures.Mode?, imagesAllowed: Bool) -> Bool {
-      if usesImages && !imagesAllowed { return false }
-      if let modes, !modes.contains(mode?.rawValue ?? "") { return false }
-      return steps.allSatisfy { $0.requiredTools.isSubset(of: native) }
+      if let modes = function.modes, !modes.contains(mode?.rawValue ?? "") { return false }
+      guard usesPreviews else { return true }
+      guard imagesAllowed else { return false }
+      return script.usesIsovalue
+        ? native.isSuperset(of: ["set_iso_value", "wait_until_rendered", "capture_screenshot"])
+        : native.isSuperset(of: ["get_transfer_function", "set_transfer_function", "wait_until_rendered", "capture_screenshot"])
     }
 
     var definition: [String: Any] {
-      if let function {
-        return ["name": id, "description": description, "inputSchema": function.schema]
-      }
-      let properties: [String: Any] = usesPreviews && !usesIsovalue
-        ? ["channel": ["type": "integer", "minimum": 0, "maximum": 3]] : [:]
-      return ["name": id, "description": description,
-              "inputSchema": ["type": "object", "additionalProperties": false, "properties": properties]]
+      ["name": id, "description": function.description, "inputSchema": function.schema]
     }
   }
-
 }
 
 // Each invocation returns data or a proposed command, never an execution handle
@@ -402,7 +361,7 @@ final class AssistantScriptRuntime {
 
   func run(_ asset: AssistantKnowledge.Script, parameters: [String: String], at version: AssistantEvidenceVersion,
            request: String, state: [String: Any], deadline: ContinuousClock.Instant, access: KnowledgeAccess,
-           progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
+           progress: @escaping (PreviewPhase, String?) -> Void) async throws -> Output {
     let script = try asset.compile().program
     for (name, value) in parameters { script.setVariable(name, value) }
     script.onLine = { [weak self] line in self?.onScriptLine?(line) }
@@ -460,7 +419,7 @@ final class AssistantScriptRuntime {
                           channel: Int, at version: AssistantEvidenceVersion, request: String,
                           initialMode: VoiceAgentFeatures.Mode?, initialIso: Float?,
                           deadline: ContinuousClock.Instant, timing: AssistantScriptTiming, access: KnowledgeAccess,
-                          progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
+                          progress: @escaping (PreviewPhase, String?) -> Void) async throws -> Output {
     var output = Output()
     let report = Report()
     let vision = model as? any AssistantPreviewModel
@@ -796,7 +755,7 @@ final class AssistantScriptRuntime {
 
   private func describePreviews(_ series: [AssistantPreviewTools.Candidate], using model: any AssistantImageModel,
                                 instructions: String, batchSize: Int, check: () throws -> Void,
-                                progress: (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> [AssistantPreviewDescription] {
+                                progress: (PreviewPhase, String?) -> Void) async throws -> [AssistantPreviewDescription] {
     var descriptions: [AssistantPreviewDescription] = []
     for start in stride(from: 0, to: series.count, by: batchSize) {
       let images = try series.dropFirst(start).prefix(batchSize).map { item in
