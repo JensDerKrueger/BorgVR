@@ -65,7 +65,8 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
     "maxProbingAttempts": 32,
     "atlasSizeMB": 1500,
     "oversampling": 1.0,
-    "sampleJitter": false,
+    "sampleJitter": true,
+    "blueNoiseJitter": true,
     "showDatasetBoundingBox": false,
     "alphaEpsilon": 0.0,
     "subbrickSkipping": true,
@@ -138,6 +139,7 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   ]
 
   init() {
+    BorgVRSettingsStore.initializeSampleJitter()
     initializeMarkerDefaultColorIfNeeded()
     loadServers()
   }
@@ -218,6 +220,7 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   @AppStorage("oversampling") var oversampling: Double = StoredAppModel.double("oversampling")
   /// Whether to randomize the per-ray sampling phase.
   @AppStorage("sampleJitter") var sampleJitter: Bool = StoredAppModel.bool("sampleJitter")
+  @AppStorage("blueNoiseJitter") var blueNoiseJitter: Bool = StoredAppModel.bool("blueNoiseJitter")
   @AppStorage("showDatasetBoundingBox")
   var showDatasetBoundingBox: Bool = StoredAppModel.bool("showDatasetBoundingBox")
   @AppStorage("alphaEpsilon") var alphaEpsilon: Double = StoredAppModel.double("alphaEpsilon")
@@ -532,7 +535,8 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
     foveationSamplingStrength = Self.values["foveationSamplingStrength"] as? Double ?? 1.0
     oversampling = Self.values["oversampling"] as? Double ?? 1.0
     oversamplingMode = Self.values["oversamplingMode"] as? String ?? OversamplingMode.dynamicMode.rawValue
-    sampleJitter = Self.values["sampleJitter"] as? Bool ?? false
+    sampleJitter = Self.values["sampleJitter"] as? Bool ?? true
+    blueNoiseJitter = Self.values["blueNoiseJitter"] as? Bool ?? true
     atlasCompression = Self.values["atlasCompression"] as? Int ?? 4
     alphaEpsilon = Self.values["alphaEpsilon"] as? Double ?? 0.0
     subbrickSkipping = Self.values["subbrickSkipping"] as? Bool ?? true

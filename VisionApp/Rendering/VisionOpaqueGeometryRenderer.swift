@@ -56,7 +56,6 @@ final class VisionOpaqueGeometryRenderer {
   /// Depth stencil state for marker geometry.
   var depthStateMarker: MTLDepthStencilState
   /// Marker depth test without writes, used for back-to-front transparent geometry.
-  var depthStateMarkerReadOnly: MTLDepthStencilState
   /// Depth stencil state for marker compositing.
   var depthStateMarkerComposite: MTLDepthStencilState
   let depthStateOverlayLabel: MTLDepthStencilState
@@ -82,6 +81,7 @@ final class VisionOpaqueGeometryRenderer {
   let sceneMeshWhiteTexture: MTLTexture
   /// Cached triangle meshes for area and volume measurements.
   let measurementSurfaceMeshCache: MeasurementSurfaceMeshCache
+  let blueNoise = BlueNoiseTexture()
   /// Reusable instance buffer for lightweight measurement lines.
   var measurementLineBuffer: MTLBuffer?
   var measurementLineBufferCapacity = 0
@@ -147,13 +147,6 @@ final class VisionOpaqueGeometryRenderer {
     markerDepthStateDescriptor.depthCompareFunction = .greater
     markerDepthStateDescriptor.isDepthWriteEnabled = true
     self.depthStateMarker = device.makeDepthStencilState(descriptor: markerDepthStateDescriptor)!
-
-    let markerReadOnlyDepthStateDescriptor = MTLDepthStencilDescriptor()
-    markerReadOnlyDepthStateDescriptor.depthCompareFunction = .greater
-    markerReadOnlyDepthStateDescriptor.isDepthWriteEnabled = false
-    self.depthStateMarkerReadOnly = device.makeDepthStencilState(
-      descriptor: markerReadOnlyDepthStateDescriptor
-    )!
 
     let markerCompositeDepthStateDescriptor = MTLDepthStencilDescriptor()
     markerCompositeDepthStateDescriptor.depthCompareFunction = .always
@@ -378,11 +371,7 @@ final class VisionOpaqueGeometryRenderer {
           ))
       }
       if !geometry.triangleVertices.isEmpty {
-        result.surfaces.append(
-          .init(
-            measurement: measurement,
-            color: SIMD4<Float>(color.x, color.y, color.z, selected ? 0.34 : 0.22)
-          ))
+        result.surfaces.append(.init(measurement: measurement, color: color))
       }
     }
     return result
@@ -531,6 +520,9 @@ final class VisionOpaqueGeometryRenderer {
       return []
     }
 
+    let noise = frame.snapshot.visualization.measurementsVisible && !measurementSnapshot.isEmpty
+      ? blueNoise.texture(device: device) : nil
+    renderEncoder.setFragmentTexture(noise ?? sceneMeshWhiteTexture, index: TextureIndex.blueNoise.rawValue)
     renderEncoder.setRenderPipelineState(pipelineStateVolumeMarker)
     renderEncoder.setDepthStencilState(depthStateMarker)
     renderEncoder.setCullMode(.back)
@@ -928,32 +920,14 @@ final class VisionOpaqueGeometryRenderer {
         }
       }
 
-      let surfaceMeshes = measurements.surfaces.compactMap {
-        surface -> (
-          surface: MeasurementVisualization.Surface,
-          mesh: MeasurementSurfaceGPUMesh
-        )? in
-        guard
-          let mesh = measurementSurfaceMeshCache.mesh(
-            for: surface.measurement,
-            coordinateScale: coordinateScale,
-            device: device
-          )
-        else { return nil }
-        return (surface, mesh)
-      }
-
-      func drawSurface(
-        _ mesh: MeasurementSurfaceGPUMesh,
-        color: SIMD4<Float>,
-        cullMode: MTLCullMode,
-        depthStencilState: MTLDepthStencilState
-      ) {
-        guard mesh.vertexCount >= 3, mesh.vertexCount.isMultiple(of: 3) else { return }
+      for surface in measurements.surfaces where noise != nil {
+        guard let mesh = measurementSurfaceMeshCache.mesh(
+          for: surface.measurement, coordinateScale: coordinateScale, device: device
+        ) else { continue }
         var modelMatrix = frame.modelMatrix
         renderEncoder.setRenderPipelineState(pipelineStateVolumeMarker)
-        renderEncoder.setDepthStencilState(depthStencilState)
-        renderEncoder.setCullMode(cullMode)
+        renderEncoder.setDepthStencilState(depthStateMarker)
+        renderEncoder.setCullMode(.none)
         // Labels use slot 22 for their float2 size. Restore the marker shader's
         // per-view eye positions before every draw that follows a label.
         bindMarkerViewData()
@@ -968,51 +942,10 @@ final class VisionOpaqueGeometryRenderer {
           length: MemoryLayout<simd_float4x4>.stride,
           index: 21
         )
-        renderEncoder.setVolumeMarkerStyle(color: color)
-        renderEncoder.drawPrimitives(
-          type: .triangle,
-          vertexStart: 0,
-          vertexCount: mesh.vertexCount
+        renderEncoder.setVolumeMarkerStyle(
+          color: surface.color, screenDoorCoverage: surface.measurement.kind.surfaceCoverage
         )
-      }
-
-      // A ray through a convex hull sees at most one exit and one entry surface.
-      // Rendering back faces before front faces is therefore deterministic and
-      // does not rely on ambiguous triangle-centroid sorting.
-      for entry in surfaceMeshes {
-        if entry.surface.measurement.kind == .volume {
-          drawSurface(
-            entry.mesh,
-            color: entry.surface.color,
-            cullMode: .front,
-            depthStencilState: depthStateMarkerReadOnly
-          )
-          drawSurface(
-            entry.mesh,
-            color: entry.surface.color,
-            cullMode: .back,
-            depthStencilState: depthStateMarkerReadOnly
-          )
-        } else {
-          drawSurface(
-            entry.mesh,
-            color: entry.surface.color,
-            cullMode: .none,
-            depthStencilState: depthStateMarkerReadOnly
-          )
-        }
-      }
-
-      // Preserve the closest transparent surface depth for volume compositing without
-      // blending every surface a second time.
-      let transparentDepthColor = SIMD4<Float>(0, 0, 0, 0)
-      for entry in surfaceMeshes {
-        drawSurface(
-          entry.mesh,
-          color: transparentDepthColor,
-          cullMode: .none,
-          depthStencilState: depthStateMarker
-        )
+        renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.vertexCount)
       }
       renderEncoder.setCullMode(.back)
       renderEncoder.popDebugGroup()

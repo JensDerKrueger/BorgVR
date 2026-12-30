@@ -77,7 +77,9 @@ typedef NS_ENUM(EnumBackingType, FragmentBufferIndex)
   FragmentBufferIndexHashTable  = 3,  ///< Buffer used as the GPU-side hash table.
   FragmentBufferIndexRateMap    = 4,  ///< Rasterization-rate-map parameters for foveated rendering.
   FragmentBufferIndexSubbrickMasks = 5,
-  FragmentBufferIndexSubbrickEnabled = 6
+  FragmentBufferIndexSubbrickEnabled = 6,
+  FragmentBufferIndexRayState = 7,
+  FragmentBufferIndexRayLayout = 8
 };
 
 /**
@@ -95,7 +97,8 @@ typedef NS_ENUM(EnumBackingType, TextureIndex)
   TextureIndexVolumeAtlasSecondary = 6, ///< Remaining packed 16-bit channels.
   TextureIndexTransferFunction2 = 7,  ///< Transfer function for volume component 2.
   TextureIndexTransferFunction3 = 8,  ///< Transfer function for volume component 3.
-  TextureIndexTransferFunction4 = 9   ///< Transfer function for volume component 4.
+  TextureIndexTransferFunction4 = 9,  ///< Transfer function for volume component 4.
+  TextureIndexBlueNoise = 10   ///< Screen-space blue-noise ranks (R8).
 };
 
 /**
@@ -104,7 +107,7 @@ typedef NS_ENUM(EnumBackingType, TextureIndex)
 
  - isoValue:                        Threshold for isosurface rendering.
  - oversampling:                   Raymarching oversampling factor.
- - sampleJitter:                   Enables randomized per-ray sampling phase.
+ - sampleJitter:                   Phase: 0 midpoint, 1 ray hash, 2 screen-space blue noise.
  - opacityAdaptiveSampling:       Enables opacity-dependent TF sampling distances.
  - transferBias:                   Per-component biases for transfer function lookup.
  - cameraPosInTextureSpace:        Camera position in normalized texture coords.
@@ -181,7 +184,16 @@ typedef struct {
 typedef struct {
   simd_float4 color;
   simd_float3 boundingBoxExtent; ///< Positive extent selects unlit local XYZ coloring.
+  float screenDoorCoverage; ///< Zero disables stippling for regular markers.
 } VolumeMarkerStyle;
+
+#ifdef __METAL_VERSION__
+// Front and back faces use the same pixel, independent of the frame and eye.
+inline bool measurementPixel(metal::texture2d<float, metal::access::read> noise,
+                             metal::uint2 pixel, float coverage) {
+  return noise.read(pixel & 127u).r < coverage;
+}
+#endif
 
 /**
  LevelData:

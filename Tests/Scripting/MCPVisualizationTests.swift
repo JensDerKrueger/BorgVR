@@ -101,9 +101,32 @@ private func testPairedScreenshotReadback() throws -> (positions: BorgVRScreensh
     "Preview dimensions must not change the position buffer")
   try expect(uncapped.width == 4 && uncapped.height == 4 && uncapped.data == png, "Width cap upscaled the image")
   let rectangleBuffer = rgba.device.makeBuffer(length: 1024 * 120, options: .storageModeShared)!
-  let rectangle = MetalScreenshotReadback(buffer: rectangleBuffer, width: 200, height: 120, bytesPerRow: 1024)
+  let rectangle = MetalScreenshotReadback(buffer: rectangleBuffer, width: 200, height: 120, bytesPerRow: 1024,
+                                         pixelFormat: .bgra8Unorm)
   let scaled = try MetalScreenshotEncoder.pngImage(from: rectangle, maxWidth: 100)
   try expect(scaled.width == 100 && scaled.height == 60, "Screenshot did not preserve the aspect ratio")
+
+  // Same stored bytes, but only the sRGB drawable encoded its linear premultiplied red.
+  for format in [MTLPixelFormat.bgra8Unorm_srgb, .bgra8Unorm] {
+    let source = texture(format)
+    let samples = Array(repeating: [UInt8](arrayLiteral: 0, 0, 112, 128), count: 16).flatMap { $0 }
+    samples.withUnsafeBytes { source.replace(region: region, mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 16) }
+    let command = device.makeCommandQueue()!.makeCommandBuffer()!
+    let color = try MetalScreenshotEncoder.encodeReadback(from: source, commandBuffer: command)
+    command.commit()
+    command.waitUntilCompleted()
+    let data = try MetalScreenshotEncoder.pngData(from: color)
+    let encoded = CGImageSourceCreateWithData(data as CFData, nil)!
+    let image = CGImageSourceCreateImageAtIndex(encoded, 0, nil)!
+    let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.draw(image, in: CGRect(x: 0, y: 0, width: 4, height: 4))
+    let pixel = context.data!.assumingMemoryBound(to: UInt8.self)
+    let expectedRed = format == .bgra8Unorm_srgb ? 77 : 112
+    try expect(abs(Int(pixel[0]) - expectedRed) <= 1 && pixel[1] == 0 && pixel[2] == 0 && pixel[3] == 128,
+               "PNG changed a translucent pixel for \(format)")
+  }
   let archive = try positions.archive(png: png)
   try expect(archive.prefix(8) == Data("BVRPOS1\n".utf8) && archive.subdata(in: 20..<(20 + png.count)) == png,
     "Invalid extended screenshot header or PNG payload")
@@ -227,11 +250,27 @@ struct MCPVisualizationTests {
     try service.setLighting(direction: SIMD3(1, 0, 0), ambient: SIMD3(repeating: 0.25), diffuse: nil, specular: nil)
     try service.setScreenProjection(fieldOfView: 70, parallel: true)
     let stateURL = root.appendingPathComponent("picture.json")
+    try service.setRenderMode("tf")
     try service.saveVisualizationState(to: stateURL)
+    try service.loadVisualizationState(from: stateURL, allow2D: false)
+    let view2D = root.appendingPathComponent("picture-2d.json")
+    try service.setRenderMode("lighting2d")
+    try service.saveVisualizationState(to: view2D)
+    try service.setRenderMode("tf")
+    func expectRestrictedLoadRejected(_ url: URL) throws {
+      let snapshot = session.currentSnapshot()
+      do {
+        try service.loadVisualizationState(from: url, allow2D: false)
+        throw Failure.failed("Restricted load accepted a 2D change")
+      } catch BorgVRMCPCommandError.unsupported {}
+      try expect(session.currentSnapshot() == snapshot, "Restricted load partially changed the view")
+    }
+    try expectRestrictedLoadRejected(view2D)
     try service.setTransferFunction2D(channel: 0, primitives: [])
     try service.reset(.all)
     try service.setBackground(.init(mode: "solid", primary: [1, 1, 1, 1], secondary: [0, 0, 0, 1]))
     try service.setScreenProjection(fieldOfView: 45, parallel: false)
+    try expectRestrictedLoadRejected(stateURL)
     try service.loadVisualizationState(from: stateURL)
     let state = service.applicationState()
     try expect(state.transform.scale == [1.5, 1.5, 1.5] && state.clipMinimum == [0.1, 0.2, 0], "View/clipping roundtrip failed")

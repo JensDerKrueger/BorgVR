@@ -4,6 +4,9 @@ import SwiftUI
 @MainActor
 final class MobileRenderSurface: ObservableObject {
   private weak var view: MTKView?
+  var onThreeFingerTap: (() -> Void)?
+
+  @objc func threeFingerTap() { onThreeFingerTap?() }
 
   func attach(to view: MTKView) {
     self.view = view
@@ -58,6 +61,11 @@ struct MobileMetalView: UIViewRepresentable {
     view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     view.preferredFramesPerSecond = 60
     view.delegate = context.coordinator
+    let speechTap = UITapGestureRecognizer(target: renderSurface, action: #selector(MobileRenderSurface.threeFingerTap))
+    speechTap.numberOfTouchesRequired = 3
+    speechTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    view.isMultipleTouchEnabled = true
+    view.addGestureRecognizer(speechTap)
     context.coordinator.attach(to: view)
     renderSurface.attach(to: view)
     return view

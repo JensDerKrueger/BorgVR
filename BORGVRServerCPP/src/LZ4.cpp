@@ -138,7 +138,8 @@ size_t compressBlock(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t ds
 // It follows the LZ4 block format described in the LZ4 specification:
 // token (litLen/matchLen), literals, 2-byte little-endian offset, match bytes.
 // Returns 0 on any bounds/format error.
-size_t decompressBlock(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t dstCapacity) {
+static size_t decode(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t dstCapacity,
+                     const uint8_t* historyStart) {
   if (!src || !dst) return 0;
 
   const uint8_t* ip = src;
@@ -180,7 +181,7 @@ size_t decompressBlock(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t 
     const uint16_t offset = static_cast<uint16_t>(ip[0]) | (static_cast<uint16_t>(ip[1]) << 8);
     ip += 2;
     if (offset == 0) return 0;
-    if (op - dst < static_cast<ptrdiff_t>(offset)) return 0;
+    if (op - historyStart < static_cast<ptrdiff_t>(offset)) return 0;
 
     uint8_t* match = op - offset;
 
@@ -196,6 +197,37 @@ size_t decompressBlock(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t 
   }
 
   return static_cast<size_t>(op - dst);
+}
+
+size_t decompressBlock(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t dstCapacity) {
+  return decode(src, srcSize, dst, dstCapacity, dst);
+}
+
+size_t decompressBrick(const uint8_t* src, size_t size, uint8_t* dst, size_t capacity) {
+  if (!src || !dst || size < 4 ||
+      (std::memcmp(src, "bv41", 4) != 0 && std::memcmp(src, "bv4-", 4) != 0))
+    return decompressBlock(src, size, dst, capacity);
+
+  auto length = [](const uint8_t* p) {
+    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+  };
+  size_t written = 0;
+  while (size >= 4) {
+    if (std::memcmp(src, "bv4$", 4) == 0) return size == 4 ? written : 0;
+    const bool raw = std::memcmp(src, "bv4-", 4) == 0;
+    if (!raw && std::memcmp(src, "bv41", 4) != 0) return 0;
+    const size_t header = raw ? 8 : 12;
+    if (size < header) return 0;
+    const size_t decoded = length(src+4);
+    const size_t stored = raw ? decoded : length(src+8);
+    if (!decoded || decoded > capacity-written || stored > size-header) return 0;
+    if (raw) std::memcpy(dst+written, src+header, decoded);
+    else if (decode(src+header, stored, dst+written, decoded, dst) != decoded) return 0;
+    written += decoded;
+    src += header+stored;
+    size -= header+stored;
+  }
+  return 0;
 }
 
 } // namespace lz4

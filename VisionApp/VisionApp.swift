@@ -196,6 +196,9 @@ struct VisionApp: App {
     // last visible window. Its parent remains available for returning to the browser.
     WindowGroup(id: "DatasetControls") {
       applicationContent(isDatasetWindow: true)
+        .ornament(attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
+          VoiceInputFeedback(agent: voiceAgent).frame(maxWidth: 440).padding(.top, 12)
+        }
         .trackView(name: "DatasetControls", onLastDisappear: closeDatasetWindow)
         .modifier(DatasetControlsDismissal())
     }
@@ -395,8 +398,15 @@ struct VisionApp: App {
     ImmersiveSpace(id: runtimeAppModel.immersiveSpaceID) {
       CompositorLayer(configuration: ContentStageConfiguration(disableFoveation: storedAppModel.disableFoveation)) {
         @MainActor layerRenderer in
-        VisionVolumeRendererBootstrap.run(layerRenderer: layerRenderer,
-                               session: session)
+        let handleSpeech: VisionSpeechGesture.Handler = { [weak voiceAgent] event in
+          switch event {
+          case .begin: _ = voiceAgent?.beginPushToTalk()
+          case .send: voiceAgent?.endPushToTalk(cancelled: false)
+          case .cancel: voiceAgent?.endPushToTalk(cancelled: true)
+          }
+        }
+        VisionVolumeRendererBootstrap.run(layerRenderer: layerRenderer, session: session,
+          speechGesture: voiceAgent.isAvailable ? handleSpeech : nil)
       }
       .upperLimbVisibility(storedAppModel.handDisplay.usesSystemHands(
         trackingActive: runtimeAppModel.handTrackingActive) ? .visible : .hidden)

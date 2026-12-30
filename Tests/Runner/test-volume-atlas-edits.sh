@@ -30,11 +30,13 @@ swiftc \
   "$ROOT/BORGVR-Render/Transfer Function 1D/TransferFunction1D.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/AsyncEmptinessUpdater.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/VolumeAtlas.swift" \
+  "$ROOT/BORGVR-Render/VolumeAtlas/VolumeAtlasUpload.swift" \
   "$ROOT/BORGVR-IO/BorgVRASTCCodec.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/VolumeAtlasSubbrickCache.swift" \
   "$ROOT/BORGVR-Render/VolumeAtlas/VolumeAtlasBrushRenderer.swift" \
   "$ROOT/BORGVR-Render/VolumeRenderResources.swift" \
   "$ROOT/BORGVR-Render/Screen/ScreenDatasetPreparation.swift" \
+  "$ROOT/BORGVR-Render/Screen/ScreenRayContinuation.swift" \
   "$ROOT/BORGVR-Render/Performance Tracking/AtlasPagingHistory.swift" \
   "$ROOT/BORGVR-Render/Helpers/RingBuffer.swift" \
   "$ROOT/AppSupport/Rendering/GPUHashtable.swift" \

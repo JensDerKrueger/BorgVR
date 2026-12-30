@@ -20,20 +20,25 @@ void BORGVRFileData::getRawBrick(const BrickMetadata& brickMeta,
   if (!outputBuffer) {
     throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "outputBuffer is null.");
   }
+  const auto* src = storedBytes(brickMeta);
+  if (size_t(brickMeta.size) > outputCapacity) {
+    throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "outputBuffer too small for raw brick.");
+  }
+  std::memcpy(outputBuffer, src, size_t(brickMeta.size));
+}
+
+const uint8_t* BORGVRFileData::storedBytes(const BrickMetadata& brickMeta) const {
   if (brickMeta.size < 0 || brickMeta.offset < 0) {
     throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "Negative brick offset/size.");
   }
   const size_t size = static_cast<size_t>(brickMeta.size);
   const size_t off = static_cast<size_t>(brickMeta.offset);
 
-  if (size > outputCapacity) {
-    throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "outputBuffer too small for raw brick.");
-  }
-  if (off + size > mmf_.size()) {
+  if (off > mmf_.size() || size > mmf_.size()-off) {
     throw BorgVRException(BorgVRDataErrorCode::IoError, "Brick range out of bounds of mapped file.");
   }
 
-  std::memcpy(outputBuffer, mmf_.data() + off, size);
+  return mmf_.data() + off;
 }
 
 void BORGVRFileData::getBrick(int index,
@@ -49,21 +54,11 @@ void BORGVRFileData::getBrick(int index,
     throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "outputBuffer too small for full brick.");
   }
 
-  if (brickMeta.size < 0 || brickMeta.offset < 0) {
-    throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "Negative brick offset/size.");
-  }
-
+  const auto* src = storedBytes(brickMeta);
   const size_t storedSize = static_cast<size_t>(brickMeta.size);
-  const size_t off = static_cast<size_t>(brickMeta.offset);
-
-  if (off + storedSize > mmf_.size()) {
-    throw BorgVRException(BorgVRDataErrorCode::IoError, "Brick range out of bounds of mapped file.");
-  }
-
-  const uint8_t* src = mmf_.data() + off;
 
   if (metadata_.compression() && storedSize < fullBrickSize_) {
-    const size_t outSize = lz4::decompressBlock(src, storedSize, outputBuffer, fullBrickSize_);
+    const size_t outSize = lz4::decompressBrick(src, storedSize, outputBuffer, fullBrickSize_);
     if (outSize == 0) {
       throw BorgVRException(BorgVRDataErrorCode::DecompressionFailed, "LZ4 decompression failed.");
     }
@@ -74,8 +69,8 @@ void BORGVRFileData::getBrick(int index,
     }
   } else {
     // Uncompressed (or already full-sized) brick: copy stored bytes.
-    if (storedSize > outputCapacity) {
-      throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "outputBuffer too small for stored brick.");
+    if (storedSize != fullBrickSize_) {
+      throw BorgVRException(BorgVRDataErrorCode::InvalidArgument, "Invalid uncompressed brick size.");
     }
     std::memcpy(outputBuffer, src, storedSize);
   }

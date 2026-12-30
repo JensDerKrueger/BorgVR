@@ -1007,7 +1007,7 @@ extension BorgVRMCPCommandService {
     try BorgVRAutomationFile.write(encoder.encode(document), to: url, overwrite: overwrite)
   }
 
-  func loadVisualizationState(from url: URL, beforeApplying: () throws -> Void = {}) throws {
+  func loadVisualizationState(from url: URL, allow2D: Bool = true, beforeApplying: () throws -> Void = {}) throws {
     let data = try BorgVRAutomationFile.read(url, maximumBytes: 16_000_000)
     let document = try JSONDecoder().decode(BorgVRMCPVisualizationDocument.self, from: data)
     let view = try DatasetViewStateDocument.decode(from: document.viewState)
@@ -1030,7 +1030,13 @@ extension BorgVRMCPCommandService {
       _ = try transferFunction(channel: value.channel)
       _ = try value.validatedSamples()
     }
-    let functions2D = try (document.transferFunctions2D ?? []).map { try TransferFunction2D(validating: $0) }
+    // A saved 1D view may include inactive 2D channels. Check before committing any changes.
+    if !allow2D {
+      guard !view.common.renderMode.is2D,
+            document.transferFunctions2D.map({ $0 == transferFunctions2D.prefix(transferFunctionCount).map(\.primitives) }) ?? true
+      else { throw BorgVRMCPCommandError.unsupported("Loading this view would select or replace a 2D transfer function.") }
+    }
+    let functions2D = try (allow2D ? document.transferFunctions2D ?? [] : []).map { try TransferFunction2D(validating: $0) }
     try beforeApplying()
     try restoreDatasetViewState(document.viewState)
     for value in document.transferFunctions { try setTransferFunction(value) }

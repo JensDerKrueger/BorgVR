@@ -91,8 +91,10 @@ exportediteddataset(string,string,string)
 opendataset(string)
 
 # Capture and synchronization
-# capture returns an in-memory image handle. Optional previous handle for GPU comparison.
+# capture maxWidth [alpha] [reference]. Alpha defaults to true; false includes the screen background.
 capture(int) -> string
+capture(int,bool) -> string
+capture(int,bool,string) -> string
 capture(int,string) -> string
 difference(string,string) -> double
 savecapture(string,string)

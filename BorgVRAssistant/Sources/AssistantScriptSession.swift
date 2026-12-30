@@ -154,7 +154,7 @@ public final class AssistantScriptSession {
       }
       guard !Task.isCancelled else { outcome = .cancelled; return }
       guard !controller.busy, controller.isAvailable, profile(nil) != nil,
-            engine == .baseline || VoiceAgentSettings.ModelRole.allCases.allSatisfy({ profile($0) != nil }) else {
+            !engine.usesSpecialists || VoiceAgentSettings.ModelRole.allCases.allSatisfy({ profile($0) != nil }) else {
         outcome = .failed
         error = VoiceAgentError.configuration.localizedDescription
         return

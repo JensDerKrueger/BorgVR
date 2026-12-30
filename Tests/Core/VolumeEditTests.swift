@@ -108,6 +108,7 @@ private final class UnavailableEditDataset: BORGVRDatasetProtocol {
 
 /// An independent dense oracle, including odd-dimension subsampling and padding.
 final class EditTestDataset: BORGVRDatasetProtocol {
+  let supportsConcurrentBrickReads = true
   let metadata: BORGVRMetaData
   let bytesPerComponent: Int
   var levels: [[UInt32]]
@@ -544,6 +545,21 @@ private func testChannelEditPersistence() throws {
   defer { try? FileManager.default.removeItem(at: directory) }
   let source = EditTestDataset(bytesPerComponent: 2), m = source.metadata
   let edited = try BorgVREditableVolumeData(source: source, directory: directory, logger: nil)
+  let ids = [0, 3, 0, m.brickMetadata.count - 1]
+  let bytes = 4 * 4 * 4 * 2 * 2
+  let slots = UnsafeMutablePointer<UInt8>.allocate(capacity: ids.count * bytes)
+  defer { slots.deallocate() }
+  let batch = BorgVRBrickBatch(ids: ids, bytes: slots, stride: bytes)
+  func verifyBatch(_ dataset: BorgVREditableVolumeData, against expected: EditTestDataset) throws {
+    let revisions = dataset.readBricks(batch)
+    for (i, id) in ids.enumerated() {
+      try check(revisions[i] == dataset.recordedBrushRevision, "Incorrect revision for batch slot \(i)")
+      let actual = UnsafeBufferPointer(start: slots + i * bytes, count: bytes)
+      try check(actual.elementsEqual(expected.bytes(index: id, border: .clamp)),
+                "Batch returned stale voxels for brick \(id)")
+    }
+  }
+  try verifyBatch(edited, against: source)
   let full = BorgVRVolumeBrushSample(center: .zero, radius: 100)
   try waitForEditOperation { edited.brush([full], mode: .erase, channels: .selected([0]), completion: $0) }
   let revision = edited.journal.snapshot().revision
@@ -562,6 +578,7 @@ private func testChannelEditPersistence() throws {
   let oracle = EditTestDataset(bytesPerComponent: 2)
   for i in stride(from: 0, to: oracle.levels[0].count, by: 2) { oracle.levels[0][i] = 0 }
   oracle.rebuildLevels()
+  try verifyBatch(reopened, against: oracle)
   for id in m.brickMetadata.indices {
     try reopened.getBrick(index: id, outputBuffer: output)
     let expected = oracle.bytes(index: id, border: .clamp)
@@ -1273,11 +1290,11 @@ private func testSourceCacheResidentEviction() throws {
   for id in [0, 1, 2] { try cache.getBrick(index: id, outputBuffer: buffer) }
   try check(cache.cachedBrick(index: 0) != nil && cache.cachedBrick(index: 1) != nil &&
     cache.cachedBrick(index: 2) == nil, "Nonresident read evicted resident originals")
-  cache.updateResidentBrickIDs([0, 3])
+  cache.updateResidency(.init(added: [3], removed: [1]))
   try cache.getBrick(index: 3, outputBuffer: buffer)
   try check(cache.cachedBrick(index: 0) != nil && cache.cachedBrick(index: 1) == nil &&
     cache.cachedBrick(index: 3) != nil, "Cache did not evict the departed resident first")
-  cache.updateResidentBrickIDs([0, 3, 4])
+  cache.updateResidency(.init(added: [4]))
   try cache.getBrick(index: 4, outputBuffer: buffer)
   try check(cache.cachedBrick(index: 4) != nil && [0, 3, 4].filter { cache.cachedBrick(index: $0) != nil }.count == 2,
     "All-resident cache exceeded its byte budget")

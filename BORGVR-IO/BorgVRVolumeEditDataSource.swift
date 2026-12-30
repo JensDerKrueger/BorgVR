@@ -1,8 +1,9 @@
 import Foundation
 
 /// A stable renderer-facing source. State changes replace only the editing layer.
-final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBrushSource, @unchecked Sendable {
+final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBrushSource, BorgVRBatchBrickSource, @unchecked Sendable {
   let original: BORGVRDatasetProtocol
+  var supportsConcurrentBrickReads: Bool { original.supportsConcurrentBrickReads }
   let catalog: BorgVRVolumeEditCatalog
   private let logger: LoggerBase?
   private let lock = NSLock()
@@ -161,8 +162,11 @@ final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
   func visibilityMetadata(index: Int) -> BrickMetadata? {
     lock.withLock { transitioning ? nil : current?.visibilityMetadata(index: index) }
   }
-  func updateResidentBrickIDs(_ ids: Set<Int>) {
-    lock.withLock { residents = ids; current?.updateResidentBrickIDs(ids) }
+  func updateResidency(_ change: BorgVRBrickResidencyChange) {
+    lock.withLock {
+      change.apply(to: &residents)
+      current?.updateResidency(change)
+    }
   }
   func newRequest() { lock.withLock { transitioning ? nil : current }?.newRequest() }
   func getASTCBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>, synchronous: Bool) throws -> Bool {
@@ -186,6 +190,13 @@ final class BorgVRVolumeEditDataSource: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
       throw BORGVRDataError.brickNotYetAvailable(index: index)
     }
     return encoded
+  }
+  func readBricks(_ batch: BorgVRBrickBatch) -> [UInt64?] {
+    let (source, epoch) = lock.withLock { (transitioning ? nil : current, generation) }
+    if let results = source?.readBricks(batch), lock.withLock({ !transitioning && epoch == generation }) {
+      return results
+    }
+    return Array(repeating: nil, count: batch.ids.count)
   }
   func getBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>) throws {
     let (source, epoch) = lock.withLock { (transitioning ? nil : current, generation) }

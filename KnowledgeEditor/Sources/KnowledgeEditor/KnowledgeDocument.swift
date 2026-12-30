@@ -35,9 +35,11 @@ public struct KnowledgeOperations {
 
   let automatic: Set<String>
   let protocols: Set<String>
+  let helpTools: Set<String>
 
   public init(observations: Set<String>, changes: Set<String>, automatic: Set<String>? = nil,
-              protocols: Set<String> = []) {
+              protocols: Set<String> = [], helpTools: Set<String>? = nil) {
+    self.helpTools = helpTools ?? observations.union(changes)
     self.protocols = protocols
     self.observations = observations
     self.changes = changes
@@ -186,6 +188,7 @@ struct KnowledgeNode: Identifiable {
 struct KnowledgeRule: Identifiable {
   var id: String
   var text: String
+  var help: String?
   var operations: [String] = []
   var navigation = false
   var icon: String { navigation ? "arrow.triangle.branch" : "text.alignleft" }
@@ -195,6 +198,7 @@ struct KnowledgeRule: Identifiable {
     var result = fields
     result["id"] = id
     result["text"] = text
+    result["help"] = help
     result["operations"] = operations
     result["navigation"] = navigation ? true : nil
     return result
@@ -265,7 +269,8 @@ struct KnowledgeDocument {
     rules = try ruleFields.map { fields in
       guard let id = fields["id"] as? String, let text = fields["text"] as? String,
             let operations = fields["operations"] as? [String] else { throw KnowledgeDocumentError.invalidFile }
-      return .init(id: id, text: text, operations: operations, navigation: fields["navigation"] as? Bool ?? false, fields: fields)
+      return .init(id: id, text: text, help: fields["help"] as? String, operations: operations,
+                   navigation: fields["navigation"] as? Bool ?? false, fields: fields)
     }
     if let raw = package["decisionGraph"], !(raw is NSNull) {
       guard let object = raw as? [String: Any], let root = object["root"] as? String,

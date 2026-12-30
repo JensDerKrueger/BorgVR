@@ -340,6 +340,8 @@ struct RenderView: View {
         .ignoresSafeArea()
 
       MobileMetalView(renderSurface: renderSurface)
+        .onAppear { renderSurface.onThreeFingerTap = voiceAgent.startVoiceShortcut }
+        .onDisappear { renderSurface.onThreeFingerTap = nil }
         .gesture(interactionGesture)
         .simultaneousGesture(zoomGesture)
         .simultaneousGesture(doubleTapInteractionGesture)

@@ -234,36 +234,9 @@ struct MacMeasurementView: View {
   }
 
   private func applyPending(replacing: Bool) {
-    if replacing {
-      appModel.replaceVolumeMeasurements(pendingMeasurements)
-    } else {
-      appModel.volumeMeasurements.append(contentsOf: uniqueCopies(of: pendingMeasurements))
-    }
+    appModel.applyLoadedMeasurements(pendingMeasurements, replacingExisting: replacing)
     pendingMeasurements = []
-    appModel.clearVolumeMeasurementSelection()
     synchronize()
-  }
-
-  private func uniqueCopies(of measurements: [VolumeMeasurement]) -> [VolumeMeasurement] {
-    guard let extent else { return [] }
-    var measurementIDs = Set(appModel.volumeMeasurements.map(\.id))
-    var pointIDs = Set(appModel.volumeMeasurements.flatMap { $0.points.map(\.id) })
-    return measurements.map { measurement in
-      let id = measurementIDs.insert(measurement.id).inserted ? measurement.id : UUID()
-      measurementIDs.insert(id)
-      let points = measurement.points.map { point -> VolumeMeasurementPoint in
-        let id = pointIDs.insert(point.id).inserted ? point.id : UUID()
-        pointIDs.insert(id)
-        return VolumeMeasurementPoint(id: id, position: point.position)
-      }
-      return VolumeMeasurement(
-        id: id,
-        name: measurement.name,
-        kind: measurement.kind,
-        points: points,
-        physicalExtent: extent
-      )
-    }
   }
 
   private func synchronize() { sharePlay.synchronizeMeasurements() }

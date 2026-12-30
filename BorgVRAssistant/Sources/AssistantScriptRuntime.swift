@@ -3,15 +3,116 @@ import Foundation
 import OSLog
 
 extension AssistantKnowledge {
-  struct Script: Decodable, Equatable {
+  struct ScriptFunction {
+    let name: String
+    let description: String
+    let modes: [String]?
+    let schema: [String: Any]
+    let defaults: [String: Any]
+
+    @MainActor static func parse(_ program: CommandInterpreter, asset: String) throws -> Self? {
+      guard let first = program.directives.first else { return nil }
+      func error(_ line: Int, _ reason: String) -> Script.ScriptError {
+        .init(location: "\(asset):\(line)", reason: reason)
+      }
+      let reserved = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools)
+        .union([AssistantModelAdapter.ask, AssistantHelp.workflowHelp, AssistantHelp.toolHelp,
+                AssistantHelp.vision, AssistantHelp.pose])
+      guard first.tokens.count == 2, first.tokens[0] == "@function",
+            first.tokens[1].range(of: #"^[a-z][a-z0-9_]{0,63}$"#, options: .regularExpression) != nil,
+            !reserved.contains(first.tokens[1]) else {
+        throw error(first.line, "Expected @function with a unique, non-reserved function name.")
+      }
+      var description: String?
+      var modes: [String]?
+      var properties: [String: [String: Any]] = [:]
+      var defaults: [String: Any] = [:]
+      for (line, tokens) in program.directives.dropFirst() {
+        switch tokens[0] {
+        case "@description":
+          guard description == nil, tokens.count == 2, tokens[1].utf8.count <= 640,
+                !tokens[1].trimmingCharacters(in: .whitespaces).isEmpty else {
+            throw error(line, "Expected one quoted function description (max 640 bytes).")
+          }
+          description = tokens[1]
+        case "@modes":
+          let values = Array(tokens.dropFirst())
+          guard modes == nil, !values.isEmpty, Set(values).count == values.count,
+                values.allSatisfy({ VoiceAgentFeatures.Mode(rawValue: $0) != nil }) else {
+            throw error(line, "Expected one list of distinct render modes.")
+          }
+          modes = values
+        case "@param":
+          guard (4...7).contains(tokens.count), properties.count < 16,
+                tokens[1].range(of: #"^[a-z][a-zA-Z0-9_]{0,63}$"#, options: .regularExpression) != nil,
+                !tokens[1].hasPrefix("can_"), tokens[1] != "model", properties[tokens[1]] == nil,
+                ["integer", "number", "boolean", "string"].contains(tokens[2]), tokens[3].utf8.count <= 320 else {
+            throw error(line, "Expected @param name type \"description\" [min=N] [max=N] [default=value].")
+          }
+          let key = tokens[1], type = tokens[2]
+          var property: [String: Any] = ["type": type, "description": tokens[3]]
+          for option in tokens.dropFirst(4) {
+            let pair = option.split(separator: "=", maxSplits: 1).map(String.init)
+            guard pair.count == 2 else { throw error(line, "Invalid option: \(option)") }
+            switch pair[0] {
+            case "min", "max":
+              let bound = pair[0] == "min" ? "minimum" : "maximum"
+              guard property[bound] == nil, type == "number" || type == "integer",
+                    let value = Double(pair[1]), value.isFinite,
+                    type != "integer" || Int(exactly: value) != nil else { throw error(line, "Invalid \(option)") }
+              property[bound] = value
+            case "default":
+              guard defaults[key] == nil else { throw error(line, "Duplicate default.") }
+              switch type {
+              case "string": defaults[key] = pair[1]
+              case "boolean": defaults[key] = Bool(pair[1])
+              case "integer": defaults[key] = Int(pair[1])
+              default: defaults[key] = Double(pair[1])
+              }
+              guard defaults[key] != nil else { throw error(line, "Invalid \(option)") }
+            default: throw error(line, "Unknown parameter option: \(option)")
+            }
+          }
+          if let lo = property["minimum"] as? Double, let hi = property["maximum"] as? Double, lo > hi {
+            throw error(line, "Minimum exceeds maximum.")
+          }
+          if let value = defaults[key] {
+            do { try VoiceAgentPolicy.validate(value, schema: property) }
+            catch let failure { throw error(line, "Invalid default: \(failure)") }
+            property["default"] = value
+          }
+          properties[key] = property
+        default: throw error(line, "Unexpected directive \(tokens[0]).")
+        }
+      }
+      guard let description else { throw error(first.line, "Missing @description.") }
+      return Self(name: first.tokens[1], description: description, modes: modes, schema: [
+        "type": "object", "additionalProperties": false, "properties": properties,
+        "required": properties.keys.filter { defaults[$0] == nil }.sorted()
+      ], defaults: defaults)
+    }
+
+    func bind(_ arguments: [String: Any]) throws -> [String: String] {
+      try VoiceAgentPolicy.validate(arguments, schema: schema)
+      return defaults.merging(arguments) { _, supplied in supplied }.mapValues {
+        if let n = $0 as? NSNumber { return n.stringValue }
+        return $0 as? String ?? ""
+      }
+    }
+  }
+
+  struct Script: Decodable {
     let assetName: String
     var source: String?
+    private(set) var function: ScriptFunction?
     private(set) var usesPreviews = false
     private(set) var usesIsovalue = false
 
-    @MainActor mutating func resolve(in sources: [String: String]?) throws {
-      source = sources?[assetName] ?? Self.bundledSource(assetName)
+    @MainActor init(assetName: String, source: String?) throws {
+      self.assetName = assetName
+      self.source = source
       let compiled = try compile()
+      function = try ScriptFunction.parse(compiled.program, asset: assetName)
       usesPreviews = compiled.usesPreviews
       usesIsovalue = compiled.usesIsovalue
     }
@@ -73,9 +174,9 @@ extension AssistantKnowledge {
           case "progress": return tokens.count == 3
           case "set":
             guard tokens.count >= 3 else { return false }
-            if ["capture", "difference", "select", "selected", "recall"].contains(tokens[2]) { usesImaging = true }
+            if ["capture", "difference", "select", "select_images", "selected", "recall"].contains(tokens[2]) { usesImaging = true }
             switch tokens[2] {
-            case "select", "selected", "recall": return tokens.count == 4
+            case "select", "select_images", "selected", "recall": return tokens.count == 4
             case "capture": return (4...5).contains(tokens.count)
             case "difference": return tokens.count == 5
             default:
@@ -135,10 +236,18 @@ extension AssistantKnowledge {
 
   struct Workflow: Decodable {
     let id: String
-    let description: String
-    let modes: [String]?
+    let fallbackDescription: String?
+    let fallbackModes: [String]?
+    private enum CodingKeys: String, CodingKey {
+      case id, fallbackDescription = "description", fallbackModes = "modes", offer, steps
+    }
+    // Optional presentation metadata; capabilities always come from the compiled steps.
+    let offer: [String: String]?
     var steps: [Step]
 
+    var function: ScriptFunction? { steps.compactMap { $0.script?.function }.first }
+    var description: String { function?.description ?? fallbackDescription ?? "" }
+    var modes: [String]? { function?.modes ?? fallbackModes }
     var usesIsovalue: Bool { steps.contains { $0.script?.usesIsovalue == true } }
     var usesPreviews: Bool { steps.contains { $0.script?.usesPreviews == true } }
     var usesImages: Bool { usesPreviews || steps.contains { $0.kind == .screenshot } }
@@ -150,6 +259,9 @@ extension AssistantKnowledge {
     }
 
     var definition: [String: Any] {
+      if let function {
+        return ["name": id, "description": description, "inputSchema": function.schema]
+      }
       let properties: [String: Any] = usesPreviews && !usesIsovalue
         ? ["channel": ["type": "integer", "minimum": 0, "maximum": 3]] : [:]
       return ["name": id, "description": description,
@@ -167,6 +279,7 @@ final class AssistantScriptRuntime {
   private unowned let workspace: any AssistantWorkspace
   private let model: any AssistantDecisionModel
   private let imageModel: any AssistantImageModel
+  private let generalImagesAllowed: Bool
   let tools = AssistantPreviewTools()
   private(set) var effectInFlight = false
   var onDiagnostic: ((String, String) -> Void)?
@@ -188,10 +301,12 @@ final class AssistantScriptRuntime {
     var decision: AssistantDecision?
   }
 
-  init(workspace: any AssistantWorkspace, model: any AssistantDecisionModel, imageModel: any AssistantImageModel) {
+  init(workspace: any AssistantWorkspace, model: any AssistantDecisionModel, imageModel: any AssistantImageModel,
+       generalImagesAllowed: Bool) {
     self.workspace = workspace
     self.model = model
     self.imageModel = imageModel
+    self.generalImagesAllowed = generalImagesAllowed
   }
 
   // Script-owned report fields are observations, never commands. Only explicitly
@@ -285,10 +400,11 @@ final class AssistantScriptRuntime {
     }
   }
 
-  func run(_ asset: AssistantKnowledge.Script, channel: Int, at version: AssistantEvidenceVersion,
+  func run(_ asset: AssistantKnowledge.Script, parameters: [String: String], at version: AssistantEvidenceVersion,
            request: String, state: [String: Any], deadline: ContinuousClock.Instant, access: KnowledgeAccess,
            progress: @escaping (AssistantKnowledgeActivity.Phase, String?) -> Void) async throws -> Output {
     let script = try asset.compile().program
+    for (name, value) in parameters { script.setVariable(name, value) }
     script.onLine = { [weak self] line in self?.onScriptLine?(line) }
     defer { onScriptLine?(nil) }
     guard asset.usesPreviews else {
@@ -303,6 +419,9 @@ final class AssistantScriptRuntime {
       try await execute(script, asset: asset, version: version, deadline: deadline)
       guard report.note != nil || !report.fields.isEmpty else { throw VoiceAgentError.commandFailed }
       return Output(report: report.fields, findings: report.measurements, note: report.note)
+    }
+    guard let channel = Int(parameters["channel"] ?? "0"), (0...3).contains(channel) else {
+      throw AssistantCommandRejection(detail: "Expected a transfer-function channel from 0 to 3.")
     }
     let timing = AssistantScriptTiming()
     return try await AssistantScriptTiming.local.withValue(timing) {
@@ -349,6 +468,7 @@ final class AssistantScriptRuntime {
     let canLearn = access.learn && workspace.factMode == .on
     script.setVariable("channel", String(channel))
     script.setVariable("model", vision == nil ? "0" : "1")
+    script.setVariable("can_select_images", generalImagesAllowed && vision != nil ? "1" : "0")
     let enabledModes = workspace.features.modes
     let canSwitch = initialMode.map(enabledModes.contains) == true &&
       workspace.operations().contains { $0["name"] as? String == "set_render_mode" }
@@ -488,6 +608,7 @@ final class AssistantScriptRuntime {
 
     report.register(in: script, imaging: imaging)
     var seriesStart = 0
+    var shownImages: Set<String> = []
     var descriptions: [AssistantPreviewDescription] = []
     var observations: [AssistantPreviewRecord] = []
     var selection: AssistantPreviewSelection?
@@ -517,7 +638,7 @@ final class AssistantScriptRuntime {
         let start = ContinuousClock.now
         defer { timing.recordModelTime(since: start) }
         let choice = try await selectPreview(using: vision, request: request,
-          instructions: instructions, descriptions: lines, check: check)
+          instructions: instructions, previews: .descriptions(lines), check: check)
         guard let id = choice.previewID, let candidate = available[id], let line = lines.first(where: { $0.id == id }),
               workspace.factMode != .off, workspace.factScope == scope else { return "none" }
         // Bind only the chosen setting to a fresh, invocation-local handle.
@@ -541,7 +662,7 @@ final class AssistantScriptRuntime {
       guard report.published, let selectionID = selection?.previewID, output.decision == nil,
             report.previewRows.count < 32 else { return .invalidArguments }
       traceState("preview refinement", ["id": selectionID])
-      seriesStart = descriptions.count
+      seriesStart = tools.candidates.count
       parentSelection = selection
       selection = nil
       stored = false
@@ -573,7 +694,7 @@ final class AssistantScriptRuntime {
     }
 
     script.registerCommand("describe", [.int, .string]) { [weak script, self] args in
-      guard let script, report.published, descriptions.count == seriesStart,
+      guard let script, report.published, descriptions.last?.id != tools.candidates.last?.id,
             case .int(let size) = args[0], (1...32).contains(size), case .string(let instructions) = args[1]
       else { return .invalidArguments }
       return script.suspend { [self] in
@@ -594,25 +715,39 @@ final class AssistantScriptRuntime {
         return ""
       }
     }
-    script.registerValueCommand("select", [.string]) { [weak script, self] args in
-      guard let script, let vision, descriptions.count > seriesStart, selection == nil, case .string(let instructions) = args[0]
-      else { return .status(.invalidArguments) }
-      return .status(script.suspend { [self] in
-        progress(.selectingPreview, nil)
-        let start = ContinuousClock.now
-        defer { timing.recordModelTime(since: start) }
-        var result = try await selectPreview(using: vision, request: request, instructions: instructions,
-                                             descriptions: Array(descriptions.dropFirst(seriesStart)), check: check)
-        if let parentSelection {
-          // Refinement changes only the preview, not the requested tint.
-          result = .init(previewID: result.previewID ?? parentSelection.previewID, rgb: parentSelection.rgb)
+    for (name, directImages) in [("select", false), ("select_images", true)] {
+      script.registerValueCommand(name, [.string]) { [weak script, self] args in
+        guard let script, let vision, report.published, selection == nil, case .string(let instructions) = args[0]
+        else { return .status(.invalidArguments) }
+        let series = tools.candidates.dropFirst(seriesStart)
+        guard !series.isEmpty else { return .status(.invalidArguments) }
+        let previews: AssistantPreviewInput
+        if directImages {
+          guard generalImagesAllowed else { return .status(.invalidArguments) }
+          previews = .images(Array(series))
+        } else {
+          let captions = descriptions.suffix(series.count)
+          guard captions.map(\.id) == series.map(\.id) else { return .status(.invalidArguments) }
+          previews = .descriptions(Array(captions))
         }
-        selection = result
-        guard result.previewID != nil else {
-          return result.allowFallback ? "none" : "stop"
-        }
-        return result.rgb == nil ? "original" : "colored"
-      })
+        return .status(script.suspend { [self] in
+          progress(.selectingPreview, nil)
+          let start = ContinuousClock.now
+          defer { timing.recordModelTime(since: start) }
+          var result = try await selectPreview(using: vision, request: request, instructions: instructions,
+                                               previews: previews, check: check)
+          if directImages { shownImages.formUnion(previews.ids) }
+          if let parentSelection {
+            // Refinement changes only the preview, not the requested tint.
+            result = .init(previewID: result.previewID ?? parentSelection.previewID, rgb: parentSelection.rgb)
+          }
+          selection = result
+          guard result.previewID != nil else {
+            return result.allowFallback ? "none" : "stop"
+          }
+          return result.rgb == nil ? "original" : "colored"
+        })
+      }
     }
     // A script may only propose a validated model selection. The ordinary tool
     // dispatcher checks the live context and permissions again before writing.
@@ -644,6 +779,7 @@ final class AssistantScriptRuntime {
       output.report.merge(report.fields) { original, _ in original }
       output.note = report.note
       if !descriptions.isEmpty { tools.described(descriptions) }
+      tools.provided(.init(attached: shownImages))
       if canLearn, let scope, !observations.isEmpty, observations.count == descriptions.count,
          workspace.factMode == .on, workspace.factScope == scope {
         workspace.datasetFacts.attempt {
@@ -689,12 +825,12 @@ final class AssistantScriptRuntime {
   }
 
   private func selectPreview(using model: any AssistantPreviewModel, request: String, instructions: String,
-                             descriptions: [AssistantPreviewDescription], check: () throws -> Void) async throws -> AssistantPreviewSelection {
+                             previews: AssistantPreviewInput, check: () throws -> Void) async throws -> AssistantPreviewSelection {
     var correction: String?
     return try await model.retryStructuredPhase(onRetry: { self.onRetry?($0) }) {
       try check()
       let prompt = correction.map { instructions + "\n" + $0 } ?? instructions
-      let selection = try await model.selectPreview(request: request, instructions: prompt, descriptions: descriptions)
+      let selection = try await model.selectPreview(request: request, instructions: prompt, previews: previews)
       try check()
       func reject(_ reason: String) throws -> Never {
         if correction != nil { throw AssistantCommandRejection(detail: reason) }
@@ -702,9 +838,9 @@ final class AssistantScriptRuntime {
         throw AssistantRunFailure.modelDecisionInvalid
       }
       if let id = selection.previewID {
-        guard descriptions.contains(where: { $0.id == id }) else {
-          try reject("Unknown preview_id. Copy an exact ID from the supplied descriptions. Available IDs: " +
-                     descriptions.map(\.id).joined(separator: ", "))
+        guard previews.ids.contains(id) else {
+          try reject("Unknown preview_id. Copy an exact ID from the supplied previews. Available IDs: " +
+                     previews.ids.joined(separator: ", "))
         }
         if let rgb = selection.rgb, rgb.count != 3 || !rgb.allSatisfy({ (0...1).contains($0) }) {
           try reject("Invalid rgb. Supply exactly three numbers in 0...1 or null.")

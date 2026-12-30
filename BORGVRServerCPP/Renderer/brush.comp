@@ -1,0 +1,71 @@
+#version 450
+
+// Apply the Swift checkpoint octree to level-zero bricks before atlas upload.
+// Each invocation owns one whole word, even for packed 8/16-bit channels.
+layout(local_size_x=128) in;
+layout(binding=3, std430) readonly buffer Source { uint raw[]; };
+layout(binding=4, std430) buffer Edits { uint data[]; };
+layout(push_constant) uniform Parameters {
+  uvec3 size;
+  uint side, bytes, width, channels, color, root, jobs, outputStart, pitch;
+} p;
+
+uint erased(uvec3 pos) {
+  uvec3 lo=uvec3(0), hi=p.size;
+  uint n=p.root;
+  while (n>=16u) {
+    uint i=0, bit=1;
+    for (int a=0;a<3;++a) if (hi[a]-lo[a]>1u) {
+      uint mid=lo[a]+(hi[a]-lo[a])/2;
+      if (pos[a]<mid) hi[a]=mid;
+      else { lo[a]=mid;i+=bit; }
+      bit*=2u;
+    }
+    n=data[8u*(n-16u)+i];
+  }
+  return n;
+}
+void main() {
+  uint word=gl_GlobalInvocationID.x;
+  if (word>=p.pitch) return;
+  uint j=p.jobs+4u*gl_WorkGroupID.y;
+  ivec3 origin=ivec3(data[j],data[j+1],data[j+2]);
+  uint result=0;
+  uint bits=p.width*8u, mask=0xffffffffu>>(32u-bits);
+  for (uint offset=0;offset<4u;offset+=p.width) {
+    uint b=word*4u+offset, i=b/p.bytes;
+    if (i>=p.side*p.side*p.side) break;
+    uint c=(b%p.bytes)/p.width;
+    ivec3 q=ivec3(i%p.side,i/p.side%p.side,i/p.side/p.side);
+    ivec3 pos=clamp(q+origin,ivec3(0),ivec3(p.size)-1);
+    q=pos-origin;
+    uint src=uint(q.x+p.side*(q.y+p.side*q.z))*p.bytes+c*p.width;
+    uint value=raw[data[j+3]+src/4u]>>((src%4u)*8u);
+    if ((erased(uvec3(pos))&(1u<<c))!=0) value=0;
+    if (p.channels==3u && c==3u)
+      value=(p.color==0u || (result&0x00ffffffu)!=0u)?255u:0u;
+    result|=(value&mask)<<(offset*8u);
+  }
+  data[p.outputStart+p.pitch*gl_WorkGroupID.y+word]=result;
+}
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ software and associated documentation files (the "Software"), to deal in the Software
+ without restriction, including without limitation the rights to use, copy, modify,
+ merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+ permit persons to whom the Software is furnished to do so, subject to the following
+ conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or
+ substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+ PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+ BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ IN THE SOFTWARE.
+ */

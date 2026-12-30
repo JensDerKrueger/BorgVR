@@ -257,6 +257,9 @@
 		57FF70130000000000000005 /* BorgVRRenderTiming in Frameworks */ = {isa = PBXBuildFile; productRef = 57FF70130000000000000002 /* BorgVRRenderTiming */; };
 		57FF70130000000000000006 /* BorgVRRenderTiming in Frameworks */ = {isa = PBXBuildFile; productRef = 57FF70130000000000000003 /* BorgVRRenderTiming */; };
 		57FF70130000000000000007 /* BorgVRRenderTiming in Frameworks */ = {isa = PBXBuildFile; productRef = 57FF70130000000000000004 /* BorgVRRenderTiming */; };
+		B1E128422E70000200000001 /* BlueNoise128.raw in Resources */ = {isa = PBXBuildFile; fileRef = B1E128272E70000200000001 /* BlueNoise128.raw */; };
+		B1E128482E70000200000001 /* BlueNoise128.raw in Resources */ = {isa = PBXBuildFile; fileRef = B1E128272E70000200000001 /* BlueNoise128.raw */; };
+		B1E128522E70000200000001 /* BlueNoise128.raw in Resources */ = {isa = PBXBuildFile; fileRef = B1E128272E70000200000001 /* BlueNoise128.raw */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -411,6 +414,7 @@
 		57EE20261111000400000000 /* TerminalConverterApp/GPUMandelbulbGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalConverterApp/GPUMandelbulbGenerator.swift; sourceTree = SOURCE_ROOT; };
 		57EE20261111000500000000 /* TerminalConverterApp/MetalSliceGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalConverterApp/MetalSliceGenerator.swift; sourceTree = SOURCE_ROOT; };
 		57EE20261114000100000000 /* AppSupport/UI/ImportMessages.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = AppSupport/UI/ImportMessages.xcstrings; sourceTree = SOURCE_ROOT; };
+		B1E128272E70000200000001 /* BlueNoise128.raw */ = {isa = PBXFileReference; lastKnownFileType = file; path = BlueNoise128.raw; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -893,6 +897,7 @@
 				57A000252E70000200000001 /* RuntimeVolumeShaders.metal */,
 				57A001F02EC0000100000001 /* ScreenOpaqueGeometryShaders.metal */,
 				57A000272E70000200000001 /* ShaderTypes.h */,
+				B1E128272E70000200000001 /* BlueNoise128.raw */,
 				57A0002B2E70000200000001 /* VisionInteractionShaders.metal */,
 				57A000292E70000200000001 /* VolumeAtlas.h */,
 				57A0002A2E70000200000001 /* VolumeRaycaster.metal */,
@@ -1244,6 +1249,7 @@
 				57A001F12EC0000100000001 /* ScreenOpaqueGeometryShaders.metal in Resources */,
 				57A0004C2E70000200000001 /* VolumeRaycaster.metal in Resources */,
 				57A000422E70000200000001 /* ShaderTypes.h in Resources */,
+				B1E128422E70000200000001 /* BlueNoise128.raw in Resources */,
 				57A000432E70000200000001 /* VolumeAtlas.h in Resources */,
 				57A000442E70000200000001 /* Helper.h in Resources */,
 				57A000452E70000200000001 /* GPUHashtable.h in Resources */,
@@ -1265,6 +1271,7 @@
 				57A001F22EC0000100000001 /* ScreenOpaqueGeometryShaders.metal in Resources */,
 				57A0004D2E70000200000001 /* VolumeRaycaster.metal in Resources */,
 				57A000482E70000200000001 /* ShaderTypes.h in Resources */,
+				B1E128482E70000200000001 /* BlueNoise128.raw in Resources */,
 				57A000492E70000200000001 /* VolumeAtlas.h in Resources */,
 				57A0004A2E70000200000001 /* Helper.h in Resources */,
 				57A0004B2E70000200000001 /* GPUHashtable.h in Resources */,
@@ -1285,6 +1292,7 @@
 				57A001F32EC0000100000001 /* ScreenOpaqueGeometryShaders.metal in Resources */,
 				57A0004F2E70000200000001 /* VisionInteractionShaders.metal in Resources */,
 				57A000522E70000200000001 /* ShaderTypes.h in Resources */,
+				B1E128522E70000200000001 /* BlueNoise128.raw in Resources */,
 				57A000532E70000200000001 /* VolumeAtlas.h in Resources */,
 				57A000542E70000200000001 /* Helper.h in Resources */,
 				57A000552E70000200000001 /* GPUHashtable.h in Resources */,

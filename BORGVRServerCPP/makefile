@@ -9,6 +9,8 @@
 # Optional:
 #   make ASAN=1                  -> build with sanitizers
 #   make UNIVERSAL=1             -> macOS only: universal binary (arm64 + x86_64)
+#   make SERVER_RENDERER=1       -> local GSC shell and headless Vulkan
+#   make SERVER_RENDERER=1 MOLTENVK_ROOT=/opt/homebrew/opt/molten-vk  -> macOS GPU
 
 UNAME_S := $(shell uname -s)
 
@@ -31,7 +33,7 @@ WEB_ASSETS := $(shell find $(WEB_DIR) -type f ! -name '.*' 2>/dev/null)
 
 SRCS := $(filter-out $(GENERATED_WEB_SRC),$(wildcard $(SRC_DIR)/*.cpp)) $(GENERATED_WEB_SRC)
 OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(BUILD_DIR)/obj/%.o,$(SRCS))
-DEPS := $(OBJS:.o=.d)
+SERVER_RENDERER ?= 0
 
 CONFIG    ?= release
 ASAN      ?= 0
@@ -42,6 +44,25 @@ BORGVR_SERVER_VERSION ?= 3.9
 CXXFLAGS_BASE := -std=c++17 -Wall -Wextra -Wpedantic -I$(INC_DIR) -MMD -MP
 CXXFLAGS_BASE += -pthread
 LDFLAGS_BASE  := -pthread
+ifeq ($(SERVER_RENDERER),1)
+  OBJS := $(patsubst $(BUILD_DIR)/obj/%.o,$(BUILD_DIR)/obj/with-renderer/%.o,$(OBJS))
+  RENDERER_DIR := $(BUILD_DIR)/obj/Renderer
+  CXXFLAGS_BASE += -DSERVER_RENDERER=1
+  ifeq ($(UNAME_S),Darwin)
+    ifneq ($(strip $(MOLTENVK_ROOT)),)
+      RENDERER_DIR := $(RENDERER_DIR)/MoltenVK
+      RENDERER_FLAGS := -DSERVER_MOLTENVK=1 -isystem "$(MOLTENVK_ROOT)/libexec/include" -isystem "$(MOLTENVK_ROOT)/include"
+      LDFLAGS_BASE += "$(MOLTENVK_ROOT)/lib/libMoltenVK.a" -framework IOSurface -framework CoreGraphics \
+                      -framework AppKit -framework IOKit -framework Metal -framework Foundation \
+                      -framework QuartzCore -framework CoreFoundation -lobjc
+    endif
+  else
+    LDFLAGS_BASE += -lvulkan
+  endif
+  RENDERER_OBJS := $(patsubst Renderer/%.cpp,$(RENDERER_DIR)/%.o,$(wildcard Renderer/*.cpp))
+  OBJS += $(RENDERER_OBJS)
+endif
+DEPS := $(OBJS:.o=.d)
 BUILD_ID_FLAGS := -DBORGVR_BUILD_TIMESTAMP=\"$(BUILD_TIMESTAMP)\" -DBORGVR_SERVER_VERSION=\"$(BORGVR_SERVER_VERSION)\"
 
 # macOS: universal binary (arm64 + x86_64)
@@ -68,7 +89,7 @@ else
   LDFLAGS  := $(LDFLAGS_BASE)
 endif
 
-.PHONY: all clean run test print-vars FORCE
+.PHONY: all clean run test test-renderer print-vars FORCE
 
 all: $(BUILD_DIR)/$(TARGET)
 
@@ -83,17 +104,24 @@ $(GENERATED_WEB_SRC): $(WEB_ASSETS) $(WEB_EMBED_TOOL)
 $(GENERATED_WEB_HDR): $(GENERATED_WEB_SRC)
 	@test -f $@ || $(WEB_EMBED_TOOL) --web-dir $(WEB_DIR) --out-dir $(SRC_DIR)
 
-$(BUILD_DIR)/obj/HTTPWebServer.o: $(GENERATED_WEB_HDR)
+SERVER_OBJ := $(BUILD_DIR)/obj$(if $(filter 1,$(SERVER_RENDERER)),/with-renderer)
+$(SERVER_OBJ)/HTTPWebServer.o: $(GENERATED_WEB_HDR)
 
 $(BUILD_DIR)/$(TARGET): $(OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(OBJS) -o $@ $(LDFLAGS)
 
-$(BUILD_DIR)/obj/main.o: $(SRC_DIR)/main.cpp FORCE
+$(SERVER_OBJ)/main.o: $(SRC_DIR)/main.cpp FORCE
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(BUILD_ID_FLAGS) -c $< -o $@
 
-$(BUILD_DIR)/obj/%.o: $(SRC_DIR)/%.cpp
+ifeq ($(SERVER_RENDERER),1)
+$(RENDERER_DIR)/%.o: Renderer/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(RENDERER_FLAGS) -c $< -o $@
+endif
+
+$(SERVER_OBJ)/%.o: $(SRC_DIR)/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -104,6 +132,16 @@ test:
 	sh ../Tests/Runner/test-auth-crypto.sh
 	sh ../Tests/Runner/test-cpp-server-security.sh
 
+ifeq ($(SERVER_RENDERER),1)
+test-renderer: $(RENDERER_OBJS) $(addprefix $(SERVER_OBJ)/,BORGVRFileData.o BORGVRMetaData.o LZ4.o MemoryMappedFile.o)
+	$(CXX) $(CXXFLAGS) $(RENDERER_FLAGS) -IRenderer ../Tests/Server/ServerRendererTests.cpp $^ -o $(BUILD_DIR)/test-renderer $(LDFLAGS)
+	$(BUILD_DIR)/test-renderer Renderer/headless.gsc
+else
+test-renderer:
+	@echo "Use make SERVER_RENDERER=1 test-renderer" >&2
+	@exit 1
+endif
+
 clean:
 	rm -rf $(BUILD_DIR)
 	rm -f $(GENERATED_WEB_SRC) $(GENERATED_WEB_HDR)
@@ -111,6 +149,7 @@ clean:
 print-vars:
 	@echo "UNAME_S=$(UNAME_S)"
 	@echo "CONFIG=$(CONFIG)"
+	@echo "SERVER_RENDERER=$(SERVER_RENDERER)"
 	@echo "ASAN=$(ASAN)"
 	@echo "UNIVERSAL=$(UNIVERSAL)"
 	@echo "BUILD_TIMESTAMP=$(BUILD_TIMESTAMP)"

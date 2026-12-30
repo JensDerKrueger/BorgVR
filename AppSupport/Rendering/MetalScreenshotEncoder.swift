@@ -10,6 +10,7 @@ struct MetalScreenshotReadback {
   let width: Int
   let height: Int
   let bytesPerRow: Int
+  let pixelFormat: MTLPixelFormat
 }
 
 enum MetalScreenshotEncoder {
@@ -52,7 +53,8 @@ enum MetalScreenshotEncoder {
       buffer: buffer,
       width: texture.width,
       height: texture.height,
-      bytesPerRow: bytesPerRow
+      bytesPerRow: bytesPerRow,
+      pixelFormat: texture.pixelFormat
     )
   }
 
@@ -102,10 +104,48 @@ enum MetalScreenshotEncoder {
 
   static let maximumPreviewWidth = 16_384
 
+  // Metal stores sRGB(alpha * linearColor); Core Graphics expects
+  // alpha * sRGB(linearColor). Tabulate the conversion once for 8-bit BGRA.
+  private static let premultipliedSRGB: [UInt8] = {
+    var table = [UInt8](repeating: 0, count: 256 * 256)
+    for channel in 0...255 {
+      let v = Double(channel) / 255
+      let linear = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+      for alpha in 1...255 {
+        let straight = min(1, linear * 255 / Double(alpha))
+        let encoded = straight <= 0.0031308 ? 12.92 * straight : 1.055 * pow(straight, 1 / 2.4) - 0.055
+        table[alpha * 256 + channel] = UInt8((encoded * Double(alpha)).rounded())
+      }
+    }
+    return table
+  }()
+
+  private static func imagePixels(_ readback: MetalScreenshotReadback) -> Data {
+    var pixels = Data(bytes: readback.buffer.contents(), count: readback.bytesPerRow * readback.height)
+    guard readback.pixelFormat == .bgra8Unorm_srgb else { return pixels }
+    let table = premultipliedSRGB
+    pixels.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+      for y in 0..<readback.height {
+        var i = y * readback.bytesPerRow
+        let end = i + readback.width * 4
+        while i < end {
+          let alpha = Int(bytes[i + 3])
+          if alpha != 255 {
+            let base = alpha * 256
+            bytes[i] = table[base + Int(bytes[i])]
+            bytes[i + 1] = table[base + Int(bytes[i + 1])]
+            bytes[i + 2] = table[base + Int(bytes[i + 2])]
+          }
+          i += 4
+        }
+      }
+    }
+    return pixels
+  }
+
   static func pngImage(from readback: MetalScreenshotReadback, maxWidth: Int?) throws
     -> (data: Data, width: Int, height: Int) {
-    let byteCount = readback.bytesPerRow * readback.height
-    let pixels = Data(bytes: readback.buffer.contents(), count: byteCount)
+    let pixels = imagePixels(readback)
     guard let provider = CGDataProvider(data: pixels as CFData) else {
       throw MetalScreenshotError.imageCreationFailed
     }

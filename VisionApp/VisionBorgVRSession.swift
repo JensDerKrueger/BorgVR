@@ -344,6 +344,7 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
           ),
           settings: BorgVRRenderSettingsSnapshot(
             sampleJitter: storedAppModel.sampleJitter,
+            blueNoiseJitter: storedAppModel.blueNoiseJitter,
             alphaEpsilon: Float(storedAppModel.alphaEpsilon),
             subbrickSkipping: storedAppModel.subbrickSkipping,
             opacityAdaptiveSampling: storedAppModel.opacityAdaptiveSampling,

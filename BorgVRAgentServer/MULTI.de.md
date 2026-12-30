@@ -73,6 +73,8 @@ Der erste Start lädt die Modellgewichte. Bei einem Fehler versucht das Skript, 
 sudo ./switch-model.sh --ai2
 ```
 
+Die [stabile Blockauswahl](README.de.md#stabile-blockauswahl-qwen4-fp8) ist eine separate Option für das bildfähige Profil `qwen4-35b-fp8`. Sie benötigt keinen Layoutwechsel. Das oben beschriebene Textprofil `--ai2-qwen4` unterstützt sie nicht.
+
 ## Andere Belegungen und Betrieb
 
 Eine vLLM-Instanz auf zwei GPUs testen, ohne umzuschalten:

@@ -1,15 +1,13 @@
 import Foundation
 import Compression
-import os
 
 // MARK: - BORGVRData
 
 /**
  A class that manages volumetric brick data including optional compression.
 
- It loads the dataset metadata, opens a memory‑mapped file for the data, and, if compression
- is enabled, allocates scratch buffers required for decompression. It provides methods to load
- a brick from the file (decompressing it if necessary), to allocate a buffer for brick data.
+ It loads the dataset metadata and opens a memory‑mapped file. Independent reads
+ decompress directly from that mapping into caller-owned brick buffers.
 
  This class conforms to the BORGVRDatasetProtocol.
  */
@@ -22,23 +20,17 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
   /// The memory‑mapped file containing the brick data.
   private let memoryMappedFile: MemoryMappedFile
 
-  /// A scratch buffer used during decompression (allocated only if compression is enabled).
-  private let compressionScratchBuffer: UnsafeMutableRawPointer?
-
-  /// A buffer used to temporarily hold compressed brick data (allocated only if compression is enabled).
-  private let compressedDataBuffer: UnsafeMutablePointer<UInt8>?
+  var supportsConcurrentBrickReads: Bool { true }
 
   /// The expected full brick size in bytes.
   private let fullBrickSize: Int
   private let voxelBrickSize: Int
-  /// Protects the shared decompression buffers during concurrent read-only operations.
-  private let brickReadLock = NSLock()
 
   // MARK: Initialization
 
   /**
    Initializes a new instance of BORGVRFileData by loading metadata from the specified file,
-   opening the associated memory‑mapped data file, and allocating compression buffers if needed.
+   and opening the associated memory‑mapped data file.
 
    - Parameter filename: The file name containing the dataset metadata.
    - Throws: An error if loading metadata or mapping the data file fails.
@@ -55,28 +47,6 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
     // Compute the expected size of a full brick.
     fullBrickSize = try metadata.fullBrickByteCount()
     voxelBrickSize = try metadata.voxelBrickByteCount()
-    // If compression is enabled, allocate buffers for scratch space and temporary compressed data.
-    if metadata.compression {
-      let scratchBufferSize = compression_decode_scratch_buffer_size(COMPRESSION_LZ4)
-      compressionScratchBuffer = UnsafeMutableRawPointer.allocate(
-        byteCount: scratchBufferSize,
-        alignment: MemoryLayout<UInt8>.alignment
-      )
-      compressedDataBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: fullBrickSize)
-    } else {
-      compressionScratchBuffer = nil
-      compressedDataBuffer = nil
-    }
-  }
-
-  /**
-   Deinitializes the BORGVRFileData instance, deallocating any allocated compression buffers.
-   */
-  deinit {
-    // Deallocate the compression scratch buffer if allocated.
-    compressionScratchBuffer?.deallocate()
-    // Deallocate the compressed data buffer if allocated.
-    compressedDataBuffer?.deallocate()
   }
 
   // MARK: Methods
@@ -97,12 +67,10 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
    - Parameters:
    - index: The 1D index of the brick.
    - outputBuffer: A pointer with capacity for a decoded voxel brick (`voxelBrickSize` bytes).
-   - Throws: A BORGVRDataError if the memory mapping is missing, compression buffers are unavailable,
+   - Throws: A BORGVRDataError if the memory mapping is missing,
    decompression fails, or the decompressed size does not match the expected full brick size.
    */
   public func getBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>) throws {
-    brickReadLock.lock()
-    defer { brickReadLock.unlock() }
     // Retrieve the metadata for the requested brick and load the brick.
     try getBrick(brickMeta: brickMetadata(at: index), outputBuffer: outputBuffer)
     try BorgVRASTCCodec.decodeInPlace(outputBuffer, metadata: metadata)
@@ -110,7 +78,7 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
 
   func getASTCBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>, synchronous: Bool) throws -> Bool {
     guard metadata.channelInterpretation.astcBlockSize != 0 else { return false }
-    try brickReadLock.withLock { try getBrick(brickMeta: brickMetadata(at: index), outputBuffer: outputBuffer) }
+    try getBrick(brickMeta: brickMetadata(at: index), outputBuffer: outputBuffer)
     return true
   }
 
@@ -136,13 +104,11 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
    - y: The y-coordinate index of the brick.
    - z: The z-coordinate index of the brick.
    - outputBuffer: A pointer with capacity for a decoded voxel brick (`voxelBrickSize` bytes).
-   - Throws: A BORGVRDataError if the memory mapping is missing, compression buffers are unavailable,
+   - Throws: A BORGVRDataError if the memory mapping is missing,
    decompression fails, or the decompressed size does not match the expected full brick size.
    */
   public func getBrick(level: Int, x: Int, y: Int, z: Int,
                        outputBuffer: UnsafeMutablePointer<UInt8>) throws {
-    brickReadLock.lock()
-    defer { brickReadLock.unlock() }
     // Retrieve the metadata for the requested brick and load the brick.
     try getBrick(brickMeta: metadata.getBrickMetadata(level: level, x: x, y: y, z: z),
                  outputBuffer: outputBuffer)
@@ -156,7 +122,7 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
    - Parameters:
    - brickMeta: The metadata for the brick to be loaded.
    - outputBuffer: A pointer to a memory area with capacity at least `fullBrickSize` bytes.
-   - Throws: A BORGVRDataError if the memory mapping is missing, compression buffers are unavailable,
+   - Throws: A BORGVRDataError if the memory mapping is missing,
    decompression fails, or the decompressed size does not match the expected full brick size.
    */
   private func getBrick(brickMeta: BrickMetadata,
@@ -166,21 +132,14 @@ final class BORGVRFileData: BORGVRDatasetProtocol {
     // If compression is enabled and the stored brick size is less than the full brick size,
     // decompress the brick data.
     if metadata.compression && brickMeta.size < fullBrickSize {
-      guard let compBuffer = compressedDataBuffer,
-            let scratchBuffer = compressionScratchBuffer else {
-        throw BORGVRDataError.compressionBuffersUnavailable
-      }
-
-      // Copy the compressed data from the memory-mapped file to the temporary buffer.
-      memcpy(compBuffer, brickPointer, brickMeta.size)
-
-      // Decompress the data into the output buffer.
+      // The mapping is read-only. Let Compression manage any per-call scratch
+      // space so independent decodes never share writable memory.
       let decompressedSize = compression_decode_buffer(
         outputBuffer,
         fullBrickSize,
-        compBuffer,
+        brickPointer,
         brickMeta.size,
-        scratchBuffer,
+        nil,
         COMPRESSION_LZ4
       )
 

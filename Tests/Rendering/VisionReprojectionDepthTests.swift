@@ -152,7 +152,35 @@ private enum VisionReprojectionDepthTests {
     print("Opaque ray-depth comparison passed (\(cases.count) GPU cases; \(boundaryRoundoff) within cutoff roundoff)")
   }
 
+  private static func testRayReuseMeasurement() throws {
+    var measurement = VisionRayReuseMeasurement<Int>()
+    let viewport = SIMD4<Float>(0, 0, 1024, 512)
+    func record(_ frame: Int, scene: Int = 0, behind: Bool = false) {
+      var right = matrix_identity_float4x4
+      // Only the far corners in the right eye drift by 1/8 pixel per frame.
+      right.columns.2.x = Float(frame) / 4096
+      if behind { right.columns.3.w = -1 }
+      measurement.record(scene: scene, matrices: [matrix_identity_float4x4, right],
+                         viewports: [viewport, viewport], low: .zero, high: SIMD3(repeating: 1),
+                         time: Double(frame) / 90, missing: frame == 0 || frame == 2)
+    }
+    for frame in 0...4 { record(frame) }
+    let rows = measurement.results
+    try require(rows.map(\.reused) == [0, 3, 4, 4, 4], "Stereo drift must use independent reference poses")
+    try require(rows[1].mean == 2.5 && rows[1].longest == 3 && rows[1].afterMiss == 1,
+                "Incorrect run lengths or paging opportunities")
+    record(5, scene: 1)
+    record(6, scene: 1, behind: true)
+    record(7, scene: 1)
+    record(18, scene: 1)
+    try require(measurement.frames == 8 && measurement.skipped == 1 &&
+                measurement.results.map(\.reused) == rows.map(\.reused),
+                "Scene change, invalid projection and time gap must break sequences")
+    print("Vision ray reuse measurement passed")
+  }
+
   static func main() throws {
+    try testRayReuseMeasurement()
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
       throw DepthTestFailure(message: "Metal device is required for reprojection depth tests")
     }

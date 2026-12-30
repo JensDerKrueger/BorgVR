@@ -34,12 +34,14 @@ struct AssistantPreviewRecord: Codable, Equatable {
     }
   }
 
-  var line: String {
-    if let isovalue { return "ISO \(isovalue); \(description)" }
-    guard let channel, let shape, let palette, let start, let end else { return description }
+  var settings: String? {
+    if let isovalue { return "ISO \(isovalue)" }
+    guard let channel, let shape, let palette, let start, let end else { return nil }
     let light = mode == VoiceAgentFeatures.Mode.lit.rawValue ? "lit" : "unlit"
-    return "\(shape) \(palette) ch\(channel) \(Float(start)) to \(Float(end)); \(light); \(description)"
+    return "\(shape) \(palette) ch\(channel) \(Float(start)) to \(Float(end)); \(light)"
   }
+
+  var line: String { settings.map { "\($0); \(description)" } ?? description }
 
   func candidate(id: String, channel requested: Int, modes: Set<VoiceAgentFeatures.Mode>,
                  usesIsovalue: Bool) -> AssistantPreviewTools.Candidate? {
@@ -77,9 +79,21 @@ struct AssistantPreviewSelection: Decodable {
   }
 }
 
+enum AssistantPreviewInput {
+  case descriptions([AssistantPreviewDescription])
+  case images([AssistantPreviewTools.Candidate])
+
+  var ids: [String] {
+    switch self {
+    case .descriptions(let rows): return rows.map(\.id)
+    case .images(let frames): return frames.map(\.id)
+    }
+  }
+}
+
 @MainActor
 protocol AssistantPreviewModel: AssistantDecisionModel {
-  func selectPreview(request: String, instructions: String, descriptions: [AssistantPreviewDescription]) async throws -> AssistantPreviewSelection
+  func selectPreview(request: String, instructions: String, previews: AssistantPreviewInput) async throws -> AssistantPreviewSelection
 }
 
 @MainActor

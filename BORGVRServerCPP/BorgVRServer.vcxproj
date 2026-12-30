@@ -25,6 +25,30 @@
       <Configuration>Release</Configuration>
       <Platform>ARM64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug Renderer|Win32">
+      <Configuration>Debug Renderer</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release Renderer|Win32">
+      <Configuration>Release Renderer</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug Renderer|x64">
+      <Configuration>Debug Renderer</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release Renderer|x64">
+      <Configuration>Release Renderer</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug Renderer|ARM64">
+      <Configuration>Debug Renderer</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release Renderer|ARM64">
+      <Configuration>Release Renderer</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>17.0</VCProjectVersion>
@@ -37,39 +61,78 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|ARM64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release Renderer|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release Renderer|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|ARM64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release Renderer|ARM64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
@@ -96,7 +159,38 @@
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release Renderer|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release Renderer|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|ARM64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release Renderer|ARM64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <_BuildHostArch>$(PROCESSOR_ARCHITECTURE)</_BuildHostArch>
+    <_BuildHostArch Condition="'$(PROCESSOR_ARCHITEW6432)'!=''">$(PROCESSOR_ARCHITEW6432)</_BuildHostArch>
+    <SERVER_RENDERER>0</SERVER_RENDERER>
+    <SERVER_RENDERER Condition="'$(Configuration)'=='Debug Renderer' Or '$(Configuration)'=='Release Renderer'">1</SERVER_RENDERER>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SERVER_RENDERER)'=='1'">
+    <!-- The SDK stores native libraries in Lib and cross-target libraries in separate directories. -->
+    <_VulkanLibDir>$(VULKAN_SDK)\Lib</_VulkanLibDir>
+    <_VulkanLibDir Condition="'$(Platform)'=='Win32'">$(VULKAN_SDK)\Lib32</_VulkanLibDir>
+    <_VulkanLibDir Condition="'$(Platform)'=='x64' And ('$(_BuildHostArch)'=='ARM64' Or Exists('$(VULKAN_SDK)\Lib-X64\vulkan-1.lib'))">$(VULKAN_SDK)\Lib-X64</_VulkanLibDir>
+    <_VulkanLibDir Condition="'$(Platform)'=='ARM64' And ('$(_BuildHostArch)'=='AMD64' Or Exists('$(VULKAN_SDK)\Lib-ARM64\vulkan-1.lib'))">$(VULKAN_SDK)\Lib-ARM64</_VulkanLibDir>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
@@ -193,6 +287,164 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>include</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release Renderer|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>include</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>include</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release Renderer|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>include</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug Renderer|ARM64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>include</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release Renderer|ARM64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalIncludeDirectories>include</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(SERVER_RENDERER)'=='1'">
+    <ClCompile>
+      <PreprocessorDefinitions>SERVER_RENDERER=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(VULKAN_SDK)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(_VulkanLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>vulkan-1.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Renderer\GSCInterpreter.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\VulkanContext.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\ServerRenderer.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClInclude Include="Renderer\GSCInterpreter.h" />
+    <ClInclude Include="Renderer\VulkanContext.h" />
+    <ClInclude Include="Renderer\ServerRenderer.h" />
+    <None Include="Renderer\headless.gsc" />
+    <ClCompile Include="Renderer\Volume.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClInclude Include="Renderer\Volume.h" />
+    <ClInclude Include="Renderer\Scene.h" />
+    <ClInclude Include="Renderer\EditedVolume.h" />
+    <ClCompile Include="Renderer\Scene.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\Transfer.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\Documents.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\EditedVolume.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\EditStorage.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\VolumeCommands.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\IsoSurface.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\MeshTexture.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="Renderer\SceneCommands.cpp">
+      <ExcludedFromBuild Condition="'$(SERVER_RENDERER)'!='1'">true</ExcludedFromBuild>
+    </ClCompile>
+    <None Include="Renderer\raycast.comp" />
+    <None Include="Renderer\volume.gsc" />
+    <None Include="Renderer\scene.gsc" />
+    <None Include="Renderer\probe.comp" />
+  </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\BorgVRAuthCrypto.cpp" />
     <ClCompile Include="src\BORGVRFileData.cpp" />
@@ -223,14 +475,27 @@
     <ClInclude Include="include\Socket.h" />
     <ClInclude Include="include\TCPServer.h" />
   </ItemGroup>
-  <Target Name="EmbedWebAssets" BeforeTargets="ClCompile">
+  <Target Name="CheckVulkanSDK" BeforeTargets="PrepareForBuild" Condition="'$(SERVER_RENDERER)'=='1' And '$(DesignTimeBuild)'!='true'">
+    <Error Condition="'$(VULKAN_SDK)'=='' Or !Exists('$(VULKAN_SDK)\Include\vulkan\vulkan.h')"
+           Text="Install the Windows Vulkan SDK and restart Visual Studio. VULKAN_SDK must point to the SDK root (currently '$(VULKAN_SDK)')." />
+    <Error Condition="!Exists('$(_VulkanLibDir)\vulkan-1.lib')"
+           Text="Missing $(_VulkanLibDir)\vulkan-1.lib. Install the Vulkan SDK libraries for $(Platform) or select a non-renderer configuration." />
+  </Target>
+  <Target Name="EmbedWebAssets" BeforeTargets="ClCompile" DependsOnTargets="SetBuildDefaultEnvironmentVariables">
+    <PropertyGroup>
+      <!-- CLToolExe and CLToolPath are optional overrides, not the resolved compiler. -->
+      <_WebAssetCompiler>$(CLToolExe)</_WebAssetCompiler>
+      <_WebAssetCompiler Condition="'$(_WebAssetCompiler)' == ''">cl.exe</_WebAssetCompiler>
+      <_WebAssetCompiler Condition="'$(CLToolPath)' != ''">$([System.IO.Path]::Combine('$(CLToolPath)', '$(_WebAssetCompiler)'))</_WebAssetCompiler>
+    </PropertyGroup>
+    <!-- The generator runs during the build. An x64 host cannot execute an ARM64 binary. -->
+    <PropertyGroup Condition="'$(_BuildHostArch)'=='AMD64' And '$(Platform)'=='ARM64'">
+      <_WebAssetCompiler>$(VC_ExecutablePath_x64_x64)\cl.exe</_WebAssetCompiler>
+      <_WebAssetEnv>$([MSBuild]::Escape('LIB=$(VC_LibraryPath_x64);$(WindowsSDK_LibraryPath_x64)'))</_WebAssetEnv>
+    </PropertyGroup>
     <MakeDir Directories="$(IntDir)EmbedWebAssets" />
-    <Exec
-      WorkingDirectory="$(IntDir)EmbedWebAssets"
-      Command="&quot;$(CLToolPath)$(CLToolExe)&quot; /nologo /std:c++17 /EHsc /I&quot;$(ProjectDir)include&quot; &quot;$(ProjectDir)tools\embed_web_assets.cpp&quot; &quot;$(ProjectDir)src\LZ4.cpp&quot; /Fe:embed_web_assets.exe" />
-    <Exec
-      WorkingDirectory="$(IntDir)EmbedWebAssets"
-      Command=".\embed_web_assets.exe --web-dir &quot;$(ProjectDir)..\web&quot; --out-dir &quot;$(ProjectDir)src&quot;" />
+    <Exec WorkingDirectory="$(IntDir)EmbedWebAssets" EnvironmentVariables="$(_WebAssetEnv)" Command="&quot;$(_WebAssetCompiler)&quot; /nologo /std:c++17 /EHsc /I&quot;$(ProjectDir)include&quot; &quot;$(ProjectDir)tools\embed_web_assets.cpp&quot; &quot;$(ProjectDir)src\LZ4.cpp&quot; /Fe:embed_web_assets.exe" />
+    <Exec WorkingDirectory="$(IntDir)EmbedWebAssets" Command=".\embed_web_assets.exe --web-dir &quot;$(ProjectDir)..\web&quot; --out-dir &quot;$(ProjectDir)src&quot;" />
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -38,16 +38,14 @@ public final class KnowledgeCommunication: ObservableObject {
 
   public struct Tokens: Sendable {
     public let estimate: Int
-    public let limit: Int
-    public let fallback: Bool
+    public let limit: Int?
     public let reserved: Int
     public var input: Int?
     public var output: Int?
 
-    public init(estimate: Int, limit: Int, fallback: Bool, reserved: Int) {
+    public init(estimate: Int, limit: Int?, reserved: Int) {
       self.estimate = estimate
       self.limit = limit
-      self.fallback = fallback
       self.reserved = reserved
     }
 
@@ -418,7 +416,7 @@ private struct CommunicationDetail: View {
               Text(verbatim: "\(model)   ↑ \(entry.sent) B   ↓ \(entry.received) B").foregroundStyle(.secondary)
             }
             if let tokens = entry.tokens {
-              Text(verbatim: "Tokens  \(tokens.counts)  ·  \(ke("Context budget")) \(tokens.fallback ? "≈" : "")\(tokens.limit)  ·  \(ke("Response reserve")) \(tokens.reserved)")
+              Text(verbatim: "Tokens  \(tokens.counts)  ·  \(ke("Context budget")) \(tokens.limit.map(String.init) ?? "?")  ·  \(ke("Response reserve")) \(tokens.reserved)")
                 .monospacedDigit()
             }
             if let elapsed = entry.duration, elapsed > .zero { Text(verbatim: seconds(elapsed)) }

@@ -68,6 +68,10 @@ private enum VolumeBoundingBoxTests {
     depthTextureDescriptor.usage = .renderTarget
     let depth = device.makeTexture(descriptor: depthTextureDescriptor)!
     let renderer = VolumeBoundingBoxRenderer()
+    // The marker fragment also declares the measurement rank texture, unused for boxes.
+    let placeholder = device.makeTexture(descriptor: MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false
+    ))!
 
     func sample(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
       var pixel = SIMD4<UInt8>.zero
@@ -86,6 +90,7 @@ private enum VolumeBoundingBoxTests {
       let buffer = queue.makeCommandBuffer()!
       let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor)!
       encoder.setRenderPipelineState(state)
+      encoder.setFragmentTexture(placeholder, index: TextureIndex.blueNoise.rawValue)
       encoder.setDepthStencilState(depthState)
       var projection = matrix_identity_float4x4
       projection.columns.3.z = 0.5

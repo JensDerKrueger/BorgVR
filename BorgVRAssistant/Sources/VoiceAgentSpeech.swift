@@ -5,11 +5,12 @@ import AVFoundation
 
 @MainActor
 final class VoiceAgentSpeech: ObservableObject {
-  private enum InputState { case idle, starting, recording }
+  private enum InputState { case idle, starting, recording, awaitingRelease, finalizing }
   @Published private var inputState = InputState.idle
   var isMicrophoneActive: Bool { inputState != .idle }
   var isRecording: Bool { inputState == .recording }
   @Published private(set) var transcript = ""
+  var onRecordingStopped: (() -> Void)?
   var onFinal: ((String) -> Void)?
   var onFailure: ((Error) -> Void)?
   private let engine = AVAudioEngine()
@@ -50,9 +51,10 @@ final class VoiceAgentSpeech: ObservableObject {
     engine.stop()
   }
 
-  func start(onDeviceOnly: Bool) async throws {
+  func start(onDeviceOnly: Bool, pushToTalk: Bool = false) async throws {
     cancel()
     let id = generation
+    transcript = ""
     inputState = .starting
     defer {
       if id == generation && inputState == .starting { inputState = .idle }
@@ -90,7 +92,6 @@ final class VoiceAgentSpeech: ObservableObject {
     request.requiresOnDeviceRecognition = onDeviceOnly
     self.request = request
     delivered = false
-    transcript = ""
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
     hasTap = true
     do {
@@ -109,13 +110,24 @@ final class VoiceAgentSpeech: ObservableObject {
         guard let self, self.generation == id, !self.delivered else { return }
         // Some local recognizers return an empty final result after endAudio().
         if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self.transcript = text }
-        if final { self.deliver(); return }
+        if self.inputState == .awaitingRelease { return }
+        if final {
+          if pushToTalk && self.isRecording {
+            // Some recognizers end an utterance before the user releases the key.
+            self.stopInput()
+            self.inputState = .awaitingRelease
+          } else {
+            self.deliver()
+          }
+          return
+        }
         if failed {
           if !self.isRecording && !self.transcript.isEmpty { self.deliver(); return }
           self.cancel()
           self.onFailure?(VoiceAgentError.speechUnavailable)
           return
         }
+        guard !pushToTalk, self.isRecording else { return }
         self.silence?.cancel()
         self.silence = Task { @MainActor [weak self] in
           do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
@@ -125,14 +137,22 @@ final class VoiceAgentSpeech: ObservableObject {
     }
     recordingDeadline = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .seconds(45)) } catch { return }
-      self?.finish()
+      guard let self, self.generation == id else { return }
+      if pushToTalk {
+        self.stopInput()
+        self.inputState = .awaitingRelease
+      } else {
+        self.finish()
+      }
     }
   }
 
   func finish() {
     if inputState == .starting { cancel(); return }
+    if inputState == .awaitingRelease { deliver(); return }
     guard isRecording else { return }
     stopInput()
+    inputState = .finalizing
     request?.endAudio()
     finalDeadline = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .seconds(3)) } catch { return }
@@ -205,6 +225,7 @@ final class VoiceAgentSpeech: ObservableObject {
   }
 
   private func stopInput() {
+    let wasRecording = isRecording
     silence?.cancel()
     recordingDeadline?.cancel()
     engine.stop()
@@ -213,6 +234,7 @@ final class VoiceAgentSpeech: ObservableObject {
     #if !os(macOS)
     audioSession.end(.recording)
     #endif
+    if wasRecording { onRecordingStopped?() }
   }
 }
 

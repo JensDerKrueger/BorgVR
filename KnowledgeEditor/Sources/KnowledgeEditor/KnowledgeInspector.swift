@@ -269,6 +269,8 @@ struct KnowledgeInspector: View {
     let scope = !linked.isEmpty ? "Linked rule" : rule.navigation ? "Unlinked rule" :
       (rule.operations.isEmpty ? "General rule" : "Operation rule")
     let suggestions = operations.map { $0.observations.union($0.changes).union(document.workflowIDs).union($0.protocols) }
+    let targets = (operations?.helpTools ?? []).union(document.workflowIDs)
+      .union([rule.help].compactMap { $0 }).subtracting(["workflow"]).sorted()
     return Group {
       identity(rule.id, subtitle: ke(scope), icon: rule.icon, active: activity?.ruleIDs.contains(rule.id) == true,
                canDelete: true) { id in
@@ -281,6 +283,13 @@ struct KnowledgeInspector: View {
       }
       .pickerStyle(.segmented)
       .disabled(!linked.allSatisfy { document.acceptsRule(at: $0, navigation: !rule.navigation) })
+      Picker(ke("Assistant help"), selection: ruleValue(rule, \.help)) {
+        Text(ke("Graph only")).tag(String?.none)
+        Text(ke("General workflow")).tag(Optional("workflow"))
+        Divider()
+        ForEach(targets, id: \.self) { name in Text(verbatim: name).tag(Optional(name)) }
+      }
+      .pickerStyle(.menu)
       multiline("Rule text", text: ruleValue(rule, \.text), height: 176)
       TokenEditor(title: "Operations", values: ruleValue(rule, \.operations), suggestions: suggestions)
       section("Linked nodes") {

@@ -37,6 +37,44 @@ public struct VoiceAgentButton: View {
   }
 }
 
+#if os(macOS) || os(visionOS)
+public struct VoiceInputFeedback: View {
+  @ObservedObject private var speech: VoiceAgentSpeech
+  @ObservedObject private var agent: VoiceAgentController
+  @Environment(\.openWindow) private var openWindow
+
+  public init(agent: VoiceAgentController) {
+    self.agent = agent
+    self.speech = agent.speech
+  }
+
+  public var body: some View {
+    if speech.isMicrophoneActive {
+      HStack {
+        if speech.isRecording {
+          Image(systemName: "mic.fill").foregroundStyle(.red)
+        } else {
+          ProgressView().controlSize(.small)
+        }
+        Text(speech.transcript.isEmpty ? voiceAgentText("Speak") : speech.transcript)
+          .lineLimit(2).truncationMode(.head)
+      }
+      .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+      .allowsHitTesting(false)
+    } else if agent.shortcutActive && (agent.errorText != nil || agent.annotationDeletion != nil ||
+                agent.editStateDeletion != nil || agent.volumeEditApproval != nil || agent.presentedFileSelection != nil) {
+      Button {
+        openWindow(id: VoiceAgentView.windowID)
+      } label: {
+        Label(agent.errorText ?? agent.status, systemImage: "exclamationmark.bubble")
+          .lineLimit(2)
+      }
+      .buttonStyle(.borderedProminent)
+    }
+  }
+}
+#endif
+
 public struct VoiceAgentView: View {
   public static let windowID = "VoiceAgent"
   @ObservedObject var agent: VoiceAgentController
@@ -433,18 +471,22 @@ private struct VoiceModelPickers: View {
     Picker(voiceAgentText("Agent mode"), selection: $selection.engine) {
       Text(voiceAgentText("Decision graph")).tag(VoiceAgentSettings.Engine.graph)
       Text(voiceAgentText("Baseline")).tag(VoiceAgentSettings.Engine.baseline)
+      Text(voiceAgentText("Native function calling")).tag(VoiceAgentSettings.Engine.native)
+      Text(voiceAgentText("Native with guided tools")).tag(VoiceAgentSettings.Engine.guided)
+      Text(voiceAgentText("Native with assistance")).tag(VoiceAgentSettings.Engine.assisted)
+      Text(voiceAgentText("Native with assistance and plan")).tag(VoiceAgentSettings.Engine.planned)
+      Text(voiceAgentText("Native with assistance and review")).tag(VoiceAgentSettings.Engine.verified)
     }
     Picker(voiceAgentText("General model"), selection: $selection.general) {
       profileOptions
     }
-    if selection.engine == .baseline {
+    if selection.engine != .graph {
       if profiles.first(where: { $0.id == selection.general })?.sharesImages != true {
         Text(voiceAgentText("Image sharing is disabled for the general model."))
           .font(.callout).foregroundStyle(.secondary)
       }
-    } else {
-      specialists
     }
+    if selection.engine.usesSpecialists { specialists }
   }
 
   private var specialists: some View {
@@ -570,10 +612,11 @@ public struct VoiceAgentSettingsView: View {
     }
     section("Model profiles") {
       profileList
-      Button(voiceAgentText("Add model profile"), systemImage: "plus") {
-        editingProfile = .init(provider: .vllm, name: "")
-      }
-      .disabled(settings.profiles.count >= VoiceAgentSettings.maximumProfiles)
+      #if os(macOS)
+      HStack(spacing: 8) { profileActions }
+      #else
+      profileActions
+      #endif
     }
     section("Assistant options") {
       #if os(macOS)
@@ -689,6 +732,21 @@ public struct VoiceAgentSettingsView: View {
         .accessibilityLabel(voiceAgentText("Speech rate"))
     }
     .disabled(!settings.speaks && !settings.speaksProgress)
+  }
+
+  @ViewBuilder private var profileActions: some View {
+    #if os(macOS)
+    let addLabel = voiceAgentText("Add")
+    #else
+    let addLabel = voiceAgentText("Add model profile")
+    #endif
+    Button(addLabel, systemImage: "plus") {
+      editingProfile = .init(provider: .vllm, name: "")
+    }
+    .help(voiceAgentText("Add model profile"))
+    .disabled(settings.profiles.count >= VoiceAgentSettings.maximumProfiles)
+    VoiceProfileTransfer(settings: settings)
+      .disabled(agent.busy)
   }
 
   @ViewBuilder private var profileList: some View {

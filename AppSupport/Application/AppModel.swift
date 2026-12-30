@@ -469,6 +469,35 @@ final class AppModel: ObservableObject {
     return instance
   }
 
+  func applyLoadedObjects(
+    markers: [VolumeMarker], meshInstances: [SceneMeshInstance], replacingExisting: Bool
+  ) {
+    if replacingExisting {
+      volumeMarkers = markers
+      replaceSceneMeshInstances(meshInstances)
+    } else {
+      // Markers and mesh instances share the object ID namespace, not asset IDs.
+      var usedIDs = Set(volumeMarkers.map(\.id)).union(sceneMeshInstances.map(\.id))
+      func availableID(_ proposed: UUID) -> UUID {
+        var id = proposed
+        while !usedIDs.insert(id).inserted { id = UUID() }
+        return id
+      }
+      volumeMarkers.append(contentsOf: markers.map { marker in
+        var copy = marker
+        copy.id = availableID(marker.id)
+        return copy
+      })
+      sceneMeshInstances.append(contentsOf: meshInstances.map { instance in
+        var copy = instance
+        copy.id = availableID(instance.id)
+        return copy
+      })
+      resolveSceneMeshAssets()
+    }
+    clearVolumeMarkerSelection()
+  }
+
   func replaceSceneMeshInstances(_ instances: [SceneMeshInstance]) {
     sceneMeshInstances = instances
     resolveSceneMeshAssets(for: instances)
@@ -582,6 +611,31 @@ final class AppModel: ObservableObject {
     selectedVolumeMeasurementID = measurement.id
     selectedVolumeMeasurementPointID = nil
     return measurement.id
+  }
+
+  func applyLoadedMeasurements(_ measurements: [VolumeMeasurement], replacingExisting: Bool) {
+    if replacingExisting {
+      replaceVolumeMeasurements(measurements)
+    } else if let extent = activeDatasetMetadata?.physicalExtentMeters {
+      var measurementIDs = Set(volumeMeasurements.map(\.id))
+      var pointIDs = Set(volumeMeasurements.flatMap { $0.points.map(\.id) })
+      func unique(_ proposed: UUID, in ids: inout Set<UUID>) -> UUID {
+        var id = proposed
+        while !ids.insert(id).inserted { id = UUID() }
+        return id
+      }
+      let copies = measurements.map { measurement in
+        let points = measurement.points.map {
+          VolumeMeasurementPoint(id: unique($0.id, in: &pointIDs), position: $0.position)
+        }
+        return VolumeMeasurement(
+          id: unique(measurement.id, in: &measurementIDs), name: measurement.name,
+          kind: measurement.kind, points: points, physicalExtent: extent
+        )
+      }
+      volumeMeasurements.append(contentsOf: copies)
+    }
+    clearVolumeMeasurementSelection()
   }
 
   func replaceVolumeMeasurements(_ measurements: [VolumeMeasurement]) {

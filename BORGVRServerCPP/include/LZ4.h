@@ -14,6 +14,9 @@ size_t compressBlock(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t ds
 // Decompress a raw LZ4 *block* (not the framed format).
 // Returns the number of bytes written to dst, or 0 on error.
 size_t decompressBlock(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t dstCapacity);
+
+// Bricks may use Apple's COMPRESSION_LZ4 framing instead of a raw block.
+size_t decompressBrick(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t dstCapacity);
 }
 
 /*

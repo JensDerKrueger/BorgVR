@@ -5,6 +5,9 @@
 #include "Logger.h"
 #include "ServerSync.h"
 #include "Socket.h"
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+#include "../Renderer/ServerRenderer.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -44,6 +47,10 @@ struct ServerConfiguration {
   uint16_t webPort = 0;
   std::string logFile;
   std::vector<ServerSyncEndpoint> syncServers;
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+  std::string script;
+  bool scriptAgent = false;
+#endif
 };
 
 static std::string basenameOf(const std::string& path) {
@@ -77,13 +84,27 @@ static bool parseInt(const std::string& s, int& out) {
   }
 }
 
-static std::string defaultDatasetDirectory() {
-#if defined(_WIN32)
-  const char* home = std::getenv("USERPROFILE");
+static bool readEnvironmentVariable(const char* name, std::string& value) {
+#if defined(_MSC_VER)
+  char* buffer = nullptr;
+  if (_dupenv_s(&buffer, nullptr, name) != 0) return false;
+  const std::unique_ptr<char, decltype(&std::free)> owned(buffer, &std::free);
+  value = owned ? owned.get() : "";
 #else
-  const char* home = std::getenv("HOME");
+  const char* buffer = std::getenv(name);
+  value = buffer ? buffer : "";
 #endif
-  return home && *home ? std::string(home) : std::filesystem::current_path().string();
+  return true;
+}
+
+static std::string defaultDatasetDirectory() {
+  std::string home;
+#if defined(_WIN32)
+  readEnvironmentVariable("USERPROFILE", home);
+#else
+  readEnvironmentVariable("HOME", home);
+#endif
+  return home.empty() ? std::filesystem::current_path().string() : home;
 }
 
 static void printUsage(const char* filename) {
@@ -106,6 +127,10 @@ static void printUsage(const char* filename) {
     << "  --sync-server <host> <port> <interval> [password]\n"
     << "                                  Synchronize server content at intervals of at least\n"
     << "                                  10 seconds. Repeat for fallback sources.\n"
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+    << "  --gsc <file>                    Run a local script and exit without listening.\n"
+    << "  --gsc-agent <file>              Same, with the analysis adapter on stdin/stdout.\n"
+#endif
     << "  --version, -v                   Show the version.\n"
     << "  --help, -h                      Show this help.\n\n"
     << "Examples:\n"
@@ -161,6 +186,10 @@ static void printStartupBanner(const ServerConfiguration& configuration, LogLeve
   } else {
     std::cout << " WebGPU frontend   : disabled\n";
   }
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+  std::cout << " Vulkan renderer   : "
+            << (server_renderer::vulkanBuiltIn() ? "built in (gsc <file>)" : "unavailable (GSC only)") << "\n";
+#endif
 
   if (configuration.syncServers.empty()) {
     std::cout << " Sync servers      : disabled\n";
@@ -667,6 +696,14 @@ static ArgumentParseResult parseArguments(int argc,
         return ArgumentParseResult::ExitFailure;
       }
       configuration.datasetDirectory = value;
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+    } else if (option=="--gsc" || option=="--gsc-agent") {
+      if (!configuration.script.empty() ||
+          !requireArgumentValue(argc,argv,index,option,value,logger) || value.empty())
+        return ArgumentParseResult::ExitFailure;
+      configuration.script=value;
+      configuration.scriptAgent=option=="--gsc-agent";
+#endif
     } else if (option == "--port" || option == "-p") {
       if (!requireArgumentValue(argc, argv, index, option, value, logger)) {
         return ArgumentParseResult::ExitFailure;
@@ -788,6 +825,9 @@ static void printConsoleHelp() {
     << "  l3 Log errors only.\n"
     << "  i  Show the startup and server configuration information.\n"
     << "  r  Refresh the server catalog now.\n"
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+    << "  gsc <file>  Execute a local server renderer script.\n"
+#endif
     << "  h  Show this command list.\n"
     << "  q  Stop the server and quit.\n"
     << std::flush;
@@ -798,8 +838,9 @@ int main(int argc, char** argv) {
   auto logger = std::make_shared<Logger>(LogLevel::Info);
 
   ServerConfiguration configuration;
-  if (const char* password = std::getenv("BORGVR_SERVER_PASSWORD")) {
-    configuration.password = password;
+  if (!readEnvironmentVariable("BORGVR_SERVER_PASSWORD", configuration.password)) {
+    logger->error("Unable to read BORGVR_SERVER_PASSWORD.");
+    return 2;
   }
   const auto parseResult = parseArguments(argc, argv, configuration, logger);
   if (parseResult != ArgumentParseResult::Run) {
@@ -817,6 +858,27 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+  if (!configuration.script.empty()) {
+    try {
+      const auto datasets=scanDatasetDirectory(configuration.datasetDirectory,logger);
+      const auto meshes=scanMeshDirectory(configuration.datasetDirectory,logger);
+      auto lookup=[](const auto& items,const std::string& id) -> std::filesystem::path {
+        for (const auto& entry:items) if (entry.id==id) return entry.filename;
+        return {};
+      };
+      server_renderer::runGSC(std::filesystem::u8path(configuration.script),
+        configuration.scriptAgent?std::cerr:std::cout,
+        [&](const std::string& id){return lookup(datasets,id);},
+        [&](const std::string& id){return lookup(meshes,id);},
+        configuration.scriptAgent?server_renderer::stdioAnalysis:server_renderer::Analysis{});
+      return 0;
+    } catch (const std::exception& e) {
+      std::cerr<<"GSC: "<<e.what()<<'\n';
+      return 1;
+    }
+  }
+#endif
   printStartupBanner(configuration, logger->minLevel());
 
   auto datasets = scanDatasetDirectory(configuration.datasetDirectory, logger);
@@ -946,6 +1008,33 @@ int main(int argc, char** argv) {
       logger->info("Server catalog refreshed.");
     } else if (command == "h" || command == "H" || command == "?") {
       printConsoleHelp();
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+    } else if ((command.compare(0, 3, "gsc") == 0 || command.compare(0, 3, "GSC") == 0) &&
+               (command.size() == 3 || command[3] == ' ' || command[3] == '\t')) {
+      auto file = trimCopy(command.substr(3));
+      if (file.size() >= 2 && (file.front() == '"' || file.front() == '\'') && file.back() == file.front())
+        file = file.substr(1, file.size()-2);
+      if (file.empty()) {
+        logger->warning("Usage: gsc <file>");
+        continue;
+      }
+      try {
+        server_renderer::runGSC(std::filesystem::u8path(file), std::cout,
+          [&](const std::string& id) -> std::filesystem::path {
+            for (const auto& entry : server.datasetsSnapshot()) {
+              if (entry.id == id) return entry.filename;
+            }
+            return {};
+          },
+          [&](const std::string& id) -> std::filesystem::path {
+            MeshFileInfo asset;
+            if (server.findMeshFileById(id, asset)) return asset.filename;
+            return {};
+          });
+      } catch (const std::exception& error) {
+        logger->error(std::string("GSC: ") + error.what());
+      }
+#endif
     } else if (!command.empty()) {
       logger->warning("Unknown command: " + command + ". Type 'h' for help.");
     }

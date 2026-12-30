@@ -346,21 +346,26 @@ final class BorgVRScriptRunner: ObservableObject {
   }
 
   private func registerCommands() {
+    let captureFrame = { [weak self] (size: Int, previous: RenderPreviewImage?, includeAlpha: Bool) async throws -> RenderPreviewImage in
+      guard let service = self?.commandService, let model = self?.appModel, model.rendererHasActiveDataset
+      else { throw BorgVRMCPCommandError.noDataset }
+      try await service.waitUntilRendered(after: model.completedRenderFrameCount, timeout: 5)
+      if includeAlpha, let frame = try await service.captureRenderPreview(maxWidth: size, previous: previous?.frame) {
+        return .raw(frame)
+      }
+      let screenshot = try await service.captureScreenshot(includeAlpha: includeAlpha, maxWidth: size)
+      guard let image = RenderPreviewImage.decodePNG(screenshot.pngData) else { throw RenderPreviewCapture.Failure.encoding }
+      return image
+    }
     imaging.register(in: interpreter, smoothstep: { [weak self] channel, ramp, palette in
       guard let session = self?.session, let service = self?.commandService else { throw BorgVRMCPCommandError.noDataset }
       let count = try service.transferFunction(channel: channel).samples.count
       let samples = ramp.samples(count: count, rainbow: palette == "rainbow")
       try session.perform(.setTransferFunction(.init(channel: channel, samples: samples)), source: .gsc)
-    }, capture: { [weak self] size, previous in
-      guard let service = self?.commandService, let model = self?.appModel, model.rendererHasActiveDataset
-      else { throw BorgVRMCPCommandError.noDataset }
-      try await service.waitUntilRendered(after: model.completedRenderFrameCount, timeout: 5)
-      if let frame = try await service.captureRenderPreview(maxWidth: size, previous: previous?.frame) {
-        return .raw(frame)
-      }
-      let screenshot = try await service.captureScreenshot(includeAlpha: true, maxWidth: size)
-      guard let image = RenderPreviewImage.decodePNG(screenshot.pngData) else { throw RenderPreviewCapture.Failure.encoding }
-      return image
+    }, capture: { size, previous in
+      try await captureFrame(size, previous, true)
+    }, captureWithBackground: { size in
+      try await captureFrame(size, nil, false)
     }, difference: { before, after in
       try await before.compare(to: after, color: true, useGPU: true, verify: false).fraction
     }, progress: { [weak self] current, total in
@@ -559,12 +564,7 @@ final class BorgVRScriptRunner: ObservableObject {
       self?.takeScreenshot(filename: nil) ?? .callbackError
     }
 
-    register("screenshot", [.string]) { [weak self] args in
-      self?.takeScreenshot(filename: args.string(0)) ?? .callbackError
-    }
-    register("screenshot", [.string, .bool]) { [weak self] args in
-      self?.takeScreenshot(filename: args.string(0), includeAlpha: args.bool(1)) ?? .callbackError
-    }
+    // The interpreter takes the first match; strings also accept flags and widths.
     register("screenshot", [.bool]) { [weak self] args in
       self?.takeScreenshot(filename: nil, includeAlpha: args.bool(0)) ?? .callbackError
     }
@@ -573,6 +573,12 @@ final class BorgVRScriptRunner: ObservableObject {
     }
     register("screenshot", [.bool, .int]) { [weak self] args in
       self?.takeScreenshot(filename: nil, includeAlpha: args.bool(0), maxWidth: args.int(1)) ?? .callbackError
+    }
+    register("screenshot", [.string]) { [weak self] args in
+      self?.takeScreenshot(filename: args.string(0)) ?? .callbackError
+    }
+    register("screenshot", [.string, .bool]) { [weak self] args in
+      self?.takeScreenshot(filename: args.string(0), includeAlpha: args.bool(1)) ?? .callbackError
     }
     register("screenshot", [.string, .int]) { [weak self] args in
       self?.takeScreenshot(filename: args.string(0), maxWidth: args.int(1)) ?? .callbackError
@@ -994,6 +1000,15 @@ final class BorgVRScriptRunner: ObservableObject {
       self?.performAnnotationCommand(.clearObjects) ?? .callbackError
     }
 
+    register("savemeasurements", [.string]) { [weak self] args in
+      self?.measurementFile(args.string(0), save: true) ?? .callbackError
+    }
+    register("loadmeasurements", [.string]) { [weak self] args in
+      self?.measurementFile(args.string(0), save: false) ?? .callbackError
+    }
+    register("loadmeasurements", [.string, .bool]) { [weak self] args in
+      self?.measurementFile(args.string(0), save: false, replace: args.bool(1)) ?? .callbackError
+    }
     register("setmeasurement", [.string, .string, .string, .restString]) {
       [weak self] args in
       self?.setMeasurement(args) ?? .callbackError
@@ -2284,12 +2299,11 @@ final class BorgVRScriptRunner: ObservableObject {
           "Marker dataset mismatch: file=\(contents.datasetID), active=\(datasetID); loading as requested."
         )
       }
-      if replacingExisting {
-        appModel.volumeMarkers = contents.markers
-      } else {
-        appModel.volumeMarkers.append(contentsOf: markersWithUniqueIDs(contents.markers))
-      }
-      appModel.clearVolumeMarkerSelection()
+      appModel.applyLoadedObjects(
+        markers: contents.markers,
+        meshInstances: contents.meshInstances,
+        replacingExisting: replacingExisting
+      )
       synchronizeMarkers()
       return logInfo("Markers loaded: \(url.path)")
     } catch {
@@ -2312,7 +2326,8 @@ final class BorgVRScriptRunner: ObservableObject {
       )
       let data = try VolumeMarkerDocument.encode(
         datasetID: datasetID,
-        markers: appModel.volumeMarkers
+        markers: appModel.volumeMarkers,
+        meshInstances: appModel.sceneMeshInstances
       )
       try data.write(to: url, options: .atomic)
       return logInfo("Markers saved: \(url.path)")
@@ -2408,6 +2423,35 @@ final class BorgVRScriptRunner: ObservableObject {
     return performAnnotationCommand(.removeObject(id))
   }
 
+  private func measurementFile(_ filename: String, save: Bool, replace: Bool = true) -> CommandResultCode {
+    guard let appModel, let datasetID = appModel.activeDataset?.uniqueId,
+          appModel.activeDatasetMetadata != nil else { return .callbackError }
+    let url = scriptFileURL(filename: filename, defaultExtension: BorgVRMeasurementFormat.fileExtension)
+    let accessURL = storedAppModel?.startAccessingDataDirectory()
+    defer { storedAppModel?.stopAccessingDataDirectory(accessURL) }
+    do {
+      if save {
+        let data = try VolumeMeasurementDocument.encode(
+          datasetID: datasetID, measurements: appModel.volumeMeasurements
+        )
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        return logInfo("Measurements saved: \(url.path)")
+      }
+      let contents = try VolumeMeasurementDocument.decode(from: Data(contentsOf: url, options: .mappedIfSafe))
+      if contents.datasetID.caseInsensitiveCompare(datasetID) != .orderedSame {
+        logInfo("Measurement dataset mismatch: file=\(contents.datasetID), active=\(datasetID); loading as requested.")
+      }
+      appModel.applyLoadedMeasurements(contents.measurements, replacingExisting: replace)
+      session?.commitExternalMutation(source: .gsc, domain: .measurements)
+      sharePlay?.synchronizeMeasurements(immediately: true)
+      return logInfo("Measurements loaded: \(url.path)")
+    } catch {
+      logError("Measurement file \(url.path): \(error.localizedDescription)")
+      return .callbackError
+    }
+  }
+
   private func setMeasurement(_ args: [CommandArg]) -> CommandResultCode {
     guard let id = UUID(uuidString: args.string(0)),
           let kind = VolumeMeasurementKind(rawValue: args.string(1)) else {
@@ -2458,18 +2502,6 @@ final class BorgVRScriptRunner: ObservableObject {
       return .success
     } catch {
       return .invalidArguments
-    }
-  }
-
-  private func markersWithUniqueIDs(_ markers: [VolumeMarker]) -> [VolumeMarker] {
-    var usedIDs = Set(appModel?.volumeMarkers.map(\.id) ?? [])
-    return markers.map { marker in
-      var marker = marker
-      if usedIDs.contains(marker.id) {
-        marker.id = UUID()
-      }
-      usedIDs.insert(marker.id)
-      return marker
     }
   }
 

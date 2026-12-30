@@ -147,7 +147,8 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
     "screenFieldOfView": 45.0,
     "parallelProjection": false,
     "showDatasetBoundingBox": false,
-    "sampleJitter": false,
+    "sampleJitter": true,
+    "blueNoiseJitter": true,
     "alphaEpsilon": 0.0,
     "subbrickSkipping": true,
     "atlasCompression": defaultAtlasCompression,
@@ -233,6 +234,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
   @AppStorage("showDatasetBoundingBox")
   var showDatasetBoundingBox: Bool = AppSettings.bool("showDatasetBoundingBox")
   @AppStorage("sampleJitter") var sampleJitter: Bool = AppSettings.bool("sampleJitter")
+  @AppStorage("blueNoiseJitter") var blueNoiseJitter: Bool = AppSettings.bool("blueNoiseJitter")
   @AppStorage("atlasCompression") var atlasCompression: Int = AppSettings.int("atlasCompression")
   @AppStorage("alphaEpsilon") var alphaEpsilon: Double = AppSettings.double("alphaEpsilon")
   @AppStorage("subbrickSkipping") var subbrickSkipping: Bool = AppSettings.bool("subbrickSkipping") {
@@ -328,6 +330,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
   }
 
   init() {
+    BorgVRSettingsStore.initializeSampleJitter()
     clampAtlasSizeToSupportedRange()
     loadServers()
   }
@@ -432,6 +435,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
     parallelProjection = Self.boolDefault("parallelProjection")
     oversampling = Self.doubleDefault("oversampling")
     sampleJitter = Self.boolDefault("sampleJitter")
+    blueNoiseJitter = Self.boolDefault("blueNoiseJitter")
     atlasCompression = Self.intDefault("atlasCompression")
     alphaEpsilon = Self.doubleDefault("alphaEpsilon")
     subbrickSkipping = Self.boolDefault("subbrickSkipping")

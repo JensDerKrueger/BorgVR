@@ -1,5 +1,4 @@
 import BorgVRAssistant
-import BorgVRTF2D
 import Foundation
 import Combine
 import CryptoKit
@@ -109,6 +108,8 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
     #endif
     let interactions = ui.interactionModes
     var result = VoiceAgentFeatures()
+    let active = VoiceAgentFeatures.Mode(rawValue: service.applicationState().renderMode)
+    result.activeModeIs2D = active == .lit2D || active == .unlit2D
     result.modes = Set(ui.renderModeIDs.compactMap(RenderMode.init(rawValue:)).map { mode in
       switch mode {
       case .transferFunction1D: .unlit
@@ -144,10 +145,6 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
                 "items": ["type": "string", "maxLength": 128]],
         "histogram": ["type": "boolean"]
       ]] as [String: Any]
-    }
-    // The MCP description names both display modes, even when only one is enabled locally.
-    if let index = tools.firstIndex(where: { $0["name"] as? String == "set_transfer_function_2d" }) {
-      tools[index]["description"] = TransferFunction2D.primitiveListDescription + " Does not switch render mode."
     }
     return tools + (beginImport == nil ? [] : VoiceAgentPolicy.importCatalog)
   }
@@ -582,7 +579,7 @@ final class BorgVRVoiceAgentBridge: VoiceAgentApplicationBridge {
       var applying = false
       do {
         try BorgVRCommandExecutionContext.$originOverride.withValue(origin) {
-          try service.loadVisualizationState(from: url) {
+          try service.loadVisualizationState(from: url, allow2D: false) {
             try validateContext()
             willCommit()
             applying = true

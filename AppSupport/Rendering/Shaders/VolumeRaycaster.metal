@@ -198,12 +198,20 @@ inline float raySamplePhase(float3 entryPoint, float3 direction, uint layerIndex
   return hash13(voxelEntry + voxelDirection * 97.0 + float3(float(layerIndex) * 31.0));
 }
 
+inline float jitterPhase(FragmentUniforms uniforms, float4 position,
+                         texture2d<float, access::read> noise) {
+  if (uniforms.sampleJitter < 1.5 || noise.get_width() != 128) return 0.5;
+  // Same rank centers and shift relative to measurement coverage as in raycast.comp.
+  uint2 pixel = (uint2(position.xy) + uint2(47, 83)) & 127u;
+  return (round(noise.read(pixel).r * 255.0) + 0.5) / 256.0;
+}
+
 inline float samplingPhase(FragmentUniforms uniforms,
                            float3 entryPoint,
                            float3 direction,
                            uint layerIndex,
                            float defaultPhase) {
-  return uniforms.sampleJitter > 0.5 ? raySamplePhase(entryPoint, direction, layerIndex) : defaultPhase;
+  return uniforms.sampleJitter == 1.0 ? raySamplePhase(entryPoint, direction, layerIndex) : defaultPhase;
 }
 
 inline bool usesParallelProjection(FragmentUniforms uniforms) {
@@ -320,6 +328,77 @@ vertex VertexToFragment VOLUME_VERTEX_SHADER_NAME(
 }
 
 
+// One slot per covered screen pixel. Only the exact prefix up to the first
+// miss may survive a pass; coarser substitutes still contribute to the preview.
+struct RayProgress {
+  device uint4 *slot;
+  bool resume;
+
+  bool begin(thread float3 &position, thread float &t, thread VolumeFragmentOutput &out) {
+    if (!slot || !resume) return false;
+    uint4 header = slot[0];
+    if (header.w == 0xffffffffu) {
+      out = volumeFragmentOutput(as_type<half4>(header.xy));
+      out.interactionDepth = as_type<float>(header.z);
+      return true;
+    }
+    if (header.w != 0u) {
+      position = as_type<float3>(header.xyz);
+      t = as_type<float>(header.w);
+    }
+    return false;
+  }
+
+  void restore(float t, thread float4 &acc, thread float &opacity,
+               thread float3 &hit, thread float &strongest) {
+    if (t == 0) return;
+    acc = as_type<float4>(slot[1]);
+    // Only rays without geometry are resumed, so visible and picking opacity coincide.
+    opacity = acc.a;
+    float4 interaction = as_type<float4>(slot[2]);
+    hit = interaction.xyz;
+    strongest = interaction.w;
+  }
+
+  void suspend(float3 position, float t) {
+    if (!slot) return;
+    slot[0] = as_type<uint4>(float4(position,t));
+    slot = nullptr; // Do not overwrite this checkpoint with a preview result.
+  }
+
+  void suspend(float3 position, float t, float4 acc, float3 hit, float strongest) {
+    if (!slot) return;
+    slot[1] = as_type<uint4>(acc);
+    slot[2] = as_type<uint4>(float4(hit,strongest));
+    suspend(position,t);
+  }
+
+  VolumeFragmentOutput finish(VolumeFragmentOutput out) {
+    if (slot) slot[0] = uint4(as_type<uint2>(out.color),as_type<uint>(out.interactionDepth),0xffffffffu);
+    return out;
+  }
+};
+
+#if VOLUME_RAY_CONTINUATION
+#define VOLUME_RAY_PARAMETERS , device uint4 *rayState [[buffer(FragmentBufferIndexRayState)]], constant uint2 &rayLayout [[buffer(FragmentBufferIndexRayLayout)]]
+inline RayProgress rayProgress(device uint4 *state, uint2 layout, float4 pixel, float markerDepth, uint stride) {
+  if (!layout.x) return {nullptr, false};
+  device uint4 *slot = state + (uint(pixel.y) * layout.x + uint(pixel.x)) * stride;
+  // Geometry can move between frames. Recast its pixels, including picking behind it.
+  if (markerDepth > 0) {
+    slot[0] = uint4(0);
+    return {nullptr, false};
+  }
+  return {slot, layout.y != 0};
+}
+#define VOLUME_PROGRESS(STRIDE) rayProgress(rayState, rayLayout, in.position, markerDepth, STRIDE)
+#define VOLUME_TF_PROGRESS , VOLUME_PROGRESS(3)
+#else
+#define VOLUME_RAY_PARAMETERS
+#define VOLUME_PROGRESS(STRIDE) RayProgress{nullptr, false}
+#define VOLUME_TF_PROGRESS
+#endif
+
 // MARK: - Transfer Function Fragment Shader
 
 // Integer spans stay on the base sampling lattice and stop at the current cell boundary.
@@ -361,7 +440,7 @@ inline VolumeFragmentOutput raycastTransferFunction(
 #if VOLUME_SUBBRICK_SKIPPING
                                 , device const uint *subbrickMasks, uint subbrickEnabled
 #endif
-                                ) {
+                                , float defaultPhase = 0.5, RayProgress progress = {nullptr, false}) {
   FragmentUniforms uniforms = uniformsArray.uniforms[viewIndex];
   constexpr sampler s(address::clamp_to_border, filter::linear);
 
@@ -384,7 +463,7 @@ inline VolumeFragmentOutput raycastTransferFunction(
 
   float3 voxelSpaceDirection = transformToPoolSpace(direction, oversampling);
   float  stepSize            = length(voxelSpaceDirection);
-  float  samplePhase         = samplingPhase(uniforms, entryPoint, direction, viewIndex, 0.5);
+  float  samplePhase         = samplingPhase(uniforms, entryPoint, direction, viewIndex, defaultPhase);
 
   // Initialize ray marching
   float3 currentPos = entryPoint;
@@ -398,6 +477,10 @@ inline VolumeFragmentOutput raycastTransferFunction(
   float t           = 0;
   uint  brickCount  = 0;
 
+  VolumeFragmentOutput cached;
+  if (progress.begin(currentPos, t, cached)) return cached;
+  progress.restore(t, accColor, interactionOpacity, interactionPosition, strongestContribution);
+
   // March until exit or full opacity
   while (t < 0.9999) {
     float currentDepth = mix(entryDepth, exitDepth, t);
@@ -410,11 +493,14 @@ inline VolumeFragmentOutput raycastTransferFunction(
                                             hashBuffer, false
                                             );
 
+#if VOLUME_RAY_CONTINUATION
+    if (brickResult.substitute) progress.suspend(currentPos, t, accColor, interactionPosition, strongestContribution);
+#endif
 #if STOP_ON_MISS == 1
     if (brickResult.substitute) {
-      return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+      return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
                                  uniforms, strongestContribution > 0, interactionPosition,
-                                 positionAtOpaqueGeometry);
+                                 positionAtOpaqueGeometry));
     }
 #endif
 
@@ -507,8 +593,8 @@ inline VolumeFragmentOutput raycastTransferFunction(
           // The visible color may stop at opaque geometry, while interaction depth
           // keeps searching the volume independently.
           if (interactionOpacity > 0.99) {
-            return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
-                                       uniforms, true, interactionPosition, positionAtOpaqueGeometry);
+            return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+                                       uniforms, true, interactionPosition, positionAtOpaqueGeometry));
           }
           i += span;
         }
@@ -522,19 +608,20 @@ inline VolumeFragmentOutput raycastTransferFunction(
     // Safety cap to prevent infinite loops
     brickCount++;
     if (brickCount == MAX_ITERATIONS) {
-      return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+      return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
                                  uniforms, strongestContribution > 0, interactionPosition,
-                                 positionAtOpaqueGeometry);
+                                 positionAtOpaqueGeometry));
     }
   }
 
-  return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+  return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
                              uniforms, strongestContribution > 0, interactionPosition,
-                             positionAtOpaqueGeometry);
+                             positionAtOpaqueGeometry));
 }
 
 fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_TF_NAME(
                                 VertexToFragment in [[stage_in]] VOLUME_SHADER_AMP_PARAMETER,
+                                texture2d<float, access::read> noise [[texture(TextureIndexBlueNoise)]],
                                 texture3d<float> volumeAtlas [[texture(TextureIndexVolumeAtlas)]],
                                 texture3d<float> secondaryVolumeAtlas [[texture(TextureIndexVolumeAtlasSecondary)]],
                                 texture1d<half> transferFunc [[texture(TextureIndexTransferFunction)]],
@@ -547,7 +634,7 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_TF_NAME(
                                 device atomic_uint* hashBuffer [[buffer(FragmentBufferIndexHashTable)]]
                                 VOLUME_SHADER_RATE_MAP_PARAMETER
                                 VOLUME_SHADER_MARKER_PARAMETER
-                                VOLUME_SHADER_SUBBRICK_PARAMETER) {
+                                VOLUME_SHADER_SUBBRICK_PARAMETER VOLUME_RAY_PARAMETERS) {
   float markerDepth = markerDepthAtFragment(in.position,
                                             uint(VOLUME_SHADER_UNIFORM_INDEX)
                                             VOLUME_SHADER_MARKER_ARGUMENT);
@@ -558,30 +645,31 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_TF_NAME(
                                              VOLUME_SHADER_RATE_MAP_ARGUMENT);
   // Specialize per ray: most pixels have no geometry depth and need no state
   // for stopping visible color while independently continuing the picking ray.
+  float phase = jitterPhase(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX], in.position, noise);
   #if VOLUME_OPACITY_ADAPTIVE_SAMPLING
   if (uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].opacityAdaptiveSampling != 0) {
     if (markerDepth > 0.0) {
       return raycastTransferFunction<true, true>(
         in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling,
         volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-        uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT);
+        uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
     }
     return raycastTransferFunction<false, true>(
       in, uint(VOLUME_SHADER_UNIFORM_INDEX), 0.0, oversampling,
       volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
   }
   #endif
   if (markerDepth > 0.0) {
     return raycastTransferFunction<true>(
       in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling,
       volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
   }
   return raycastTransferFunction<false>(
     in, uint(VOLUME_SHADER_UNIFORM_INDEX), 0.0, oversampling,
     volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT);
+    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
 }
 
 /**
@@ -615,7 +703,7 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
 #if VOLUME_SUBBRICK_SKIPPING
                                 , device const uint *subbrickMasks, uint subbrickEnabled
 #endif
-                                ) {
+                                , float defaultPhase = 0.5, RayProgress progress = {nullptr, false}) {
   FragmentUniforms uniforms = uniformsArray.uniforms[viewIndex];
   constexpr sampler s(address::clamp_to_border, filter::linear);
 
@@ -638,7 +726,7 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
 
   float3 voxelSpaceDirection = transformToPoolSpace(direction, oversampling);
   float  stepSize            = length(voxelSpaceDirection);
-  float  samplePhase         = samplingPhase(uniforms, entryPoint, direction, viewIndex, 0.5);
+  float  samplePhase         = samplingPhase(uniforms, entryPoint, direction, viewIndex, defaultPhase);
 
   // Initialize ray marching
   float3 currentPos = entryPoint;
@@ -652,6 +740,10 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
   float t           = 0;
   uint  brickCount  = 0;
 
+  VolumeFragmentOutput cached;
+  if (progress.begin(currentPos, t, cached)) return cached;
+  progress.restore(t, accColor, interactionOpacity, interactionPosition, strongestContribution);
+
   // March until exit or full opacity
   while (t < 0.9999) {
     float currentDepth = mix(entryDepth, exitDepth, t);
@@ -664,11 +756,14 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
                                             hashBuffer, false
                                             );
 
+#if VOLUME_RAY_CONTINUATION
+    if (brickResult.substitute) progress.suspend(currentPos, t, accColor, interactionPosition, strongestContribution);
+#endif
 #if STOP_ON_MISS == 1
     if (brickResult.substitute) {
-      return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+      return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
                                  uniforms, strongestContribution > 0, interactionPosition,
-                                 positionAtOpaqueGeometry);
+                                 positionAtOpaqueGeometry));
     }
 #endif
 
@@ -800,8 +895,8 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
           // The visible color may stop at opaque geometry, while interaction depth
           // keeps searching the volume independently.
           if (interactionOpacity > 0.99) {
-            return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
-                                       uniforms, true, interactionPosition, positionAtOpaqueGeometry);
+            return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+                                       uniforms, true, interactionPosition, positionAtOpaqueGeometry));
           }
           i += span;
         }
@@ -816,20 +911,21 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
     // Safety cap to prevent infinite loops
     brickCount++;
     if (brickCount == MAX_ITERATIONS) {
-      return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+      return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
                                  uniforms, strongestContribution > 0, interactionPosition,
-                                 positionAtOpaqueGeometry);
+                                 positionAtOpaqueGeometry));
     }
   }
 
-  return visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
+  return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
                              uniforms, strongestContribution > 0, interactionPosition,
-                             positionAtOpaqueGeometry);
+                             positionAtOpaqueGeometry));
 }
 
 #define CLASSIFIED_FRAGMENT(NAME, TEXTURE, TWO_D, LIT) \
 fragment VolumeFragmentOutput NAME( \
     VertexToFragment in [[stage_in]] VOLUME_SHADER_AMP_PARAMETER, \
+    texture2d<float, access::read> noise [[texture(TextureIndexBlueNoise)]], \
     texture3d<float> volumeAtlas [[texture(TextureIndexVolumeAtlas)]], \
     texture3d<float> secondaryVolumeAtlas [[texture(TextureIndexVolumeAtlasSecondary)]], \
                                 TEXTURE<half> transferFunc [[texture(TextureIndexTransferFunction)]], \
@@ -842,23 +938,24 @@ fragment VolumeFragmentOutput NAME( \
     device atomic_uint* hashBuffer [[buffer(FragmentBufferIndexHashTable)]] \
     VOLUME_SHADER_RATE_MAP_PARAMETER \
     VOLUME_SHADER_MARKER_PARAMETER \
-    VOLUME_SHADER_SUBBRICK_PARAMETER) { \
+    VOLUME_SHADER_SUBBRICK_PARAMETER VOLUME_RAY_PARAMETERS) { \
   float markerDepth = markerDepthAtFragment(in.position, uint(VOLUME_SHADER_UNIFORM_INDEX) \
                                             VOLUME_SHADER_MARKER_ARGUMENT); \
   float oversampling = effectiveOversampling(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].oversampling, \
                                             uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].foveationSamplingStrength, \
                                              in.position, uint(VOLUME_SHADER_UNIFORM_INDEX) \
                                              VOLUME_SHADER_RATE_MAP_ARGUMENT); \
+  float phase = jitterPhase(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX], in.position, noise); \
   if (VOLUME_OPACITY_ADAPTIVE_SAMPLING && uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].opacityAdaptiveSampling != 0) { \
     return raycastClassifiedVolume<true, TWO_D, LIT>( \
       in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling, \
       volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4, \
-      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT); \
+      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS); \
   } \
   return raycastClassifiedVolume<false, TWO_D, LIT>( \
     in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling, \
     volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4, \
-    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT); \
+    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS); \
 }
 
 CLASSIFIED_FRAGMENT(VOLUME_FRAGMENT_SHADER_TF_LIGHTING_NAME, texture1d, false, true)
@@ -876,6 +973,7 @@ CLASSIFIED_FRAGMENT(volumeFragmentShaderTF2DLighting, texture2d, true, true)
  */
 fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                  VertexToFragment in [[stage_in]] VOLUME_SHADER_AMP_PARAMETER,
+                                 texture2d<float, access::read> noise [[texture(TextureIndexBlueNoise)]],
                                  texture3d<float> volumeAtlas                     [[texture(TextureIndexVolumeAtlas)]],
                                  texture3d<float> secondaryVolumeAtlas            [[texture(TextureIndexVolumeAtlasSecondary)]],
                                  device const FragmentUniformsArray& uniformsArray [[buffer(FragmentBufferIndexUniforms)]],
@@ -884,12 +982,13 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                  device atomic_uint* hashBuffer                    [[buffer(FragmentBufferIndexHashTable)]]
                                  VOLUME_SHADER_RATE_MAP_PARAMETER
                                  VOLUME_SHADER_MARKER_PARAMETER
-                                 VOLUME_SHADER_SUBBRICK_PARAMETER
+                                 VOLUME_SHADER_SUBBRICK_PARAMETER VOLUME_RAY_PARAMETERS
                                  ) {
   FragmentUniforms uniforms = uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX];
   float markerDepth = markerDepthAtFragment(in.position,
                                             uint(VOLUME_SHADER_UNIFORM_INDEX)
                                             VOLUME_SHADER_MARKER_ARGUMENT);
+  RayProgress progress = VOLUME_PROGRESS(1);
   float oversampling = effectiveOversampling(uniforms.oversampling,
                                             uniforms.foveationSamplingStrength,
                                              in.position,
@@ -903,7 +1002,7 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
   float3 direction = exitPoint - entryPoint;
   float rayLength = length(direction);
 
-  if (rayLength < 1e-6) return volumeFragmentOutput(half4(0));
+  if (rayLength < 1e-6) return progress.finish(volumeFragmentOutput(half4(0)));
 
   float3 inverseDirection = inverseBrickRayDirection(direction);
   float4 markerDepthTest = prepareMarkerDepthTest(uniforms, entryPoint, exitPoint, markerDepth);
@@ -913,12 +1012,15 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
 
   float3 voxelSpaceDirection = transformToPoolSpace(direction, oversampling);
   float  stepSize            = length(voxelSpaceDirection);
-  float  samplePhase         = samplingPhase(uniforms, entryPoint, direction, uint(VOLUME_SHADER_UNIFORM_INDEX), 0.5);
+  float  samplePhase         = samplingPhase(uniforms, entryPoint, direction, uint(VOLUME_SHADER_UNIFORM_INDEX),
+                                            jitterPhase(uniforms, in.position, noise));
 
   float3 currentPos = entryPoint;
   bool stoppedAtOpaqueGeometry = false;
   float t           = 0;
   uint  brickCount  = 0;
+  VolumeFragmentOutput cached;
+  if (progress.begin(currentPos, t, cached)) return cached;
 
   while (t < 0.9999) {
     float currentDepth = mix(entryDepth, exitDepth, t);
@@ -930,8 +1032,11 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                             brickMeta, levelData,
                                             hashBuffer, false
                                             );
+#if VOLUME_RAY_CONTINUATION
+    if (brickResult.substitute) progress.suspend(currentPos, t);
+#endif
 #if STOP_ON_MISS == 1
-    if (brickResult.substitute) return volumeFragmentOutput(half4(0));
+    if (brickResult.substitute) return progress.finish(volumeFragmentOutput(half4(0)));
 #endif
     
     float brickExitT = t + brickResult.rayExitDelta;
@@ -1008,11 +1113,11 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                    half3(uniforms.diffuseLightColor.xyz),
                                    half3(uniforms.specularLightColor.xyz)
                                    );
-            return volumeFragmentOutput(
+            return progress.finish(volumeFragmentOutput(
               stoppedAtOpaqueGeometry ? half4(0) : half4(color, 1),
               uniforms,
               sampleNormCoords
-            );
+            ));
           }
         }
         segmentStart = segmentEnd;
@@ -1024,10 +1129,10 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
 
     // Safety cap to prevent infinite loops
     brickCount++;
-    if (brickCount == MAX_ITERATIONS) return volumeFragmentOutput(half4(0));
+    if (brickCount == MAX_ITERATIONS) return progress.finish(volumeFragmentOutput(half4(0)));
   }
 
-  return volumeFragmentOutput(half4(0));
+  return progress.finish(volumeFragmentOutput(half4(0)));
 }
 
 // MARK: - Brick Visualization Fragment Shader

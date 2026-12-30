@@ -12,19 +12,133 @@ The build phase runs `Scripts/build-info-strings.sh` to generate the input plist
 
 The knowledge editor can still be tested independently with `swift test --package-path Tests --filter KnowledgeEditorTests`.
 
-## Baseline and graph
+## Baselines and graph
 
 The selected engine belongs to the model selection, not the knowledge package.
-The default is the graph described below. The baseline enters a separate
-decision loop before intake, without loading a package. Only the general
+Native function calling (`native`) is the default when no engine was saved.
+The baseline enters a separate
+decision loop before intake, without graph traversal. Only the general
 profile receives the current user request, any clarification within this task,
 the app snapshot, up to eight recent events, native tool definitions and, when
 that profile permits, the current rendered image. A change invalidates the
 image; reads can reuse it. Earlier conversation is available through the
-normal history tool. There is no separate recognition, planning, verification,
-learning or expert workflow. Full TF table writes remain local in both modes.
-Both loops use the same schema validation, tool dispatch, permissions, time
+normal history tool. There is no separate recognition profile, planning, verification
+or learning. Unlike the JSON baseline, native calling also discovers declared GSC
+functions, using the general model for their preview calls. Full TF table writes remain local in all modes.
+All modes use the same schema validation, tool dispatch, permissions, time
 limit and communication export. An answer is the model's claim, not a verdict.
+
+The two baselines share this loop. `baseline` embeds the operation catalog in
+the system prompt and requests a JSON decision. `native` declares functions
+through the provider's tools API, requests one call at a time, and pairs each
+call with its result by call ID (Chat Completions assistant/tool messages or
+Responses function_call/function_call_output). A plain text response finishes
+the task; `ask_user` pauses for clarification. Automatic screenshots are
+observations, not invented model calls. The endpoint must support automatic
+tool selection with the appropriate parser. There is no silent fallback to JSON.
+
+The baseline loop records typed dialogue lines and events in
+`AssistantModelConversation`. Each event holds either an observation or a
+call paired with its receipt; the original argument string is distinct from
+the validated execution arguments. Trimming operates on complete events.
+The diagnostic JSON projection is for token estimates, logs and the JSON
+baseline. Native messages are built directly from the typed snapshot.
+
+`AssistantModelAdapter` separates the transport API from the model profile.
+Chat Completions sends tool outputs as text and current images as user-role
+content, without recording them as new user requests. Responses retains
+opaque continuation items. For vLLM model IDs whose last path component
+starts with Qwen (case-insensitive), the Qwen profile disables thinking via
+the chat template. Other models use the server's template defaults. The
+server owns tokenization and tool parsing. The adapter returns native calls,
+clarifications and replies as `AssistantDecision`; only the agent can execute
+them. Identical calls are distinct history entries, not deduplicated.
+
+### Guided tools
+
+`guided` uses the native loop and only the general profile. It loads the
+knowledge package for available GSC workflows and appends applicable
+tool-specific advice to the corresponding model-facing descriptions. No graph,
+separate help tools, specialist profiles, persistent facts or final model review
+are used. Workflows may call the general model for preview interpretation
+and selection when image sharing is enabled.
+
+For supported direct commands, `effect_check` compares the parameters sent
+to the tool with the measured state after execution, including unchanged
+results. It lists checked fields and mismatches, plus measured model scale
+ratios and rotation magnitude for transformations. The perspective zoom
+at a picked depth is not the model scale ratio. No check means no evidence,
+not success. These checks do not interpret a natural-language request, prove
+that a structure is visible, or automatically replay any operation.
+
+### View-relative commands
+
+Keep the model's intent separate from the command sent to the renderer.
+For example, `clip_relative(side, fraction)` is an assistant adapter for
+`set_clipping`, not another renderer command. The current screenshot binds
+the dominant viewer-facing dataset axis. `viewer` moves the near boundary
+inward; `opposite` moves the far one. The fraction removed is strictly between
+zero and one, relative to the **remaining** interval. This is an axis-aligned
+cut, not an arbitrary camera plane. Without a current direction the adapter
+rejects the request. Absolute bounds remain available via `set_clipping`.
+
+The dialogue retains the model call, while history and effect checks use the
+resolved absolute bounds. GSC `promptused` recognizes both the requested
+and the dispatched operation. Execution checks do not prove that the model
+chose the correct side or amount.
+
+### Native assistance and independent review
+
+`assisted` keeps native function calling and adds optional tools, not graph
+traversal. `workflow_help()` returns general strategy. `tool_help(tool)` returns
+guidance for one named tool; its enum lists only tools with applicable rules.
+Both are local lookups, with no additional model call. The system prompt
+mentions only available help functions. Each result includes complete rules
+with their source IDs, substituting native names for workflows and specialist
+tools. For long results pass `nextOffset` as `offset` to continue.
+`inspect_image(target)` asks the image profile to locate a target;
+`inspect_orientation()` sends the current rendering to the orientation profile.
+Each role falls back to general and respects its own image permission.
+Available scripted functions use the name declared in the GSC header.
+Their proposed preview writes use the same validated, permission-checked
+command path as graph previews. No persistent dataset knowledge is read or learned.
+
+`planned` adds a single text-only planning request to `assisted`. Multiple
+suggested goals accompany the original instruction in one native tool loop.
+The plan is advisory, never a separate task or authorization. A single goal
+or an invalid plan leaves the request unchanged. The transcript and specialist
+requests retain the user's words, not generated goals.
+
+`verified` adds a separate `result_review` at a proposed finish when a current
+render and general-profile image permission are available. The general model
+receives the request (including clarifications), before/after images of the same
+opening, current state and up to six compact applied changes, but no draft answer,
+tool catalog or actor reasoning. It judges the rendered result, not the truth
+of prose answers. Only a clear mismatch can reopen the task, once. A second
+mismatch leads to a text-only report. Uncertainty, a missing image, or review
+failure cannot by themselves trigger another edit. Neither mode is the default.
+
+## Parallel tool catalog
+
+`AssistantToolCatalog.Source` captures the bridge definitions and feature flags once per
+decision. Its `existing` catalog is still the sole input to planning, model requests and
+dispatch. The parallel resolver uses `AssistantToolSpec` to select tools from the same
+source. It shares the host's schema adapters and consumes the current evidence providers'
+definitions without capturing images, querying facts or executing scripts a second time.
+The experimental target-first `Offer.choice` is never included in the live prompt.
+
+For a new native operation, describe its target, effects, output and requirements in
+`AssistantToolSpec.registered`. Registration does not grant authorization. For a workflow,
+the optional `offer` object in its knowledge entry contains `target` and `choice` strings.
+The compiled steps determine its dependencies. Do not register individual scripts in Swift.
+
+The communication log records one `tool_offer_comparison` note for a run with comparisons.
+Counts refer to catalogs, not model calls. `native` covers execution, `available` includes
+dynamic offers before routing, `automatic` covers local steps, and `baseline` or `graph`
+compares the model-facing definitions within the existing route. Differences are relative
+to the existing catalog: + extra, - missing, definition changed, or a registration issue.
+The comparison ignores ordering and does not record argument values. A match does not
+validate shared adapters, the chosen route or the quality of a model decision.
 
 ## Authority and decision loop
 
@@ -58,13 +172,50 @@ The desktop GSC commands are documented in [the manual](../html/gsc.html). They 
 
 The example is [`assistant-knowledge.json`](Resources/assistant-knowledge.json). An edited JSON file can be imported in **Settings > AI Assistant > Assistant options > Import knowledge package**. It replaces the bundled package for the next task, is validated before use, and can be reset without a rebuild. An in-progress task uses its original package.
 
-The GSC tab lists bundled `.gsc` resources and custom scripts. Add files to `BorgVRAssistant/Resources` to ship more scripts. A workflow references one by name: `{"kind":"script","script":"intensity-sweep.gsc"}`. The package's optional top-level `scripts` dictionary maps filenames to UTF-8 source strings. An entry shadows the bundled file for all workflows using that name. Reset removes the entry; duplicate and reassign in the node inspector to change only one workflow.
+The GSC tab lists bundled `.gsc` resources and custom scripts. Add files to `BorgVRAssistant/Resources` to ship more scripts. The package's optional top-level `scripts` dictionary maps filenames to UTF-8 source strings. An entry shadows the bundled file for all uses of that name. Reset removes the entry. When duplicating a function, give it a unique name before saving.
+
+### GSC functions
+
+All native modes discover functions from those sources, independently of graph links.
+Only expert scripts with an explicit header are published, never arbitrary scripts
+on disk. In `native`, only the source overrides are decoded from the package.
+The graph can separately reference an asset via `{"kind":"script","script":"intensity-sweep.gsc"}`.
+The function header supplies its description, arguments and render modes.
+
+```text
+@function multiply
+@description "Multiply two inputs and report the product."
+@param factor integer "Input value" min=1 max=10
+@param scale number "Multiplier" default=6
+set product $factor * $scale
+emit field answer $product
+```
+
+Declare one function per file before any executable line. Names match
+`[a-z][a-z0-9_]{0,63}`; builtin and duplicate names are rejected. Parameters
+(up to 16) are scalar `integer`, `number`, `boolean` or `string`, required unless
+given a default. Only numeric parameters take inclusive `min`/`max`. Arguments
+are validated and bound as variables, never evaluated as source. Boolean values
+become 1 or 0. The host reserves `model` and `can_*`. An optional line such as
+`@modes transfer_function transfer_function_lighting` restricts the active mode;
+it cannot enable unavailable tools or override image permissions. Headers never
+execute or change source line numbers. Ordinary GSC files need no header.
 
 The `rules` section contains unique IDs, an `operations` list of language-neutral tool names (empty for general rules), and `text`. At execution, `expert_guidance` combines general and applicable workspace rules, the selected method and step links, and matching unlinked rules. An attached live render can add verification rules from the same method. Disabled operations alone cannot activate a rule. The 12 KiB rule-text budget applies per decision. Selecting or importing a rule never grants permission.
 
-Set `"navigation": true` on a rule to advise a choice instead of execution. Link it via `ruleIDs` on the node making the choice: a workspace (or a root directly above goals), goal or decision method. It applies only at that fork, never to descendants, sequences or execution. Unlinked navigation rules are inactive. With a nonempty `operations` list, at least one operation must be reachable through the remaining options and available now. Keep advice for independently switchable features in separate rules.
+Set `"navigation": true` on a rule to advise a choice instead of execution. Link it via `ruleIDs` on the node making the choice: a workspace (or a root directly above goals), goal or decision method. It applies only at that fork, never to descendants, sequences or execution. Unlinked navigation rules are inactive in the graph. With a nonempty `operations` list, at least one operation must be reachable through the remaining options and available now. Keep advice for independently switchable features in separate rules.
 
-`workflows` have a unique `inspect.*` ID, a description and up to four steps: `screenshot` (bounded width) and at most one `script`. Old `intensityScan` definitions are not supported. The expert interpreter has an instruction budget and no file, desktop or arbitrary network commands. Only the expert host provides these additional commands:
+The editor's **Assistant help** setting is independent of graph links and
+navigation. Omit `help` for graph-only rules (including older packages),
+set `"help": "workflow"` for general guidance, or use an operation ID as the
+target. In the native manual this target must itself be available, in addition
+to the rule's `operations` filter. For example, `"help": "set_iso_value"` with
+`"operations": ["inspect.iso_surfaces"]` recommends a sweep only when the
+setter and sweep are both available. Advice about the threshold itself can
+still be offered independently. The graph's per-decision guidance budget
+continues to apply separately from manual pagination.
+
+Graph `workflows` have a unique `inspect.*` ID, a description (from the function or the workflow) and up to four steps: `screenshot` (bounded width) and at most one `script`. The expert interpreter has an instruction budget and no file, desktop or arbitrary network commands. Only the expert host provides these additional commands:
 
 - A script can return a finding with `emit note "<text>"` alone. Text-only scripts need neither image permission nor renderer tools. They get no imaging commands. The editor uses regular operation progress for both kinds of scripts.
 - `emit field <name> <value>` sets a report field, including after `publish`. `emit row <table> <key> <value> ...` appends a row with up to eight named values. Booleans and numbers are typed; a live frame handle resolves to its preview ID. Use `emit finding <name> <number>` to append a measurement for the state updater (up to eight series of 32 values). Only these measurements, not the full report or the transient IDs, go to the updater.
@@ -73,13 +224,14 @@ Set `"navigation": true` on a rule to advise a choice instead of execution. Link
 - Use `storetf` and `restoretf` for transfer functions or `storeiso` and `restoreiso` for isovalues, never both in one script. In ISO mode, `isovalue <value>` sets the normalized threshold (0...1). An ISO script requires no TF access.
 - Use ordinary GSC imaging commands and `emit preview <frame> [<key> <value> ...]` to collect up to 32 candidates in order. Each frame retains its captured settings independently of the emitted metadata. After restoration, `publish "<note>"` encodes the candidates and releases raw frames. Only TF previews support tinting.
 - Between `storetf` and `restoretf`, a script can switch `rendermode <mode>` between captures. Check availability with `$can_<mode>`, e.g. `$can_transfer_function_lighting`. Use the canonical mode names from `set_render_mode`. `restoretf` restores the original mode. Applying a preview reuses the mode active at capture.
-- `describe <batch-size> "<instructions>"` describes published images in independent batches without dataset metadata or earlier descriptions. `set choice select "<instructions>"` evaluates the current task against descriptions only, returning `original`, `colored`, `none` (no selection, `allow_fallback` true) or `stop` (no selection, no fallback). Each command can run once per series. Swift validates the response format, IDs and color range.
-- After a successful selection, `set value selected <key>` reads an emitted preview field or its `id`. Before applying it, `refine` starts another store/capture/restore/publish cycle. Only new images are described and compared. The selected tint is preserved and a null choice keeps the previous preview. Earlier descriptions and IDs remain available for follow-up decisions. The 32-preview limit spans all series.
+- `set choice select_images "<instructions>"` compares the current series in one request to the general model if `$can_select_images` is true. Each ID and its captured settings immediately precede the corresponding PNG; the task comes last. This does not generate or store captions.
+- `describe <batch-size> "<instructions>"` describes published images in independent batches without dataset metadata or earlier descriptions. `set choice select "<instructions>"` evaluates the current task against descriptions only, returning `original`, `colored`, `none` (no selection, `allow_fallback` true) or `stop` (no selection, no fallback). Use only one selector per series. Both return the same values. Swift validates the response format, IDs and color range.
+- After a successful selection, `set value selected <key>` reads an emitted preview field or its `id`. Before applying it, `refine` starts another store/capture/restore/publish cycle. Only the new series enters the next comparison. The selected tint is preserved and a null choice keeps the previous preview. Earlier descriptions and IDs remain available for follow-up decisions. The 32-preview limit spans all series.
 - `apply_preview` or `apply_colored_preview` submits the selected preview to the regular command dispatcher after the script finishes successfully. Without an explicit apply command the script makes no lasting change. `emit note "<text>"` reports a finding to the agent.
 
 `AssistantScriptRuntime.swift` validates scripts, determines their tool requirements and executes them with bounded host commands. It returns observations, images, findings and an optional proposed action to the agent, without mutating conversation history. `AssistantPreviewTools.swift` manages current-task preview availability, IDs and conversion into native commands. `BorgVRAssistantCore.swift` dispatches operations, records their results and checks the user's goal. Change selection policy, model instructions and acquisition parameters in the GSC asset, not in the dispatcher.
 
-The current dataset's short catalog description and dimensions are part of the decision state, even before a tool call. They do not establish which structures are present. Single-render recognition receives the image and optional English target but no catalog metadata. The Molmo adapter first describes the image without the target, then checks the target against that description and the same image. Only a positive verdict triggers localization. Scripted preview batches receive only their images, instructions, start index and series size. The selection phase receives the ordered descriptions after all batches finish. The text-only reply review receives observation availability and whether rendered images were shown, not the images themselves. It distinguishes unsupported content claims from announcements of unexecuted work. For one corrective decision, the latter requires a tool decision or a real clarification instead of a second finish draft. An unsupported content claim uses the same constraint only while an unused visual observation is available. Neither constraint bypasses authorization, local argument validation, or verification.
+The current dataset's short catalog description and dimensions are part of the decision state, even before a tool call. They do not establish which structures are present. Single-render recognition receives the image and optional English target but no catalog metadata. The Molmo adapter first describes the image without the target, then checks the target against that description and the same image. Only a positive verdict triggers localization. For scripts using `describe`, batches receive only their images, instructions, start index and series size. The text selector receives the ordered descriptions after all batches finish. The text-only reply review receives observation availability and whether rendered images were shown, not the images themselves. It distinguishes unsupported content claims from announcements of unexecuted work. For one corrective decision, the latter requires a tool decision or a real clarification instead of a second finish draft. An unsupported content claim uses the same constraint only while an unused visual observation is available. Neither constraint bypasses authorization, local argument validation, or verification.
 
 A validated tool decision can carry an optional short, plain-text next step for the user. The controller displays it while the request runs and discards it at completion or cancellation. It is neither a confirmed result nor part of the conversation history. Rejected drafts and invalid actions do not publish progress text.
 
@@ -104,7 +256,9 @@ The optional `decisionGraph` uses stable node IDs and typed links: `root` → `n
 
 Decision prompts keep only the latest identical complete read, ignoring attempt IDs and subgoal labels. This preserves current sequence bindings without changing the execution log. Different arguments or results, incomplete reads, images and changes remain separate.
 
-Each model request budgets for its system instructions, tool descriptions, input, images and reply. The client uses the model's advertised context window or a 16,384-token fallback. Local counts are estimates. Under pressure it omits older observations and optional history before shortening the latest pageable list at a row boundary. Continue with the same arguments and `offset` set to `nextOffset`. A context rejection allows one smaller model request, not another tool invocation.
+Each model request estimates the size of instructions, tool descriptions, input and images. An advertised context window guides optional trimming and caps the requested reply at one quarter of that window. An unknown window stays unknown; there is no invented model limit. Estimates alone never block a request or subtract tokens from the reply allowance. Under pressure the client omits older observations and optional history before shortening the latest pageable list at a row boundary. Continue with the same arguments and `offset` set to `nextOffset`.
+
+Only a server context rejection permits one smaller inference, never another tool execution. Retry from the submitted context, trimming optional content relative to that request. Use explicitly labelled server counts for the remaining reply space if still constrained. If no count is available and the input cannot shrink, halve the reply allowance. Do not resend an identical request. An explicitly reported window applies to subsequent calls on that model client, not to other models.
 
 Graph Viewer and text/ZIP exports report provider input/output usage per call and totals for calls with both counts. Missing counts are not added to totals. Molmo reports the sum across internal generations for one request; the non-generative orientation adapter provides no token counts.
 
@@ -118,7 +272,13 @@ The clipping sequence runs an optional automatic screenshot and an interactive c
 
 BorgVR follows unambiguous edges locally. At each fork it sends the task, any clarification or immediate next-step request, and locally numbered options. Visual tasks carry the intake hint `judge_from_render`. Each option has its description and a short list of capabilities derived from the remaining reachable children. An optional `capability` on a method or step (up to 240 UTF-8 bytes) supplies its wording in the parent summary; otherwise its description is used. Guided forks also receive `expert_guidance` as rule texts in package order and `current_render_mode` when available. Internal IDs and tool schemas stay local. Both adapters restrict the reply to `{"option":2}` with an offered one-based number. Only BorgVR maps that number to a local node, using the same ordered options it sent. The editor previews the configured options for a draft and shows the actual filtered options and active rules during navigation.
 
-The bundled `visibility` fork prefers keeping a suitable current mode, then a single ISO threshold for surfaces, 1D transfer functions for intensity separation, and finally 2D transfer functions. The intensity branch recommends the available sweep before manual edits.
+The bundled `visibility` fork recommends the ISO sweep for surfaces in ISO mode
+and the 1D sweep for intensity separation before manual curve edits. Color and
+opacity edits have separate guidance. The assistant does not offer 2D transfer
+functions, their histogram, or their render modes, even if enabled in the UI.
+An active 2D mode remains observable. Agent resets and visualization imports
+must not replace 2D curves. Manual controls, standalone scripts and MCP
+retain their normal capabilities.
 
 Selectable observe, apply and verify leaves of a decision method can opt into `runOnSelection`. They remain navigation options, but BorgVR dispatches their configured operation locally instead of asking the model for another decision. Only automatic-safe operations and workflows with valid fixed arguments are eligible. Multiple operations require `firstAvailable`. Initial visual checks still run first; a satisfied request ends without executing the operation. Backward transitions cannot target automatic execution.
 
@@ -128,11 +288,11 @@ A selection cannot run a tool. The leaf can return `navigate` with a brief descr
 
 The bundled orientation goal separates read-only questions and explicit rotations from visual alignment. A fully specified command takes precedence over a stated purpose. The relative axis-angle branch exposes only `rotate_view`; absolute transforms and point-based roll have a separate path. Visual alignment alternates pose observation, independent assessment and, when needed, a decision to ask, navigate or apply one correction. For an uncertain named view the adjustment step can show the XYZ-colored dataset bounds and zoom out temporarily if the box is cropped. The built-in `inspect.orientation` workflow captures the same pose with and without lighting through the normal screenshot command, or one image in isovalue mode. It captures the original mode last so that depth matches the restored view, sends both labeled images together and does not edit the transfer function. The orientation specialist describes each image. The bundled criteria accept one clear match for a named pose, require execution evidence for relative actions and require temporary guides and framing to be restored. External changes invalidate the observation; a partial comparison is never sent. The colors describe the local data axes, not anatomical direction. Transfer-function leaves link rules for interpreting a sweep, reading an existing curve, editing, and checking the live result. The model still has to interpret the request and evidence; the graph does not establish that a visual hypothesis is correct.
 
-Scalar channels expose the active edit state's 1D and 2D voxel histograms. The assistant starts with 256 value bins or a 16 by 16 value/gradient grid. It can request up to 256 bins per axis and follow `nextOffset` to read exact counts without truncating JSON. Reading a 2D transfer function uses the same paging mechanism. Writing one replaces the complete list of primitives; changing the render mode remains a separate command.
+For scalar channels, the assistant can read the active edit state's 1D voxel histogram and follow `nextOffset` to read exact counts without truncating JSON.
 
 The 1D sweep is not offered in either 2D transfer-function mode. The primary series moves a smoothstep ramp 6 percentage points wide through all four RGBA components of one scalar channel, advancing in 1% steps from 0% toward 100%. It stops after ten candidates or at the transparent endpoint (up to 101 primary captures). Only this series determines transitions.
 
-When both 1D modes are available, each selected lit candidate, including the fallback if no transition qualifies, is paired with an unlit ramp at the same midpoint. Its width is 20 percentage points, reduced near zero to keep the lower endpoint nonnegative. This adds at most ten captures. Each image is described independently. Selection can choose either image, but a transition visible only with the wider ramp cannot create its own candidate. With only one mode available, the script keeps the primary series alone.
+When both 1D modes are available, each selected lit candidate, including the fallback if no transition qualifies, is paired with an unlit ramp at the same midpoint. Its width is 20 percentage points, reduced near zero to keep the lower endpoint nonnegative. This adds at most ten captures. Selection can choose either image, but a transition visible only with the wider ramp cannot create its own candidate. With only one mode available, the script keeps the primary series alone.
 
 If the model selects a fresh unlit preview, a second series holds its lower threshold fixed and compares RGBA ramp widths of 0.20, 0.30, 0.40 and 0.50. The upper endpoint can lie beyond the sampled range. The rendering times and counts at each publication are cumulative, excluding model calls.
 
@@ -140,9 +300,9 @@ The script uses the usual commands to set each curve and wait for a new frame. E
 
 The bridge requests renderer-owned previews at up to 512 pixels wide. The renderer downsamples the live frame, compares it to the supplied reference, and yields a preview only when that frame has no brick requests. The script chooses which opaque previews become PNG candidates. It can fall back to ordinary screenshots when raw previews are unavailable. GSC and MCP keep their normal screenshot path. Renderer timing is opt-in and has no dependency on the assistant. The start frame is the reference until the first candidate is selected, and each selected candidate becomes the next reference. Both sweeps select a candidate four steps after the difference crosses the cutoff if it stays above the cutoff, or sooner at the endpoint. The log records the reference, crossing, and selected steps and their measured difference. A change does not identify a material. Applying an inspected preview is a separate action that sets the captured isovalue or transfer function.
 
-The bundled scripts first try recorded settings. Otherwise they describe one image per request, independently of the user's target: visible structures, completeness, occlusion, artifacts and clarity of 3D shape. A fitted or rotated retry always acquires new evidence. To change the analysis, edit the linked GSC; to change when the agent uses it, edit the workflow and rules in the knowledge package.
+The bundled scripts first try recorded settings. For new frames they use `select_images` for both initial selection and refinement. If the general profile cannot receive images, the scripts use `describe` on the permitted image model and `select` on the resulting captions. A fitted or rotated retry always acquires new evidence. To change the analysis, edit the linked GSC; to change when the agent uses it, edit the workflow and rules in the knowledge package.
 
-Applying a sweep preview, including a correction, takes a fresh screenshot through the ordinary capture command. The live image, not an earlier candidate, is the check of the applied result. The decision can compare it against `preview_descriptions`. Every successfully described image in the current series is eligible, not just the first choice. A report ID alone never authorizes a write. Replacing the series or changing the pose invalidates those handles.
+Applying a sweep preview, including a correction, takes a fresh screenshot through the ordinary capture command. The live image, not an earlier candidate, is the check of the applied result. When available, the decision can compare it against `preview_descriptions`. Every image supplied to the selector directly or by caption in the current series is eligible, not just the first choice. A report ID alone never authorizes a write. Replacing the series or changing the pose invalidates those handles.
 
 For a named target without positive evidence, both assets ask for a null selection and use `emit field selection $choice`. If alternatives are permitted and still needed, the configured path tries fit, then a perpendicular view with a fresh inspection after each. The path ends after the final inspection. A general request may use the most informative preview. Visual preview writes lead to `preview.check`, then back to the interactive application step.
 

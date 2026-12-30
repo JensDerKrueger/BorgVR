@@ -13,6 +13,12 @@ Global
 		Release|ARM64 = Release|ARM64
 		Release|x64 = Release|x64
 		Release|x86 = Release|x86
+		Debug Renderer|ARM64 = Debug Renderer|ARM64
+		Debug Renderer|x64 = Debug Renderer|x64
+		Debug Renderer|x86 = Debug Renderer|x86
+		Release Renderer|ARM64 = Release Renderer|ARM64
+		Release Renderer|x64 = Release Renderer|x64
+		Release Renderer|x86 = Release Renderer|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Debug|ARM64.ActiveCfg = Debug|ARM64
@@ -27,6 +33,18 @@ Global
 		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release|x64.Build.0 = Release|x64
 		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release|x86.ActiveCfg = Release|Win32
 		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release|x86.Build.0 = Release|Win32
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Debug Renderer|ARM64.ActiveCfg = Debug Renderer|ARM64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Debug Renderer|ARM64.Build.0 = Debug Renderer|ARM64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Debug Renderer|x64.ActiveCfg = Debug Renderer|x64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Debug Renderer|x64.Build.0 = Debug Renderer|x64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Debug Renderer|x86.ActiveCfg = Debug Renderer|Win32
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Debug Renderer|x86.Build.0 = Debug Renderer|Win32
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release Renderer|ARM64.ActiveCfg = Release Renderer|ARM64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release Renderer|ARM64.Build.0 = Release Renderer|ARM64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release Renderer|x64.ActiveCfg = Release Renderer|x64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release Renderer|x64.Build.0 = Release Renderer|x64
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release Renderer|x86.ActiveCfg = Release Renderer|Win32
+		{A8A1428C-EFE5-496F-B1FF-81C01F15D99D}.Release Renderer|x86.Build.0 = Release Renderer|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

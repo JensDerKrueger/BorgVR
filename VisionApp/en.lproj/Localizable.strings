@@ -400,6 +400,7 @@
 "profile_label_measurement" = "Measurement:";
 "profile_toggle_log_performance" = "Log Performance";
 "profile_button_capture_rotation" = "Capture Rotation";
+"profile_camera_stability" = "Measure camera stability";
 "profile_button_clear_atlas" = "Clear Atlas";
 "profile_button_measure_working_set" = "Measure Working Set Size";
 "profile_button_save" = "Save";

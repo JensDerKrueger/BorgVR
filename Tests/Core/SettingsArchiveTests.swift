@@ -14,6 +14,18 @@ private enum SettingsArchiveTests {
     let suite = "BorgVRSettingsTests-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
+    for phase in [nil, false, true] as [Bool?] {
+      for noise in [nil, false, true] as [Bool?] {
+        defaults.set(phase, forKey: "sampleJitter")
+        defaults.set(noise, forKey: "blueNoiseJitter")
+        BorgVRSettingsStore.initializeSampleJitter(in: defaults)
+        BorgVRSettingsStore.initializeSampleJitter(in: defaults)
+        let fresh = phase == nil && noise == nil
+        try expect(defaults.object(forKey: "sampleJitter") as? Bool == (phase ?? fresh), "Unexpected sample phase")
+        try expect(defaults.object(forKey: "blueNoiseJitter") as? Bool == (noise ?? fresh), "Unexpected blue noise")
+      }
+    }
+    defaults.removePersistentDomain(forName: suite)
     var password = "private-secret"
     var failWrite = false
     var callbacks = 0

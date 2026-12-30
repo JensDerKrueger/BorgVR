@@ -32,7 +32,8 @@ private enum SpatialControllerEventRouting {
 enum VisionVolumeRendererBootstrap {
   @MainActor
   static func run(layerRenderer: LayerRenderer,
-                  session: VisionBorgVRSession) {
+                  session: VisionBorgVRSession,
+                  speechGesture: VisionSpeechGesture.Handler?) {
 
     let runtimeAppModel = session.runtimeState
     let storedAppModel = session.settingsState
@@ -224,6 +225,7 @@ enum VisionVolumeRendererBootstrap {
       datasetID: activeDataset.uniqueId,
       transferFunctionPanelInteractionState: transferFunctionPanelInteractionState,
       immersiveInteraction: immersiveInteraction,
+      speechGesture: speechGesture,
       logger: runtimeAppModel.logger
     )
 

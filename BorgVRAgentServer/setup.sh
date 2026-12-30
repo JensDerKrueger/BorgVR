@@ -36,6 +36,7 @@ usage() {
     '  --reasoning-parser NAME|none --thinking default|off|on --min-free-gib N' \
     '  --enforce-eager true|false --cpu-offload-gb N  Optional memory/performance controls.' \
     '  --attention-backend NAME  Override vLLM attention selection (default auto).' \
+    '  qsa PORT|single on|off|status  Stable Qwen4 FP8 block selection; on/off restart this endpoint.' \
     'Update pulls configured images, checks access, starts services and tests the model.' \
     'Install recreates existing BorgVR containers without deleting images or model volumes.' \
     'Explicit install options update existing settings; omitted options and tokens are kept.' \
@@ -45,6 +46,22 @@ usage() {
 
 }
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+if [[ ${1:-} == qsa ]]; then
+  [[ $# == 3 && $3 =~ ^(on|off|status)$ ]] || die 'Usage: ./setup.sh qsa PORT|single on|off|status'
+  if [[ $2 == single ]]; then
+    container=borgvr-ai-vllm-1
+  else
+    [[ $2 =~ ^[1-9][0-9]{3,4}$ && $2 -ge 1024 && $2 -le 65535 ]] || die 'Expected a port or single'
+    container="borgvr-ai-m$2-vllm-1"
+  fi
+  qsa=("${DOCKER[@]}" exec "$container" python3 /opt/borgvr/vllm_start.py --stable-qsa)
+  "${qsa[@]}" "$3"
+  if [[ $3 != status ]]; then
+    "${DOCKER[@]}" restart -t 45 "$container"
+    printf 'Restarting Qwen. Check readiness with docker ps and verify with ./setup.sh qsa %s status\n' "$2"
+  fi
+  exit 0
+fi
 while (($#)); do
   case "$1" in
     install|init|configure|model|profiles|doctor|start|stop|restart|update|status|logs|test|uninstall) COMMAND="$1"; shift ;;

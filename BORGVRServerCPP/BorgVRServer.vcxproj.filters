@@ -1,6 +1,35 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <ClCompile Include="Renderer\GSCInterpreter.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\VulkanContext.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\ServerRenderer.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClInclude Include="Renderer\GSCInterpreter.h"><Filter>Renderer</Filter></ClInclude>
+    <ClInclude Include="Renderer\VulkanContext.h"><Filter>Renderer</Filter></ClInclude>
+    <ClInclude Include="Renderer\ServerRenderer.h"><Filter>Renderer</Filter></ClInclude>
+    <None Include="Renderer\headless.gsc"><Filter>Renderer</Filter></None>
+    <ClCompile Include="Renderer\Volume.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClInclude Include="Renderer\Volume.h"><Filter>Renderer</Filter></ClInclude>
+    <None Include="Renderer\raycast.comp"><Filter>Renderer</Filter></None>
+    <None Include="Renderer\volume.gsc"><Filter>Renderer</Filter></None>
+    <None Include="Renderer\scene.gsc"><Filter>Renderer</Filter></None>
+    <ClInclude Include="Renderer\Scene.h"><Filter>Renderer</Filter></ClInclude>
+    <ClInclude Include="Renderer\EditedVolume.h"><Filter>Renderer</Filter></ClInclude>
+    <ClCompile Include="Renderer\Scene.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\SceneCommands.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\Transfer.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\Documents.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\EditedVolume.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\EditStorage.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\VolumeCommands.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\IsoSurface.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClCompile Include="Renderer\MeshTexture.cpp"><Filter>Renderer</Filter></ClCompile>
+    <None Include="Renderer\probe.comp"><Filter>Renderer</Filter></None>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Renderer">
+      <UniqueIdentifier>{5C13D3EC-A75D-490F-8DB6-63B4FF4379DF}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Quelldateien">
       <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
       <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>

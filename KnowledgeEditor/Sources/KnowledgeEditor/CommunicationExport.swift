@@ -23,7 +23,7 @@ extension KnowledgeCommunication.Run {
       if let model = entry.model {
         lines.append("Model: \(model) | Sent: \(entry.sent) B | Received: \(entry.received) B")
         if let t = entry.tokens {
-          lines.append("Tokens: input=\(t.input.map(String.init) ?? "unknown") output=\(t.output.map(String.init) ?? "unknown") estimated_input=\(t.estimate) context=\(t.limit)\(t.fallback ? " (fallback)" : "") reserved_output=\(t.reserved)")
+          lines.append("Tokens: input=\(t.input.map(String.init) ?? "unknown") output=\(t.output.map(String.init) ?? "unknown") estimated_input=\(t.estimate) context=\(t.limit.map(String.init) ?? "unknown") reserved_output=\(t.reserved)")
         }
       }
       if let exchange = entry.exchange {

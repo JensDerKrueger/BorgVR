@@ -7,6 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AB1280000000000000000034 /* Volume.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000030 /* Volume.cpp */; };
+		AB1280000000000000000044 /* Scene.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000040 /* Scene.cpp */; };
+		AB1280000000000000000054 /* SceneCommands.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000050 /* SceneCommands.cpp */; };
+		AB1280000000000000000064 /* Transfer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000060 /* Transfer.cpp */; };
+		AB1280000000000000000074 /* Documents.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000070 /* Documents.cpp */; };
+		AB1280000000000000000084 /* EditedVolume.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000080 /* EditedVolume.cpp */; };
+		AB1280000000000000000094 /* EditStorage.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000090 /* EditStorage.cpp */; };
+		AB12800000000000000000A4 /* VolumeCommands.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB12800000000000000000A0 /* VolumeCommands.cpp */; };
+		AB12800000000000000000B4 /* IsoSurface.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB12800000000000000000B0 /* IsoSurface.cpp */; };
+		AB12800000000000000000C4 /* MeshTexture.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB12800000000000000000C0 /* MeshTexture.cpp */; };
+		AB1280000000000000000010 /* GSCInterpreter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000000 /* GSCInterpreter.cpp */; };
+		AB1280000000000000000011 /* VulkanContext.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000001 /* VulkanContext.cpp */; };
+		AB1280000000000000000012 /* ServerRenderer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB1280000000000000000002 /* ServerRenderer.cpp */; };
 		561B8D3C2EF92E61008BADBC /* main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 561B8D372EF92E61008BADBC /* main.cpp */; };
 		561B8D3D2EF92E61008BADBC /* TCPServer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 561B8D3A2EF92E61008BADBC /* TCPServer.cpp */; };
 		561B8D3E2EF92E61008BADBC /* Socket.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 561B8D392EF92E61008BADBC /* Socket.cpp */; };
@@ -33,6 +46,30 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		AB1280000000000000000030 /* Volume.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Volume.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000040 /* Scene.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Scene.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000050 /* SceneCommands.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = SceneCommands.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000060 /* Transfer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Transfer.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000070 /* Documents.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Documents.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000080 /* EditedVolume.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = EditedVolume.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000090 /* EditStorage.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = EditStorage.cpp; sourceTree = "<group>"; };
+		AB12800000000000000000A0 /* VolumeCommands.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VolumeCommands.cpp; sourceTree = "<group>"; };
+		AB12800000000000000000B0 /* IsoSurface.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = IsoSurface.cpp; sourceTree = "<group>"; };
+		AB12800000000000000000C0 /* MeshTexture.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MeshTexture.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000031 /* Volume.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Volume.h; sourceTree = "<group>"; };
+		AB1280000000000000000041 /* Scene.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Scene.h; sourceTree = "<group>"; };
+		AB1280000000000000000081 /* EditedVolume.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = EditedVolume.h; sourceTree = "<group>"; };
+		AB1280000000000000000032 /* raycast.comp */ = {isa = PBXFileReference; lastKnownFileType = text; path = raycast.comp; sourceTree = "<group>"; };
+		AB1280000000000000000033 /* volume.gsc */ = {isa = PBXFileReference; lastKnownFileType = text; path = volume.gsc; sourceTree = "<group>"; };
+		AB1280000000000000000043 /* scene.gsc */ = {isa = PBXFileReference; lastKnownFileType = text; path = scene.gsc; sourceTree = "<group>"; };
+		AB1280000000000000000000 /* GSCInterpreter.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = GSCInterpreter.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000001 /* VulkanContext.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = VulkanContext.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000002 /* ServerRenderer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ServerRenderer.cpp; sourceTree = "<group>"; };
+		AB1280000000000000000003 /* GSCInterpreter.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GSCInterpreter.h; sourceTree = "<group>"; };
+		AB1280000000000000000004 /* VulkanContext.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = VulkanContext.h; sourceTree = "<group>"; };
+		AB1280000000000000000005 /* ServerRenderer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ServerRenderer.h; sourceTree = "<group>"; };
+		AB1280000000000000000006 /* headless.gsc */ = {isa = PBXFileReference; lastKnownFileType = text; path = headless.gsc; sourceTree = "<group>"; };
+		AB1280000000000000000007 /* probe.comp */ = {isa = PBXFileReference; lastKnownFileType = text; path = probe.comp; sourceTree = "<group>"; };
 		561B8D1F2EF92E27008BADBC /* BorgVRServer */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = BorgVRServer; sourceTree = BUILT_PRODUCTS_DIR; };
 		561B8D292EF92E61008BADBC /* BinaryIO.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BinaryIO.h; sourceTree = "<group>"; };
 		561B8D2A2EF92E61008BADBC /* BORGVRDataBase.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BORGVRDataBase.h; sourceTree = "<group>"; };
@@ -73,9 +110,41 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		AB1280000000000000000020 /* Renderer */ = {
+			isa = PBXGroup;
+			children = (
+				AB1280000000000000000000 /* GSCInterpreter.cpp */,
+				AB1280000000000000000001 /* VulkanContext.cpp */,
+				AB1280000000000000000002 /* ServerRenderer.cpp */,
+				AB1280000000000000000003 /* GSCInterpreter.h */,
+				AB1280000000000000000004 /* VulkanContext.h */,
+				AB1280000000000000000005 /* ServerRenderer.h */,
+				AB1280000000000000000006 /* headless.gsc */,
+				AB1280000000000000000007 /* probe.comp */,
+				AB1280000000000000000030 /* Volume.cpp */,
+				AB1280000000000000000040 /* Scene.cpp */,
+				AB1280000000000000000050 /* SceneCommands.cpp */,
+				AB1280000000000000000060 /* Transfer.cpp */,
+				AB1280000000000000000070 /* Documents.cpp */,
+				AB1280000000000000000080 /* EditedVolume.cpp */,
+				AB1280000000000000000090 /* EditStorage.cpp */,
+				AB12800000000000000000A0 /* VolumeCommands.cpp */,
+				AB12800000000000000000B0 /* IsoSurface.cpp */,
+				AB12800000000000000000C0 /* MeshTexture.cpp */,
+				AB1280000000000000000031 /* Volume.h */,
+				AB1280000000000000000041 /* Scene.h */,
+				AB1280000000000000000081 /* EditedVolume.h */,
+				AB1280000000000000000032 /* raycast.comp */,
+				AB1280000000000000000033 /* volume.gsc */,
+				AB1280000000000000000043 /* scene.gsc */,
+			);
+			path = Renderer;
+			sourceTree = "<group>";
+		};
 		561B8D162EF92E27008BADBC = {
 			isa = PBXGroup;
 			children = (
+				AB1280000000000000000020 /* Renderer */,
 				561B8D332EF92E61008BADBC /* include */,
 				561B8D3B2EF92E61008BADBC /* src */,
 				561B8D202EF92E27008BADBC /* Products */,
@@ -219,6 +288,19 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AB1280000000000000000010 /* GSCInterpreter.cpp in Sources */,
+				AB1280000000000000000011 /* VulkanContext.cpp in Sources */,
+				AB1280000000000000000034 /* Volume.cpp in Sources */,
+				AB1280000000000000000044 /* Scene.cpp in Sources */,
+				AB1280000000000000000054 /* SceneCommands.cpp in Sources */,
+				AB1280000000000000000064 /* Transfer.cpp in Sources */,
+				AB1280000000000000000074 /* Documents.cpp in Sources */,
+				AB1280000000000000000084 /* EditedVolume.cpp in Sources */,
+				AB1280000000000000000094 /* EditStorage.cpp in Sources */,
+				AB12800000000000000000A4 /* VolumeCommands.cpp in Sources */,
+				AB12800000000000000000B4 /* IsoSurface.cpp in Sources */,
+				AB12800000000000000000C4 /* MeshTexture.cpp in Sources */,
+				AB1280000000000000000012 /* ServerRenderer.cpp in Sources */,
 				561B8D4E2EF93210008BADBC /* BorgVRAuthCrypto.cpp in Sources */,
 				561B8D3C2EF92E61008BADBC /* main.cpp in Sources */,
 				561B8D3D2EF92E61008BADBC /* TCPServer.cpp in Sources */,
@@ -361,6 +443,18 @@
 				DEVELOPMENT_TEAM = L8Q6MVX7ZF;
 				ENABLE_HARDENED_RUNTIME = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/include";
+				SERVER_RENDERER = 0;
+				RENDERER_EXCLUDE_0 = "GSCInterpreter.cpp VulkanContext.cpp ServerRenderer.cpp Volume.cpp Scene.cpp SceneCommands.cpp Transfer.cpp Documents.cpp EditedVolume.cpp EditStorage.cpp VolumeCommands.cpp IsoSurface.cpp MeshTexture.cpp";
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) $(RENDERER_EXCLUDE_$(SERVER_RENDERER))";
+				RENDERER_DEFINE_1 = "SERVER_RENDERER=1";
+				GCC_PREPROCESSOR_DEFINITIONS = "$(inherited) $(RENDERER_DEFINE_$(SERVER_RENDERER)) $(MVK_DEFINES_$(SERVER_RENDERER)_$(SERVER_MOLTENVK))";
+				SERVER_MOLTENVK = 0;
+				MOLTENVK_ROOT = "/opt/homebrew/opt/molten-vk";
+				MVK_DEFINES_1_1 = "SERVER_MOLTENVK=1";
+				MVK_LDFLAGS_1_1 = "$(MOLTENVK_ROOT)/lib/libMoltenVK.a -framework IOSurface -framework CoreGraphics -framework AppKit -framework IOKit -framework Metal -framework Foundation -framework QuartzCore -framework CoreFoundation -lobjc";
+				MVK_HEADERS_1_1 = "$(MOLTENVK_ROOT)/libexec/include $(MOLTENVK_ROOT)/include";
+				SYSTEM_HEADER_SEARCH_PATHS = "$(inherited) $(MVK_HEADERS_$(SERVER_RENDERER)_$(SERVER_MOLTENVK))";
+				OTHER_LDFLAGS = "$(inherited) $(MVK_LDFLAGS_$(SERVER_RENDERER)_$(SERVER_MOLTENVK))";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Debug;
@@ -373,6 +467,18 @@
 				DEVELOPMENT_TEAM = L8Q6MVX7ZF;
 				ENABLE_HARDENED_RUNTIME = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/include";
+				SERVER_RENDERER = 0;
+				RENDERER_EXCLUDE_0 = "GSCInterpreter.cpp VulkanContext.cpp ServerRenderer.cpp Volume.cpp Scene.cpp SceneCommands.cpp Transfer.cpp Documents.cpp EditedVolume.cpp EditStorage.cpp VolumeCommands.cpp IsoSurface.cpp MeshTexture.cpp";
+				EXCLUDED_SOURCE_FILE_NAMES = "$(inherited) $(RENDERER_EXCLUDE_$(SERVER_RENDERER))";
+				RENDERER_DEFINE_1 = "SERVER_RENDERER=1";
+				GCC_PREPROCESSOR_DEFINITIONS = "$(inherited) $(RENDERER_DEFINE_$(SERVER_RENDERER)) $(MVK_DEFINES_$(SERVER_RENDERER)_$(SERVER_MOLTENVK))";
+				SERVER_MOLTENVK = 0;
+				MOLTENVK_ROOT = "/opt/homebrew/opt/molten-vk";
+				MVK_DEFINES_1_1 = "SERVER_MOLTENVK=1";
+				MVK_LDFLAGS_1_1 = "$(MOLTENVK_ROOT)/lib/libMoltenVK.a -framework IOSurface -framework CoreGraphics -framework AppKit -framework IOKit -framework Metal -framework Foundation -framework QuartzCore -framework CoreFoundation -lobjc";
+				MVK_HEADERS_1_1 = "$(MOLTENVK_ROOT)/libexec/include $(MOLTENVK_ROOT)/include";
+				SYSTEM_HEADER_SEARCH_PATHS = "$(inherited) $(MVK_HEADERS_$(SERVER_RENDERER)_$(SERVER_MOLTENVK))";
+				OTHER_LDFLAGS = "$(inherited) $(MVK_LDFLAGS_$(SERVER_RENDERER)_$(SERVER_MOLTENVK))";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};
 			name = Release;

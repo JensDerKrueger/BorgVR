@@ -47,7 +47,8 @@ enum VolumeRendererPipeline {
         requestsLowResolutionLOD: appSettings.requestLowResLOD,
         stopsOnMissingBrick: appSettings.stopOnMiss,
         fieldOfViewRadians: BorgVRScreenViewState.defaultVerticalFieldOfView,
-        drawableWidth: drawableWidth
+        drawableWidth: drawableWidth,
+        rayContinuation: true
       )
     )
 
@@ -175,7 +176,6 @@ final class ScreenOpaqueGeometryRenderer {
   private var sceneMeshPipeline: MTLRenderPipelineState?
   private var compositePipeline: MTLRenderPipelineState?
   private var markerDepthState: MTLDepthStencilState?
-  private var measurementSurfaceDepthState: MTLDepthStencilState?
   private var compositeDepthState: MTLDepthStencilState?
   private var sphereBuffer: MTLBuffer?
   private var sphereNormalBuffer: MTLBuffer?
@@ -184,6 +184,7 @@ final class ScreenOpaqueGeometryRenderer {
   private var measurementPointBufferCapacity = 0
   private let tubeMeshCache = VolumeMarkerTubeMeshCache()
   private let measurementSurfaceMeshCache = MeasurementSurfaceMeshCache()
+  private let blueNoise = BlueNoiseTexture()
   private let sceneMeshGPUCache = SceneMeshGPUCache()
   private var whiteTexture: MTLTexture?
   private var colorTexture: MTLTexture?
@@ -206,12 +207,6 @@ final class ScreenOpaqueGeometryRenderer {
       descriptor.depthCompareFunction = .greater
       descriptor.isDepthWriteEnabled = true
       markerDepthState = device.makeDepthStencilState(descriptor: descriptor)
-    }
-    if measurementSurfaceDepthState == nil {
-      let descriptor = MTLDepthStencilDescriptor()
-      descriptor.depthCompareFunction = .greater
-      descriptor.isDepthWriteEnabled = false
-      measurementSurfaceDepthState = device.makeDepthStencilState(descriptor: descriptor)
     }
     if compositeDepthState == nil {
       let descriptor = MTLDepthStencilDescriptor()
@@ -289,7 +284,6 @@ final class ScreenOpaqueGeometryRenderer {
           let measurementPointPipeline,
           let sceneMeshPipeline,
           let markerDepthState,
-          let measurementSurfaceDepthState,
           let sphereBuffer,
           let sphereNormalBuffer else {
       return nil
@@ -317,6 +311,9 @@ final class ScreenOpaqueGeometryRenderer {
       return nil
     }
     encoder.label = "Screen Opaque Geometry"
+    let noise = showsMeasurements && !measurements.isEmpty
+      ? blueNoise.texture(device: device) : nil
+    encoder.setFragmentTexture(noise ?? whiteTexture, index: TextureIndex.blueNoise.rawValue)
     encoder.setRenderPipelineState(markerPipeline)
     encoder.setDepthStencilState(markerDepthState)
     encoder.setCullMode(.back)
@@ -389,8 +386,7 @@ final class ScreenOpaqueGeometryRenderer {
 
     func drawMeasurementSurface(
       _ measurement: VolumeMeasurement,
-      color: SIMD4<Float>,
-      writesDepth: Bool
+      color: SIMD4<Float>
     ) {
       guard let mesh = measurementSurfaceMeshCache.mesh(
         for: measurement,
@@ -399,12 +395,12 @@ final class ScreenOpaqueGeometryRenderer {
       ) else { return }
       encoder.setRenderPipelineState(markerPipeline)
       var markerModel = modelMatrix
-      encoder.setDepthStencilState(writesDepth ? markerDepthState : measurementSurfaceDepthState)
+      encoder.setDepthStencilState(markerDepthState)
       encoder.setCullMode(.none)
       encoder.setVertexBuffer(mesh.positionBuffer, offset: 0, index: VertexBufferIndex.meshPositions.rawValue)
       encoder.setVertexBuffer(mesh.normalBuffer, offset: 0, index: 24)
       encoder.setVertexBytes(&markerModel, length: MemoryLayout<simd_float4x4>.stride, index: 21)
-      encoder.setVolumeMarkerStyle(color: color)
+      encoder.setVolumeMarkerStyle(color: color, screenDoorCoverage: measurement.kind.surfaceCoverage)
       encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.vertexCount)
     }
 
@@ -511,14 +507,13 @@ final class ScreenOpaqueGeometryRenderer {
         }
       }
 
-      for measurement in measurements where !measurement.geometry.triangleVertices.isEmpty {
+      for measurement in measurements where noise != nil && !measurement.geometry.triangleVertices.isEmpty {
         let selected = selectedMeasurementID == measurement.id
-        var color = VolumeMeasurementPresentation.color(
+        let color = VolumeMeasurementPresentation.color(
           for: measurement.kind,
           selected: selected
         )
-        color.w = measurement.kind == .area ? 0.34 : 0.24
-        drawMeasurementSurface(measurement, color: color, writesDepth: false)
+        drawMeasurementSurface(measurement, color: color)
       }
 
       encoder.setRenderPipelineState(markerPipeline)
@@ -607,9 +602,6 @@ final class ScreenOpaqueGeometryRenderer {
           )
         }
       }
-      for measurement in measurements where !measurement.geometry.triangleVertices.isEmpty {
-        drawMeasurementSurface(measurement, color: .zero, writesDepth: true)
-      }
     }
 
     func renderToolWidgets() {
@@ -635,6 +627,8 @@ final class ScreenOpaqueGeometryRenderer {
   }
 
   func bindDepth(_ texture: MTLTexture, to encoder: MTLRenderCommandEncoder) {
+    encoder.setFragmentTexture(blueNoise.texture(device: encoder.device) ?? whiteTexture,
+                               index: TextureIndex.blueNoise.rawValue)
     encoder.setFragmentTexture(texture, index: TextureIndex.markerDepth.rawValue)
   }
 

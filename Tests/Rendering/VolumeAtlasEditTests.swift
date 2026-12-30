@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 import Metal
 
@@ -44,7 +45,9 @@ private class EditableAtlasFixture: BORGVRDatasetProtocol {
   func newRequest() {}
   func getMetadata() -> BORGVRMetaData { metadata }
   func allocateBrickBuffer() -> UnsafeMutablePointer<UInt8> { .allocate(capacity: 8) }
-  func updateResidentBrickIDs(_ ids: Set<Int>) { lock.withLock { residents = ids } }
+  func updateResidency(_ change: BorgVRBrickResidencyChange) {
+    lock.withLock { change.apply(to: &residents) }
+  }
   func changedBrickIDs(since oldRevision: UInt64) -> [Int] {
     lock.withLock { oldRevision < revision ? Array(values.keys) : [] }
   }
@@ -114,6 +117,8 @@ private final class GPUAtlasFixture: EditableAtlasFixture, BorgVRVolumeGPUBrushS
 
 private final class PackedBrushFixture: BORGVRDatasetProtocol, BorgVRVolumeGPUBrushSource {
   let metadata: BORGVRMetaData
+  private(set) var residents: Set<Int> = []
+  func updateResidency(_ change: BorgVRBrickResidencyChange) { change.apply(to: &residents) }
   var originalAvailable = true
   var history: [BorgVRVolumeBrushBatch] = []
   var readableRevision: UInt64? = 0
@@ -180,6 +185,74 @@ private final class PackedBrushFixture: BORGVRDatasetProtocol, BorgVRVolumeGPUBr
 
 @main
 private enum VolumeAtlasEditTests {
+  private static func batchUpload(device: MTLDevice) throws {
+    // Odd side length exercises the final, partially filled threadgroup.
+    let side = 33
+    let voxels = side * side * side
+    for (components, bytes) in [(1, 1), (1, 2), (3, 1), (1, 4), (3, 2), (4, 2)] {
+      let metadata = BORGVRMetaData(width: side * 2, height: side, depth: side,
+        componentCount: components, bytePerComponent: bytes,
+        voxelSpacingX: 1, voxelSpacingY: 1, voxelSpacingZ: 1,
+        brickSize: side, overlap: 0, minValue: 0, maxValue: 255, compression: true,
+        datasetDescription: "Mixed brick storage", metaDescription: "")
+      let stride = components * bytes
+      let size = voxels * stride
+      let raw = (0..<size).map { UInt8(truncatingIfNeeded: $0) }
+      var compressed = [UInt8](repeating: 0, count: size)
+      let length = compression_encode_buffer(&compressed, size, raw, size, nil, COMPRESSION_LZ4)
+      try expect(length > 0 && length < size, "Failed to compress the test brick")
+      var file = Data(repeating: 0, count: 8)
+      metadata.append(offset: file.count, size: size, minValue: 0, maxValue: 255)
+      file.append(contentsOf: raw.reversed())
+      metadata.append(offset: file.count, size: length, minValue: 0, maxValue: 255)
+      file.append(contentsOf: compressed.prefix(length))
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try file.write(to: url)
+      defer { try? FileManager.default.removeItem(at: url) }
+      let source = try BORGVRFileData(filename: url.path, metadata: metadata)
+      guard let upload = VolumeAtlasUpload(device: device, metadata: metadata, slots: 4, logger: nil)
+      else { throw AtlasTestFailure(message: "Batch upload pipeline unavailable") }
+      let formats = try VolumeAtlas.getPixelFormats(bytesPerComponent: bytes, componentCount: components)
+      func texture(_ format: MTLPixelFormat) throws -> MTLTexture {
+        let desc = MTLTextureDescriptor()
+        desc.textureType = .type3D
+        desc.pixelFormat = format
+        desc.width = 2 * side
+        desc.height = side
+        desc.depth = side
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead, .shaderWrite]
+        guard let tex = device.makeTexture(descriptor: desc)
+        else { throw AtlasTestFailure(message: "Cannot allocate test atlas") }
+        return tex
+      }
+      let primary = try texture(formats.primary)
+      let secondary = try formats.secondary.map(texture)
+      let revisions = upload.read([1, 99, 1, 0], from: source)
+      try expect(revisions == [0, nil, 0, 0],
+                 "A bad ID must only invalidate its own slot")
+      upload.place(0, at: (1, 0, 0))
+      upload.place(3, at: (0, 0, 0))
+      try expect(upload.scatter(count: 4, primary: primary, secondary: secondary), "Scatter failed")
+      for (part, tex) in [primary, secondary].enumerated() {
+        guard let tex else { continue }
+        let width = stride == 3 ? 4 : min(4, stride - 4 * part)
+        for page in 0...1 {
+          var data = [UInt8](repeating: 0, count: voxels * width)
+          tex.getBytes(&data, bytesPerRow: side * width, bytesPerImage: side * side * width,
+                       from: MTLRegionMake3D(page * side, 0, 0, side, side, side), mipmapLevel: 0, slice: 0)
+          for i in data.indices {
+            let channel = 4 * part + i % width
+            let index = i / width * stride + channel
+            let padding: UInt8 = metadata.channelInterpretation.colorInterpretation == .rgb ? 255 : 0
+            let expected = channel == stride ? padding : raw[page == 1 ? index : size - 1 - index]
+            try expect(data[i] == expected, "Scatter changed a voxel byte")
+          }
+        }
+      }
+    }
+  }
+
   private static func gradientVisibility() throws {
     let range = BORGVRComponentRange(minValue: 126, maxValue: 130)
     func brick(_ bounds: Data?) -> BrickMetadata {
@@ -229,7 +302,10 @@ private enum VolumeAtlasEditTests {
       exit(77)
     }
     try await startupPreparation(device: device)
+    try residentEviction(device: device)
+    try batchUpload(device: device)
     try allocatedAtlasShaderCoordinates(device: device, queue: queue)
+    try rayContinuation(device: device, queue: queue)
     try rendererTransferFunctionRanges(device: device)
     try runColorVolumeRenderingTests(device: device, queue: queue)
     try runASTCEncodingTests(device: device, queue: queue)
@@ -552,17 +628,108 @@ private enum VolumeAtlasEditTests {
     print("Alpha epsilon passed: classification only, unchanged TF samples/revisions, boundary, copies, channels and reset")
   }
 
-  static func allocatedAtlasShaderCoordinates(device: MTLDevice, queue: MTLCommandQueue) throws {
-    func source(_ url: URL) throws -> String {
-      var result = ""
-      for line in try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines) {
-        if (line.hasPrefix("#include") || line.hasPrefix("#import")),
-           let first = line.firstIndex(of: "\""), let last = line.lastIndex(of: "\""), first < last {
-          result += try source(url.deletingLastPathComponent().appendingPathComponent(String(line[line.index(after: first)..<last])))
-        } else { result += line + "\n" }
+  static func rayContinuation(device: MTLDevice, queue: MTLCommandQueue) throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let shader = try source(root.appendingPathComponent("AppSupport/Rendering/Shaders/RuntimeVolumeShaders.metal")) + """
+      vertex float4 testVertex(uint id [[vertex_id]]) {
+        return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1);
       }
-      return result
+      fragment uint testCheckpoint(float4 pixel [[position]], constant uint &step [[buffer(0)]]
+                                   VOLUME_RAY_PARAMETERS) {
+        float markerDepth = step == 4 ? 1 : 0;
+        auto ray = rayProgress(rayState, rayLayout, pixel, markerDepth, 3);
+        float3 p = 0, hit = 0;
+        float t = 0, opacity = 0, strongest = 0;
+        float4 color = 0;
+        VolumeFragmentOutput out;
+        auto final = volumeFragmentOutput(half4(0.25, 0, 0.5, 1));
+        final.interactionDepth = 0.75;
+        if (ray.begin(p,t,out)) {
+          return all(out.color == final.color) && out.interactionDepth == 0.75 ? 3 : 99;
+        }
+        if (t != 0) {
+          ray.restore(t,color,opacity,hit,strongest);
+          ray.finish(final);
+          return t == 0.5 && all(p == 1) && all(hit == 2) && strongest == 0.25 &&
+                 all(color == 0.75) && opacity == 0.75 ? 2 : 99;
+        }
+        ray.suspend(float3(1),0.5,float4(0.75),float3(2),0.25);
+        ray.finish(volumeFragmentOutput(half4(0))); // preview must not overwrite the checkpoint
+        return 1;
+      }
+      """
+    let options = MTLCompileOptions()
+    options.preprocessorMacros = ["VOLUME_RAY_CONTINUATION": NSNumber(value: 1)]
+    let library = try device.makeLibrary(source: shader, options: options)
+    let descriptor = MTLRenderPipelineDescriptor()
+    descriptor.vertexFunction = library.makeFunction(name: "testVertex")
+    descriptor.fragmentFunction = library.makeFunction(name: "testCheckpoint")
+    descriptor.colorAttachments[0].pixelFormat = .r32Uint
+    let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    let target = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Uint, width: 1, height: 1, mipmapped: false)
+    target.usage = .renderTarget
+    target.storageMode = .shared
+    let texture = device.makeTexture(descriptor: target)!
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = texture
+    pass.colorAttachments[0].storeAction = .store
+    let rays = ScreenRayContinuation<Int>()
+    // First miss, checkpoint, resume, completed pixel, geometry, removed geometry,
+    // changed view, second checkpoint, then explicit purge.
+    for (i, expected) in [1,1,2,3,1,1,1,1,1].enumerated() {
+      if i == 8 { rays.reset() }
+      let cmd = queue.makeCommandBuffer()!
+      let encoder = cmd.makeRenderCommandEncoder(descriptor: pass)!
+      encoder.setRenderPipelineState(pipeline)
+      var step = UInt32(i)
+      encoder.setFragmentBytes(&step, length: 4, index: 0)
+      rays.bind(to: encoder, width: 1, height: 1, iso: false, key: i < 6 ? 0 : 1)
+      encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+      encoder.endEncoding()
+      cmd.commit()
+      cmd.waitUntilCompleted()
+      if let error = cmd.error { throw error }
+      var value: UInt32 = 0
+      texture.getBytes(&value, bytesPerRow: 4, from: MTLRegionMake2D(0,0,1,1), mipmapLevel: 0)
+      try expect(value == expected, "Unexpected ray state at step \(i): \(value)")
     }
+    print("Ray continuation passed: prefix, depth, preview, completion, geometry, invalidation")
+  }
+
+  static func source(_ url: URL) throws -> String {
+    var result = ""
+    for line in try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines) {
+      if (line.hasPrefix("#include") || line.hasPrefix("#import")),
+         let first = line.firstIndex(of: "\""), let last = line.lastIndex(of: "\""), first < last {
+        result += try source(url.deletingLastPathComponent().appendingPathComponent(String(line[line.index(after: first)..<last])))
+      } else { result += line + "\n" }
+    }
+    return result
+  }
+
+  private static func residentEviction(device: MTLDevice) throws {
+    let fixture = try PackedBrushFixture(bytes: 1, channels: 4, scale: 1, interpretation: .rgba)
+    let overview = fixture.metadata.brickMetadata.count - 1
+    let atlas = try VolumeAtlas(device: device, maxMemory: 4 * 4 * 4 * 4 * 4,
+      borgData: fixture, transferFunctions: [], isoValue: 0.5)
+    try expect(atlas.getCapacity() == 4 && fixture.residents == [overview], "Expected four atlas slots")
+    try atlas.pageIn(IDs: [0, 1, 0])
+    try atlas.pageIn(IDs: [2, 3]) // One free page, then the oldest page.
+    try expect(fixture.residents == [overview, 1, 2, 3], "A newly installed brick was evicted")
+    try atlas.pageIn(IDs: [4, 1]) // Evict and reload 1 in the same transaction.
+    try expect(fixture.residents == [overview, 1, 2, 4], "Residency lost a reloaded brick")
+    do {
+      try atlas.pageIn(IDs: [5, 6, 7])
+      throw AtlasTestFailure(message: "Working-set overflow was not reported")
+    } catch PageError.workingSetTooLarge(3, 4) {}
+    // Slot 3 (brick 2) is oldest. Of the tied slots 1 and 2, evict slot 1 (brick 1).
+    try expect(fixture.residents == [overview, 4, 5, 6] && atlas.pagingStatistics.residentBricks == 4,
+               "Partial insertion left stale residency")
+    atlas.purge()
+    try expect(fixture.residents == [overview], "Purge retained evicted pages")
+  }
+
+  static func allocatedAtlasShaderCoordinates(device: MTLDevice, queue: MTLCommandQueue) throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let shader = try source(root.appendingPathComponent("AppSupport/Rendering/Shaders/RuntimeVolumeShaders.metal")) + """
       kernel void sampleAllocatedAtlas(texture3d<float, access::sample> atlas [[texture(0)]],

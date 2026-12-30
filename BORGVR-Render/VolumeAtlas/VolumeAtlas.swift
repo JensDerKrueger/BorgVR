@@ -128,6 +128,8 @@ class VolumeAtlas {
   /// The 3D texture atlas storing voxel data.
   var atlasTexture: MTLTexture!
   private var secondaryAtlasTexture: MTLTexture?
+  private var upload: VolumeAtlasUpload?
+  private var uploadSetupFailed = false
   private var primaryUploadStorage: [UInt8] = []
   private var secondaryUploadStorage: [UInt8] = []
   private var levelTable: MTLBuffer!
@@ -167,6 +169,9 @@ class VolumeAtlas {
 
   private var borgData: BORGVRDatasetProtocol
   var isContentReady: Bool { borgData.isContentReady }
+
+  // Loading missing pages extends a ray. Changing previously sampled data invalidates it.
+  private(set) var rayContentRevision: UInt64 = 0
   private var borgBuffer: UnsafeMutablePointer<UInt8>
 
   private var asyncEmptinessUpdater: AsyncEmptinessUpdater
@@ -376,7 +381,7 @@ class VolumeAtlas {
     updateMetaBuffer()
 
     logger?.dev("VolumeAtlas initialized")
-    borgData.updateResidentBrickIDs(Set(pageMetadata.map(\.brickID).filter { $0 >= 0 }))
+    borgData.updateResidentBrickIDs([lastBrickIndex])
     if brushRenderer != nil {
       gpuBrushSource?.attachGPUBrushRenderer()
       gpuBrushAttached = true
@@ -583,11 +588,13 @@ class VolumeAtlas {
   func prepareFrame(commandBuffer: MTLCommandBuffer) {
     finishGPUBrushFrame()
     if let source = gpuBrushSource, observedBrushGeneration != source.gpuBrushGeneration {
+      rayContentRevision &+= 1
       observedBrushGeneration = source.gpuBrushGeneration
       pageEditRevisions.removeAll()
       pendingEditedBrickIDs.formUnion(brickToPage.keys)
     }
     if let newMetaStorage = asyncEmptinessUpdater.inCoreDataHasChanged() {
+      rayContentRevision &+= 1
       metaStorage = newMetaStorage
       updateMetaBuffer()
     }
@@ -623,6 +630,7 @@ class VolumeAtlas {
     }
     encoder.endEncoding()
     pendingGPUFrame = (commandBuffer, revisions)
+    if !revisions.isEmpty { rayContentRevision &+= 1 }
   }
 
   private func finishGPUBrushFrame() {
@@ -693,6 +701,7 @@ class VolumeAtlas {
       }
     }
     guard changed || uploaded else { return }
+    rayContentRevision &+= 1
     asyncEmptinessUpdater.updateMetadata(metaStorage: metaStorage, brickToPage: brickToPage,
                                         pageMetadata: pageMetadata)
     asyncEmptinessUpdater.invalidateDataset()
@@ -752,6 +761,7 @@ class VolumeAtlas {
   }
 
   func purge() {
+    rayContentRevision &+= 1
     purgeDataOnNextPage = true
     try? pageIn(IDs:[])
   }
@@ -805,6 +815,7 @@ class VolumeAtlas {
 
     let metadata = borgData.getMetadata()
 
+    var residency = BorgVRBrickResidencyChange()
     if purgeDataOnNextPage {
       let workIngSetSize = metadata.brickSize*metadata.brickSize*metadata.brickSize*metadata.componentCount*metadata.bytesPerComponent*elementsInBuffer
 
@@ -820,42 +831,136 @@ class VolumeAtlas {
       let lastBrickIndex = metadata.brickMetadata.count - 1
       brickToPage.removeAll()
       brickToPage[lastBrickIndex] = 0
+      residency = .init(reset: true, added: [lastBrickIndex])
 
       for index in 1..<pageMetadata.count {
         pageMetadata[index] = PageMetadata(pageID: index, brickID: -1, arrivalIndex: 0)
       }
     }
 
-
-    let sortedIndices = pageMetadata
-      .enumerated()
-      .sorted {
-        if $0.element.arrivalIndex == $1.element.arrivalIndex {
-          return $0.element.previousIndex < $1.element.previousIndex
-        }
-        return $0.element.arrivalIndex < $1.element.arrivalIndex
-      }
-      .map { $0.offset }
-
     borgData.newRequest()
-
+    // Pages are allocated consecutively until purge. Hidden bricks remain
+    // resident. Only pages present before this pass can be evicted.
+    let firstFree = residentBrickCount
+    var victims: [Int] = []
+    var nextVictim = 0
     var insertionIndex = 0
+    func install(_ newBrickID: Int, revision: UInt64) -> Int? {
+      // Preserve the overview and the existing working-set limit.
+      guard insertionIndex < pageMetadata.count - 2 else {
+        incompleteIndex = insertionIndex + 1
+        return nil
+      }
+      let insertionPos: Int
+      if residentBrickCount < pageMetadata.count {
+        insertionPos = residentBrickCount
+        residentBrickCount += 1
+      } else {
+        if victims.isEmpty {
+          victims = (1..<firstFree).sorted { lhs, rhs in
+            let a = pageMetadata[lhs], b = pageMetadata[rhs]
+            return a.arrivalIndex == b.arrivalIndex
+              ? a.previousIndex < b.previousIndex : a.arrivalIndex < b.arrivalIndex
+          }
+        }
+        insertionPos = victims[nextVictim]
+        nextVictim += 1
+      }
+      insertionIndex += 1
+      // Update Brick meta data
+      if pageMetadata[insertionPos].containsVisibleBrick() {
+        metaStorage[pageMetadata[insertionPos].brickID] = BI_MISSING
+      } else {
+        elementsInBuffer+=1
+      }
+      let pageIndex = pageMetadata[insertionPos].pageID
+      let previousBrickID = pageMetadata[insertionPos].brickID
+      if previousBrickID >= 0 {
+        brickToPage[previousBrickID] = nil
+        residency.removed.append(previousBrickID)
+      }
+      residency.added.append(newBrickID)
+      pageMetadata[insertionPos].set(brickID: newBrickID, arrivalIndex: pageFrame)
+      brickToPage[newBrickID] = pageIndex
+      metaStorage[newBrickID] = UInt32(pageIndex) + BI_FLAG_COUNT
+      totalUploadedBricks &+= 1
+      pageEditRevisions[pageIndex] = revision
+      return pageIndex
+    }
+
+    func insertOne(_ id: Int) {
+      let revision = gpuBrushSource?.gpuReadableRevision(index: id) ?? 0
+      let encoded: Bool
+      do {
+        encoded = try usesASTC && borgData.getASTCBrick(index: id, outputBuffer: borgBuffer, synchronous: false)
+        if !encoded { try borgData.getBrick(index: id, outputBuffer: borgBuffer) }
+      } catch {
+        return // A remote brick or an edited revision may still be pending.
+      }
+      guard let page = install(id, revision: revision) else { return }
+      let (x, y, z) = IDToCoords(pageIndex: page)
+      replaceAtlasBrick(x: x, y: y, z: z, data: borgBuffer, encodedASTC: encoded)
+    }
+
+    let minimumBatch = max(8, (512 << 10) / atlasBytesPerBrick)
+    if IDs.count >= minimumBatch && getCapacity() >= minimumBatch &&
+       !usesASTC && borgData.supportsConcurrentBrickReads &&
+       upload == nil && !uploadSetupFailed {
+      upload = VolumeAtlasUpload(device: device, metadata: metadata, slots: getCapacity(), logger: logger)
+      uploadSetupFailed = upload == nil
+    }
+    let batch = IDs.count >= minimumBatch ? upload : nil
+    var pending: [Int] = []
+    var queued = Set<Int>()
+    func flush() {
+      guard let batch, !pending.isEmpty else { return }
+      defer {
+        pending.removeAll(keepingCapacity: true)
+        queued.removeAll(keepingCapacity: true)
+      }
+      if pending.count < minimumBatch {
+        for id in pending where incompleteIndex == 0 { insertOne(id) }
+        return
+      }
+      let revisions = batch.read(pending, from: borgData)
+      var count = 0
+      for i in pending.indices {
+        guard let revision = revisions[i] else { continue }
+        guard let page = install(pending[i], revision: revision) else { break }
+        subbrickCache?.invalidate(page: page)
+        batch.place(i, at: IDToCoords(pageIndex: page))
+        count = i + 1
+      }
+      guard count > 0 else { return }
+      if !batch.scatter(count: count, primary: atlasTexture, secondary: secondaryAtlasTexture) {
+        // Staging is still intact. Restore all assigned slots before publication.
+        for i in 0..<count where batch.placed(i) {
+          guard let page = brickToPage[pending[i]] else { continue }
+          let (x, y, z) = IDToCoords(pageIndex: page)
+          replaceAtlasBrick(x: x, y: y, z: z, data: batch.bytes(at: i))
+        }
+      }
+    }
+
     for newBrickID in IDs {
-      if newBrickID >= metaStorage.count {
+      if incompleteIndex != 0 { break }
+      if !metaStorage.indices.contains(newBrickID) {
         logger?.dev("Received invalid brick ID \(newBrickID)")
         continue
       }
-
       if metaStorage[newBrickID] != BI_MISSING {
         continue
       }
-      
       if let effectiveMetadata = borgData.visibilityMetadata(index: newBrickID),
          asyncEmptinessUpdater.brickIsEmpty(brickMetadata: effectiveMetadata) {
         metaStorage[newBrickID] = BI_EMPTY
         continue
       }
-
+      // Earlier pending insertions can evict an inactive page.
+      if brickToPage[newBrickID] != nil && !pending.isEmpty {
+        flush()
+        if incompleteIndex != 0 { break }
+      }
       if let prevPage = brickToPage[newBrickID] {
         if self.pageMetadata[prevPage].reactivate(ifItContains: newBrickID) {
           metaStorage[newBrickID] = UInt32(prevPage) + BI_FLAG_COUNT
@@ -866,52 +971,19 @@ class VolumeAtlas {
         }
       }
 
-      let readableRevision = gpuBrushSource?.gpuReadableRevision(index: newBrickID) ?? 0
-      let encoded: Bool
-      do {
-        encoded = try usesASTC && borgData.getASTCBrick(index: newBrickID, outputBuffer: borgBuffer, synchronous: false)
-        if !encoded { try borgData.getBrick(index: newBrickID, outputBuffer: borgBuffer) }
-      } catch BORGVRDataError.brickNotYetAvailable {
-        // the brick source is in async mode and the brick is not ready yet
-        continue
-      } catch {
-        continue
-      }
-
-      let insertionPos = sortedIndices[insertionIndex]
-      insertionIndex += 1
-
-      // pageMetadata.count-2 makes sure we never touch the one brick in the
-      // lowest resolution that we paged-in at the start
-      guard insertionIndex <= pageMetadata.count - 2 else {
-        incompleteIndex = insertionIndex
-        break
-      }
-
-      // Update Brick meta data
-      if pageMetadata[insertionPos].containsVisibleBrick() {
-        metaStorage[pageMetadata[insertionPos].brickID] = BI_MISSING
+      if let batch {
+        if queued.insert(newBrickID).inserted { pending.append(newBrickID) }
+        if pending.count == batch.capacity { flush() }
       } else {
-        elementsInBuffer+=1
+        insertOne(newBrickID)
       }
-      let pageIndex = pageMetadata[insertionPos].pageID
-      let previousBrickID = pageMetadata[insertionPos].brickID
-      if previousBrickID < 0 { residentBrickCount += 1 }
-      if brickToPage[previousBrickID] == pageIndex { brickToPage[previousBrickID] = nil }
-      pageMetadata[insertionPos].set(brickID: newBrickID, arrivalIndex: pageFrame)
-      brickToPage[newBrickID] = pageIndex
-      metaStorage[newBrickID] = UInt32(pageIndex) + BI_FLAG_COUNT
-
-      let (x, y, z) = IDToCoords(pageIndex: pageIndex)
-      replaceAtlasBrick(x: x, y: y, z: z, data: borgBuffer, encodedASTC: encoded)
-      totalUploadedBricks &+= 1
-      pageEditRevisions[pageIndex] = readableRevision
     }
+    flush()
 
     asyncEmptinessUpdater.updateMetadata(metaStorage: metaStorage,
                                          brickToPage: brickToPage,
                                          pageMetadata: pageMetadata)
-    borgData.updateResidentBrickIDs(Set(pageMetadata.map(\.brickID).filter { $0 >= 0 }))
+    if !residency.added.isEmpty { borgData.updateResidency(residency) }
     updateMetaBuffer()
     pageFrame += 1
 

@@ -70,10 +70,18 @@ final class VoiceAgentSettings: ObservableObject {
     case imageRecognition, orientation
   }
 
-  enum Engine: String, Codable { case graph, baseline }
+  enum Engine: String, Codable {
+    case graph, baseline, native, guided, assisted, planned, verified
+
+    static let defaultMode: Self = .native
+
+    var offersHelp: Bool { self == .assisted || self == .planned || self == .verified }
+    var usesSpecialists: Bool { self == .graph || offersHelp }
+    var usesNativeCalls: Bool { self == .native || self == .guided || offersHelp }
+  }
 
   struct ModelSelection: Equatable {
-    var engine: Engine = .graph
+    var engine: Engine = .defaultMode
     var general: UUID?
     var assignments: [String: UUID]
 
@@ -174,7 +182,7 @@ final class VoiceAgentSettings: ObservableObject {
     self.tokenAccount = tokenAccount
     enabled = defaults.bool(forKey: "voiceAgent.enabled")
     let stored = Self.loadProfiles(defaults, tokenAccount: tokenAccount, secrets: secrets)
-    engine = stored.engine ?? .graph
+    engine = stored.engine ?? .defaultMode
     profiles = stored.profiles
     selectedProfileID = stored.selected
     assignments = (stored.assignments ?? [:]).filter { role, id in
@@ -360,6 +368,82 @@ final class VoiceAgentSettings: ObservableObject {
     defaults.set(archiveOwnerID.uuidString, forKey: "voiceAgent.archiveOwner")
   }
 
+}
+
+extension VoiceAgentSettings {
+  func profileArchive(includeTokens: Bool) throws -> VoiceProfileArchive {
+    guard let selected = profiles.firstIndex(where: { $0.id == selectedProfileID }) else {
+      throw VoiceAgentError.configuration
+    }
+    let entries = try profiles.map { profile in
+      guard profile.isConfigured else { throw VoiceAgentError.configuration }
+      var token: String?
+      if includeTokens, profile.tokenOrigin == profile.origin {
+        token = try secrets.string(account: keychainAccount(for: profile))
+        if let token { try VoiceAgentEndpoint.validateToken(token) }
+      }
+      let certificate = profile.trustedCertificate
+      return VoiceProfileArchive.Entry(provider: profile.provider, name: profile.name,
+        address: profile.provider == .vllm ? profile.address : nil,
+        model: profile.provider == .openAI ? profile.model : nil,
+        sharesImages: profile.sharesImages, certificate: certificate.isEmpty ? nil : certificate,
+        accessToken: token)
+    }
+    let roles = assignments.compactMapValues { id in profiles.firstIndex { $0.id == id } }
+    return VoiceProfileArchive(entries: entries, selected: selected, assignments: roles)
+  }
+
+  func importProfiles(_ archive: VoiceProfileArchive) throws {
+    let incoming = try archive.validatedProfiles()
+    var merged = profiles
+    var ids: [UUID] = []
+    var writes: [(account: String, token: String)] = []
+    for (entry, draft) in zip(archive.entries, incoming) {
+      // Match only the same connection and permissions. Never redirect a stored key.
+      let index = profiles.firstIndex {
+        !ids.contains($0.id) && $0.provider == draft.provider && $0.name == draft.name &&
+        $0.origin == draft.origin && ($0.provider != .openAI || $0.model == draft.model) &&
+        $0.sharesImages == draft.sharesImages && $0.trustedCertificate == draft.trustedCertificate
+      }
+      var profile = index.map { profiles[$0] } ?? draft
+      if let token = entry.accessToken {
+        let account = keychainAccount(for: profile)
+        if try secrets.string(account: account) == nil {
+          writes.append((account, token))
+          profile.tokenOrigin = profile.origin
+        }
+      }
+      ids.append(profile.id)
+      if let index { merged[index] = profile } else { merged.append(profile) }
+    }
+
+    guard merged.count <= Self.maximumProfiles else { throw VoiceProfileArchive.ArchiveError.capacity }
+    let selected = selectedProfileID ?? ids[archive.selected]
+    let roles = profiles.isEmpty ? archive.assignments.mapValues { ids[$0] } : assignments
+    let data = try JSONEncoder().encode(ProfileStore(engine: engine, profiles: merged,
+                                                     selected: selected, assignments: roles))
+    guard data.count <= 4 * 1024 * 1024 else { throw VoiceProfileArchive.ArchiveError.capacity }
+    // All writes target empty accounts. Publish the new list only after all keys were saved.
+    var written: [String] = []
+    do {
+      for (account, token) in writes {
+        try secrets.setString(token, account: account)
+        written.append(account)
+      }
+    } catch {
+      for account in written { try? secrets.delete(account: account) }
+      throw error
+    }
+    let firstImport = profiles.isEmpty
+    guard firstImport || merged.count != profiles.count || !writes.isEmpty else { return }
+    defaults.set(data, forKey: "assistant.modelProfiles")
+    profiles = merged
+    selectedProfileID = selected
+    assignments = roles
+    if firstImport { changeArchiveOwner() }
+    revision = UUID()
+    refreshTokenState()
+  }
 }
 
 /// A private session: no cookies, credential persistence, redirects or invalid-certificate bypass.

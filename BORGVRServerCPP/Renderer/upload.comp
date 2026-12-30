@@ -1,0 +1,50 @@
+#version 450
+
+// Each row of workgroups scatters one packed brick into the atlas ring.
+layout(local_size_x=128) in;
+layout(binding=3, std430) readonly buffer Source { uint raw[]; };
+layout(binding=5) writeonly uniform image3D atlas;
+layout(push_constant) uniform Parameters {
+  uint side, bytes, width, columns, rows, first, capacity, start, pitch;
+} p;
+
+void main() {
+  uint voxel=gl_GlobalInvocationID.x;
+  if (voxel>=p.side*p.side*p.side) return;
+  uint brick=gl_WorkGroupID.y;
+  uint slot=(p.first+brick)%p.capacity;
+  uvec3 base=uvec3(slot%p.columns,slot/p.columns%p.rows,slot/p.columns/p.rows);
+  uvec3 xyz=uvec3(voxel%p.side,voxel/p.side%p.side,voxel/p.side/p.side);
+
+  uint offset=voxel*p.bytes;
+  uint word=p.start+brick*p.pitch+offset/4u;
+  uint data=raw[word]>>((offset%4u)*8u);
+  // RGB is padded to RGBA. Packed 32-bit scalars use the RGBA8 view too.
+  vec4 value;
+  if (p.width==2u) {
+    value=vec4(unpackUnorm2x16(data),0,1);
+    if (p.bytes==8u) value.zw=unpackUnorm2x16(raw[word+1u]);
+  } else value=unpackUnorm4x8(data);
+  imageStore(atlas,ivec3(base*p.side+xyz),value);
+}
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ software and associated documentation files (the "Software"), to deal in the Software
+ without restriction, including without limitation the rights to use, copy, modify,
+ merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+ permit persons to whom the Software is furnished to do so, subject to the following
+ conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or
+ substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+ PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+ BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ IN THE SOFTWARE.
+ */

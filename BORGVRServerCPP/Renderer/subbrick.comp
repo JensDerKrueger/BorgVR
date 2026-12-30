@@ -1,0 +1,78 @@
+#version 450
+// A group handles one atlas slot. Include a one-texel halo on both sides
+// of each cell, since a linearly filtered sample can cross its boundary.
+layout(local_size_x=128) in;
+layout(binding=1) uniform sampler3D volume;
+layout(binding=2,std430) buffer Paging { uint words[]; };
+layout(push_constant) uniform Classifier {
+  uvec4 lo, hi;
+  uint side, border, divisions, components;
+  uint offset, firstSlot, capacity, stride;
+  uint iso, color, bytes, partialSlots;
+} cfg;
+
+shared uint mask[16];
+shared uint activeCells;
+void main() {
+  uint thread=gl_LocalInvocationID.x;
+  uint slot=(cfg.firstSlot+gl_WorkGroupID.x)%cfg.capacity;
+  uint dest=cfg.offset+slot*cfg.stride;
+  if (thread<16u) mask[thread]=0u;
+  if (thread==0u) activeCells=0u;
+  barrier();
+  uvec3 atlas=uvec3(textureSize(volume,0))/cfg.side;
+  uvec3 origin=uvec3(slot%atlas.x,slot/atlas.x%atlas.y,slot/(atlas.x*atlas.y))*cfg.side;
+  uint n=cfg.divisions, count=n*n*n;
+  uint inner=cfg.side-2u*cfg.border;
+  for (uint id=thread;id<count;id+=128u) {
+    uvec3 cell=uvec3(id%n,id/n%n,id/(n*n));
+    uvec3 begin=origin+cfg.border+cell*inner/n-1u;
+    uvec3 end=origin+cfg.border+(cell+1u)*inner/n;
+    uvec4 low=uvec4(~0u),high=uvec4(0);
+    for (uint z=begin.z;z<=end.z;++z) for (uint y=begin.y;y<=end.y;++y)
+      for (uint x=begin.x;x<=end.x;++x) {
+        vec4 sampleValue=texelFetch(volume,ivec3(x,y,z),0);
+        uvec4 value=uvec4(round(sampleValue*(cfg.bytes==2u?65535.0:255.0)));
+        if (cfg.bytes==4u) value.r|=(value.g<<8)|(value.b<<16)|(value.a<<24);
+        if (cfg.color!=0u) value.r=value.a;
+        low=min(low,value);high=max(high,value);
+      }
+    bool keep=cfg.iso!=0u;
+    for (uint c=0;c<cfg.components;++c) {
+      bool overlap=cfg.lo[c]<=cfg.hi[c] && high[c]>=cfg.lo[c] && low[c]<=cfg.hi[c];
+      keep=cfg.iso!=0u ? keep && overlap : keep || overlap;
+    }
+    if (keep) {
+      atomicOr(mask[id/32u],1u<<(id%32u));
+      atomicAdd(activeCells,1u);
+    }
+  }
+  barrier();
+  if (thread==0u) {
+    words[dest]=activeCells==count?2u:uint(activeCells>0u);
+    if (activeCells>0u && activeCells<count)
+      atomicOr(words[cfg.partialSlots+slot/32u],1u<<(slot%32u));
+  }
+  if (thread<cfg.stride-1u) words[dest+1u+thread]=mask[thread];
+}
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ software and associated documentation files (the "Software"), to deal in the Software
+ without restriction, including without limitation the rights to use, copy, modify,
+ merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+ permit persons to whom the Software is furnished to do so, subject to the following
+ conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or
+ substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+ PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+ BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ IN THE SOFTWARE.
+ */

@@ -1,16 +1,30 @@
 # Agent comparisons
 
 Choose **AI Assistant → Model assignments → Agent mode** in settings (or the chat
-model dialog). Run the same files once with **Decision graph** (default) and
-once with **Baseline**, in separate batches. Keep the general model, viewport,
+model dialog). Run the same files once with **Decision graph** and
+with **Baseline** and with **Native function calling** (default), in separate batches.
+The native variant uses the same baseline loop with API tools and linked
+tool results. It requires a model endpoint with automatic tool calling.
+Native runs now include available GSC functions (including sweeps); record
+the tool catalog when comparing against older runs without these functions.
+Keep the general model, viewport,
 feature flags, dataset copies and time limits constant. Enable image sharing
 on the **general** profile for visual baseline runs. For a single-model graph
 control, assign both specialist roles to the general profile. The baseline
 does not use specialist profiles, dataset knowledge, expert scripts or a
 separate verifier. Compare these as systems, not as an isolated graph effect.
 
-The desktop runner snapshots the selection per file. Optional `setagent baseline`
-or `setagent graph` overrides it for that script only. A change starts fresh
+For a single-model comparison, run `setagent guided` (native with inline
+tool guidance, GSC workflows and local command-effect measurements; no
+specialist profile or separate result review).
+To measure the added capabilities, run `setagent assisted` (native plus optional expert
+lookup, perception, orientation and GSC workflows) and `setagent verified` (the same
+with independent result review). Use the same specialist assignments in these two
+runs. Only the general model reviews; enable its image sharing for that comparison.
+
+The desktop runner snapshots the selection per file. Optional `setagent baseline`, `setagent native`,
+`setagent guided`, `setagent assisted`, `setagent planned` (assistance plus one advisory plan per request),
+`setagent verified` or `setagent graph` overrides it for that script only. A change starts fresh
 conversation context. `set mode agentmode` reads the current selection.
 The CSV agent column and ZIP agent_mode entry identify the actual mode.
 Each run can send images to the configured endpoint and leaves the view changed.

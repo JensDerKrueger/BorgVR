@@ -171,10 +171,9 @@ final class RenderPreviewProcessor: Sendable {
                      on command: MTLCommandBuffer, maxWidth: Int) -> RenderPreviewFrame? {
     guard command.device === device, maxWidth > 0, source.width > 0, source.height > 0,
           [.bgra8Unorm, .bgra8Unorm_srgb].contains(source.pixelFormat) else { return nil }
-    // Interpret stored sRGB bytes as unorm so scaling uses the same color space as the PNG path.
     guard !source.isFramebufferOnly else { return nil }
-    let view = source.usage.contains(.pixelFormatView) || source.textureType == .type2DArray
-      ? source.makeTextureView(pixelFormat: source.usage.contains(.pixelFormatView) ? .bgra8Unorm : source.pixelFormat,
+    let view = source.textureType == .type2DArray
+      ? source.makeTextureView(pixelFormat: source.pixelFormat,
                                textureType: .type2D, levels: 0..<1, slices: 0..<1) : nil
     let input = view ?? source
     guard input.textureType == .type2D, !input.isFramebufferOnly else { return nil }
@@ -286,8 +285,10 @@ final class RenderPreviewProcessor: Sendable {
             const float wx = min(end.x, float(x + 1)) - max(start.x, float(x));
             float4 texel = source.read(uint2(x, y));
             if (p.w != 0) {
-              texel.rgb = select(12.92f * texel.rgb, 1.055f * pow(texel.rgb, float3(1.0f / 2.4f)) - 0.055f,
-                                 texel.rgb > 0.0031308f);
+              // Convert linear premultiplied RGB to premultiplied sRGB before scaling.
+              float3 straight = saturate(texel.rgb / max(texel.a, 1.0f / 255.0f));
+              texel.rgb = texel.a * select(12.92f * straight,
+                1.055f * pow(straight, float3(1.0f / 2.4f)) - 0.055f, straight > 0.0031308f);
             }
             rgba += texel * (wx * wy);
           }

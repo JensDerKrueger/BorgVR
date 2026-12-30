@@ -115,6 +115,8 @@ final class CommandInterpreter {
     private var unknownCommandHandler: UnknownCommandCallback?
 
     private var instructions: [Instruction] = []
+    // Header metadata belongs to the host, never to the executable instruction stream.
+    private(set) var directives: [(line: Int, tokens: [String])] = []
     private var instructionIndex: Int = 0
 
     private var noopActive = false
@@ -718,6 +720,7 @@ final class CommandInterpreter {
         pendingWork = nil
         pendingTarget = nil
         instructions.removeAll()
+        directives.removeAll()
         instructionIndex = 0
         noopActive = false
         loopStack.removeAll()
@@ -749,6 +752,15 @@ final class CommandInterpreter {
 
             let tokens = tokenize(trimmedLine)
             if tokens.isEmpty { continue }
+            if trimmedLine.hasPrefix("@") {
+                guard instructions.isEmpty, ["@function", "@description", "@param", "@modes"].contains(tokens[0]),
+                      directives.count < 19 else {
+                    lastErrorLine = lineNumber
+                    return .invalidArguments
+                }
+                directives.append((lineNumber, tokens))
+                continue
+            }
 
             var inst = Instruction()
             inst.lineNumber = lineNumber

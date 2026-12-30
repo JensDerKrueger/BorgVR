@@ -17,6 +17,7 @@ swiftc \
   "$ROOT/BORGVR-Render/SpatialPreview.swift" \
   "$ROOT/BORGVR-Render/Hands/SharedHandMeshRenderer.swift" \
   "$ROOT/VisionApp/Rendering/VisionHandMeshRenderer.swift" \
+  "$ROOT/VisionApp/Rendering/VisionRayReuseMeasurement.swift" \
   "$ROOT/Tests/Rendering/VisionHandMeshTests.swift" \
   "$ROOT/Tests/Rendering/VisionReprojectionDepthTests.swift" \
   -o "$BUILD_DIR/vision-reprojection-depth-tests"

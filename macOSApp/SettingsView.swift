@@ -307,6 +307,9 @@ struct SettingsView: View {
                        step: 0.1,
                        format: "%.1f")
       toggleRow("Randomized sample phase", isOn: session.settingsBinding($appSettings.sampleJitter))
+      if appSettings.sampleJitter {
+        toggleRow("Blue Noise", isOn: session.settingsBinding($appSettings.blueNoiseJitter))
+      }
       pickerRow("JIT atlas compression (RGB/RGBA)", selection: session.settingsBinding($appSettings.atlasCompression)) {
         Text("No compression").tag(0)
         Text(verbatim: "ASTC 4x4").tag(4)

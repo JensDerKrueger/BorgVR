@@ -1,3 +1,4 @@
+import BorgVRTF2D
 import Foundation
 import Metal
 import MetalKit
@@ -65,6 +66,16 @@ final class ScreenVolumeRendererCore {
   private var detached = false
   var isAttached: Bool { !detached }
   private var atlasPurgeRequested = false
+  private struct RayKey: Equatable {
+    let visualization: BorgVRVisualizationSnapshot
+    let functions: [BorgVRTransferFunctionSnapshot]
+    let functions2D: [TransferFunction2D]
+    let revision: UInt64
+    let oversampling, fieldOfView, jitter, alphaEpsilon: Float
+    let parallel, adaptive, subbricks: Bool
+  }
+  private let rays = ScreenRayContinuation<RayKey>()
+  private var pipelineStopsOnMiss = false
   private(set) var screenshotPagingComplete = false
 
   var atlasPagingStatistics: AtlasPagingStatistics? { volumeAtlas?.pagingStatistics }
@@ -287,6 +298,7 @@ final class ScreenVolumeRendererCore {
     }
     let frame = session.displayFrame()
     let frameState = frame.visualization
+    var validFunctions = true
     do {
       if let metadata = dataset?.getMetadata(), metadata.channelInterpretation == .independentChannels {
         try renderTransferFunctions?.synchronize(
@@ -298,6 +310,7 @@ final class ScreenVolumeRendererCore {
         )
       }
     } catch {
+      validFunctions = false
       appModel.logger.error("Failed to update render transfer functions: \(error.localizedDescription)")
     }
     updateUniforms(for: view, state: frameState, settings: frame.settings)
@@ -381,12 +394,25 @@ final class ScreenVolumeRendererCore {
         try renderTransferFunctions?.bind(to: renderEncoder)
       }
     } catch {
+      validFunctions = false
       appModel.logger.error("Failed to bind transfer function: \(error.localizedDescription)")
     }
     hashTable.bind(to: renderEncoder, index: FragmentBufferIndex.hashTable.rawValue)
     opaqueGeometryRenderer.bindDepth(markerTargets.depth, to: renderEncoder)
 
     let renderedVolume = volumeAtlas.isContentReady
+    if renderedVolume && !frameState.brickVisualization && !pipelineStopsOnMiss {
+      let key = RayKey(visualization: frameState, functions: frame.transferFunctions,
+                       functions2D: frame.transferFunctions2D, revision: volumeAtlas.rayContentRevision,
+                       oversampling: activeOversampling, fieldOfView: frame.settings.screenFieldOfView,
+                       jitter: frame.settings.jitterPhaseMode, alphaEpsilon: frame.settings.alphaEpsilon,
+                       parallel: frame.settings.parallelProjection, adaptive: frame.settings.opacityAdaptiveSampling,
+                       subbricks: frame.settings.subbrickSkipping)
+      rays.bind(to: renderEncoder, width: drawable.texture.width, height: drawable.texture.height,
+                iso: pipelineState === pipelineStateIso, key: validFunctions ? key : nil)
+    } else {
+      rays.reset()
+    }
     if renderedVolume {
       renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
     }
@@ -424,13 +450,17 @@ final class ScreenVolumeRendererCore {
     }
     guard isCurrentDatasetRequest(frame.requestID),
           loadedDatasetRequestID == frame.requestID,
-          frame.commandBuffer.status == .completed else { return 0 }
+          frame.commandBuffer.status == .completed else {
+      rays.reset()
+      return 0
+    }
     interactionDepthSnapshot = VolumeInteractionDepthSnapshot(
       texture: frame.interactionDepthTexture,
       textureToClip: [frame.textureToClip]
     )
     let purging = atlasPurgeRequested
     let missingBrickCount = readBackHashTable(commandBuffer: frame.commandBuffer)
+    if missingBrickCount == 0 { rays.reset() }
     screenshotPagingComplete = frame.renderedVolume && !purging && missingBrickCount == 0
     timer.recordCompletedFrame(frame.commandBuffer)
     return missingBrickCount
@@ -459,6 +489,7 @@ final class ScreenVolumeRendererCore {
   }
 
   private func clearPipelineStates() {
+    rays.reset()
     pipelineStateTF = nil
     pipelineStateTFL = nil
     pipelineStateTF2D = nil
@@ -580,6 +611,7 @@ final class ScreenVolumeRendererCore {
     guard drawableWidth >= minimumPipelineDrawableWidth else { return false }
 
     if pipelinesAreBuilt,
+       pipelineStopsOnMiss == appSettings.stopOnMiss,
        abs(drawableWidth - pipelineDrawableWidth) <= pipelineWidthChangeThreshold {
       return true
     }
@@ -608,6 +640,8 @@ final class ScreenVolumeRendererCore {
       appSettings: appSettings,
       labelPrefix: pipelineLabelPrefix
     )
+    rays.reset()
+    pipelineStopsOnMiss = appSettings.stopOnMiss
     pipelineStateTF = states.tf
     pipelineStateTFL = states.tfl
     pipelineStateTF2D = states.tf2D
@@ -969,7 +1003,7 @@ final class ScreenVolumeRendererCore {
     fragmentUniforms.uniforms.0 = FragmentUniforms(
       isoValue: state.isoValue,
       oversampling: activeOversampling,
-      sampleJitter: settings.sampleJitter ? 1 : 0,
+      sampleJitter: settings.jitterPhaseMode,
       opacityAdaptiveSampling: settings.opacityAdaptiveSampling ? 1 : 0,
       transferBias: state.transferBiases,
       cameraPosInTextureSpace: simd_make_float3(viewToTexture * SIMD4<Float>(0, 0, 0, 1)),

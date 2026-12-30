@@ -117,6 +117,10 @@ struct ProfileView: View {
 
   @State private var startupCountdown: Int = 5
   @State private var measureCountdown: Int = 10
+  @State private var reuseTask: Task<Void, Never>?
+  @State private var reuseSeconds = 0
+  @State private var measuringReuse = false
+  @State private var reuseReport = ""
 
   var body: some View {
     VStack(spacing: 20) {
@@ -244,6 +248,23 @@ struct ProfileView: View {
         .onDisappear {
           preRotationTimer?.invalidate()
         }
+
+        HStack {
+          if reuseTask == nil {
+            Button(action: measureReuse) {
+              Label("profile_camera_stability", systemImage: "viewfinder")
+            }
+            .disabled(startupCountdown < 0 || measureCountdown < 1)
+            if !reuseReport.isEmpty {
+              ShareLink(item: reuseReport)
+            }
+          } else {
+            Text(measuringReuse ? "profile_label_measurement" : "profile_label_startup")
+            Text(verbatim: "\(reuseSeconds) s").monospacedDigit()
+            Button("open_cancel_button") { reuseTask?.cancel() }
+          }
+        }
+        .onDisappear { reuseTask?.cancel() }
       }
       .padding()
 
@@ -374,6 +395,46 @@ struct ProfileView: View {
         workingSetCountdown = nil
         workingSetTimer?.invalidate()
         try? session.perform(.action(.purgeAtlas), source: .userInterface)
+      }
+    }
+  }
+
+  private func measureReuse() {
+    let delay = startupCountdown
+    let duration = measureCountdown
+    let probe = runtimeAppModel.rayReuseMeasurement
+    reuseTask = Task { @MainActor in
+      defer {
+        probe.withLock { $0 = nil }
+        measuringReuse = false
+        reuseTask = nil
+      }
+      do {
+        for seconds in stride(from: delay, to: 0, by: -1) {
+          reuseSeconds = seconds
+          try await Task.sleep(for: .seconds(1))
+        }
+        try Task.checkCancellation()
+        measuringReuse = true
+        AudioServicesPlaySystemSound(1322)
+        probe.withLock { $0 = .init() }
+        for seconds in stride(from: duration, to: 0, by: -1) {
+          reuseSeconds = seconds
+          try await Task.sleep(for: .seconds(1))
+        }
+        let result = probe.withLock { value in
+          defer { value = nil }
+          return value
+        }
+        AudioServicesPlaySystemSound(1322)
+        if let result {
+          reuseReport = "Vision Pro · \(duration) s\n" + result.report
+          runtimeAppModel.logger.info(reuseReport)
+        }
+      } catch is CancellationError {
+        return
+      } catch {
+        runtimeAppModel.logger.error(error.localizedDescription)
       }
     }
   }

@@ -39,7 +39,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   let settings: VoiceAgentSettings
   let datasetFacts: AssistantDatasetFacts
   private var engine: VoiceAgentSettings.Engine { activeScript?.engine ?? settings.engine }
-  var factMode: AssistantFactMode { engine == .baseline ? .off : (activeScript?.factMode ?? settings.factMode) }
+  var factMode: AssistantFactMode { engine == .graph ? (activeScript?.factMode ?? settings.factMode) : .off }
   @Published var investigationDraft: String?
   func captureVolume() throws -> VoiceVolumeCapture {
     guard let bridge, bridge.rendererReady else { throw VoiceAgentError.contextChanged }
@@ -114,8 +114,58 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     self.init(settings: VoiceAgentSettings(secrets: secrets))
   }
 
-  public func cancelSpeech() { speech.cancel() }
-  public func cancelSpeechInput() { speech.cancelInput() }
+  private var pushToTalk: Task<Void, Never>?
+
+  public func cancelSpeech() {
+    cancelSpeechInput()
+    speech.stopSpeaking()
+  }
+
+  public func cancelSpeechInput() {
+    pushToTalk?.cancel()
+    pushToTalk = nil
+    speech.cancelInput()
+  }
+
+  private var canStartShortcut: Bool {
+    isAvailable && !busy && connectionState != .connecting && !speech.isMicrophoneActive && pushToTalk == nil
+  }
+
+  #if os(macOS) || os(visionOS)
+  @Published private(set) var shortcutActive = false
+
+  public func beginPushToTalk() -> Bool {
+    guard canStartShortcut else { return false }
+    shortcutActive = true
+    pushToTalk = Task { @MainActor [weak self] in
+      guard let self, !Task.isCancelled else { return }
+      #if os(visionOS)
+      // The gesture can also end early when the user opens their hand.
+      await self.startMicrophone()
+      if !Task.isCancelled && !self.speech.isRecording { self.pushToTalk = nil }
+      #else
+      await self.startMicrophone(pushToTalk: true)
+      #endif
+    }
+    return true
+  }
+
+  public func endPushToTalk(cancelled: Bool) {
+    guard let task = pushToTalk else { return }
+    task.cancel()
+    pushToTalk = nil
+    if cancelled { speech.cancelInput() } else { speech.finish() }
+  }
+  #elseif os(iOS)
+  public func startVoiceShortcut() {
+    guard canStartShortcut, !isPresented else { return }
+    isPresented = true
+    Task { @MainActor [weak self] in
+      guard let self, self.isPresented, self.isAvailable, !self.busy, !self.speech.isMicrophoneActive else { return }
+      await self.startMicrophone()
+    }
+  }
+  #endif
 
   init(settings: VoiceAgentSettings, conversationStore: VoiceAgentConversationStore? = nil) {
     let conversationStore = conversationStore ?? VoiceAgentConversationStore(secrets: settings.secrets)
@@ -131,6 +181,10 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         }
       } catch { conversationStorageError = voiceAgentText("Could not save or restore the local conversation.") }
     }
+    #if os(visionOS)
+    // A later hand release or tracking loss must not interrupt finalization.
+    speech.onRecordingStopped = { [weak self] in self?.pushToTalk = nil }
+    #endif
     speech.onFinal = { [weak self] text in Task { @MainActor in await self?.submit(text) } }
     speech.onFailure = { [weak self] error in self?.errorText = error.localizedDescription }
     settingsSubscription = settings.objectWillChange.sink { [weak self] _ in
@@ -138,7 +192,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     }
   }
 
-  var isAvailable: Bool { bridge != nil && settings.enabled && settings.selectedProfileID != nil }
+  public var isAvailable: Bool { bridge != nil && settings.enabled && settings.selectedProfileID != nil }
   var evidenceVersion: AssistantEvidenceVersion { .init(opening: bridge?.applicationDatasetContext?.openingID, revision: revision) }
 
   public func configure(bridge: any VoiceAgentApplicationBridge) {
@@ -245,15 +299,16 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
 
   var features: VoiceAgentFeatures { bridge?.features ?? .init() }
 
-  func operations() -> [[String: Any]] {
-    guard let bridge else { return [] }
+  func toolSource() -> AssistantToolCatalog.Source? {
+    guard let bridge else { return nil }
     #if os(visionOS)
     let vision = true
     #else
     let vision = false
     #endif
-    return VoiceAgentPolicy.catalog(bridge.toolDefinitions, vision: vision, transferFunctions: bridge.hasTransferFunctions,
-      images: sharesImages(.imageRecognition) || sharesImages(.orientation),
+    return .init(definitions: bridge.toolDefinitions, vision: vision, transferFunctions: bridge.hasTransferFunctions,
+      images: sharesImages(.imageRecognition) || sharesImages(.orientation) ||
+        (engine.offersHelp && (activeScript?.profile(nil) ?? settings.selectedProfile)?.sharesImages == true),
       datasetReady: bridge.rendererReady && bridge.context != nil,
       features: features)
   }
@@ -281,7 +336,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   private func sharesImages(_ role: VoiceAgentSettings.ModelRole) -> Bool {
-    if engine == .baseline {
+    if !engine.usesSpecialists {
       return (activeScript?.profile(nil) ?? settings.selectedProfile)?.sharesImages == true
     }
     if let activeScript { return activeScript.profile(role)?.sharesImages == true }
@@ -352,17 +407,20 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
         if let previous {
           package = previous.package
           assistant = previous.core
-        } else if mode == .baseline {
-          package = Data()
-          assistant = BorgVRAssistantCore(workspace: self, model: client, knowledge: nil,
+        } else if !mode.usesSpecialists && mode != .guided {
+          let data = mode == .native ? self.settings.knowledgeData : nil
+          package = data ?? Data()
+          let functions = mode == .native ? try AssistantKnowledge.loadFunctions(data) : nil
+          assistant = BorgVRAssistantCore(workspace: self, model: client, knowledge: functions,
             imagesAllowed: self.sharesImages(.imageRecognition), imageModel: client,
-            orientationModel: client, orientationImagesAllowed: false)
+            orientationModel: client, orientationImagesAllowed: false, engine: mode)
         } else {
           guard let data = self.settings.knowledgeData else { throw AssistantRunFailure.knowledgeMissing }
           package = data
           guard let knowledge = try? AssistantKnowledge.load(package) else { throw AssistantRunFailure.knowledgeInvalid }
           var specialists: [UUID: DeferredModel] = [:]
           @MainActor func clientFor(_ role: VoiceAgentSettings.ModelRole) -> any AssistantImageModel & AssistantOrientationModel {
+            guard mode.usesSpecialists else { return client }
             let profile = script.map { $0.profile(role) } ?? self.settings.profile(for: role)
             guard let profile, profile.id != (script?.profile(nil)?.id ?? self.settings.selectedProfileID) else { return client }
             if let existing = specialists[profile.id] { return existing }
@@ -376,8 +434,9 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
           }
           assistant = BorgVRAssistantCore(workspace: self, model: client, knowledge: knowledge,
             imagesAllowed: self.sharesImages(.imageRecognition),
-            conversationState: self.conversation.history.assistantState, imageModel: clientFor(.imageRecognition),
-            orientationModel: clientFor(.orientation), orientationImagesAllowed: self.sharesImages(.orientation))
+            conversationState: mode == .guided ? nil : self.conversation.history.assistantState, imageModel: clientFor(.imageRecognition),
+            orientationModel: clientFor(.orientation), orientationImagesAllowed: self.sharesImages(.orientation),
+            engine: mode, generalImagesAllowed: (script?.profile(nil) ?? self.settings.selectedProfile)?.sharesImages == true)
         }
         core = assistant
         self.knowledgeEditorSession.executingLine(nil)
@@ -514,13 +573,24 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   }
 
   func execute(_ name: String, arguments: [String: Any], at version: AssistantEvidenceVersion,
-               stateBefore: [String: Any]?) async throws -> [String: Any] {
+               stateBefore: [String: Any]?, requestedAs: String) async throws -> [String: Any] {
     guard let bridge else { throw VoiceAgentError.commandFailed }
     let id = generation
     let scope = bridge.applicationDatasetContext
     let transitions = VoiceAgentPolicy.datasetTransitions.contains(name)
     try check(id, version, stage: "\(name).beforeExecution")
+    // Workflows can dispatch commands without a model decision. Use the same
+    // live mode and reset restrictions as the model-facing schemas.
+    if ["set_render_mode", "reset_state", "get_histogram_2d", "get_transfer_function_2d", "set_transfer_function_2d"].contains(name) {
+      guard let tool = operations().first(where: { $0["name"] as? String == name }),
+            let schema = tool["inputSchema"] as? [String: Any],
+            (try? VoiceAgentPolicy.validate(arguments, schema: schema)) != nil else {
+        return ["structuredContent": ["ok": false, "not_applied": true, "code": "unavailable",
+                                      "error": "Operation or arguments unavailable in this view."]]
+      }
+    }
     activeScript?.recordTool(name)
+    if requestedAs != name { activeScript?.recordTool(requestedAs) }
     if transitions { scopeTransition = true }
     defer {
       if transitions {
@@ -715,12 +785,15 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     resolveApproval(false)
     if let selection = fileSelection { resolveFileSelection(id: selection.id, url: nil) }
     if let job = importStatus, job.active { bridge?.cancelImport(id: job.id) }
-    speech.cancel()
+    cancelSpeech()
     conversation.continuation = nil
     status = voiceAgentText(connectionState == .ready ? "Connected" : "Disconnected")
   }
 
   public func disconnect() {
+    #if os(macOS) || os(visionOS)
+    shortcutActive = false
+    #endif
     cancel()
     settingsIdentity = nil
     connectionState = .disconnected
@@ -755,7 +828,12 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
 
   func toggleMicrophone() async {
     if speech.isMicrophoneActive { speech.finish(); return }
-    do { try await speech.start(onDeviceOnly: settings.onDeviceOnly) }
+    await startMicrophone()
+  }
+
+  private func startMicrophone(pushToTalk: Bool = false) async {
+    errorText = nil
+    do { try await speech.start(onDeviceOnly: settings.onDeviceOnly, pushToTalk: pushToTalk) }
     catch is CancellationError { return }
     catch { errorText = error.localizedDescription }
   }

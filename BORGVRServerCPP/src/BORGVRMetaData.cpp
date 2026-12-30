@@ -217,6 +217,25 @@ void append_text_block(std::vector<uint8_t>& out, const std::vector<uint8_t>& in
 }
 }  // namespace
 
+#if SERVER_RENDERER
+std::vector<uint64_t> BORGVRMetaData::histogramCounts() const {
+  if (histogramBlock_.empty()) return {};
+  BinaryReader reader(histogramBlock_.data(),histogramBlock_.size());
+  const auto bytes=read_block(reader);
+  std::vector<uint64_t> counts(bytes.size()/8);
+  for (size_t i=0;i<counts.size();++i) counts[i]=read_u64_le(bytes.data()+i*8);
+  return counts;
+}
+
+void BORGVRMetaData::setHistogram(const std::vector<uint64_t>& counts) {
+  std::vector<uint8_t> bytes;
+  bytes.reserve(counts.size()*8);
+  for (auto value:counts) for (int j=0;j<8;++j) bytes.push_back(uint8_t(value>>(8*j)));
+  histogramBlock_.clear();
+  if (!bytes.empty()) append_text_block(histogramBlock_,bytes);
+}
+#endif
+
 BORGVRMetaData::BORGVRMetaData(const std::string& filename) {
   loadFromFile(filename);
 }

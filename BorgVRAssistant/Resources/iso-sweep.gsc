@@ -1,7 +1,10 @@
-# Inspect surfaces without changing the active ISO rendering mode.
+@function sweep_iso
+@description "Explore surfaces in ISO mode when a suitable isovalue is unknown. Compare rendered thresholds and apply a preview matching the user's request. Restore the original isovalue if none fits."
+@modes isovalue
+
 # Ask for one historical setting before rendering. A miss or disabled reading returns none.
 set detail "Inspect only this volume rendering. Answer all five questions using only visible evidence. Which structures are visible? Which of them are complete and which are only partially visible? Which structures obscure others? What artifacts or distracting remnants are present, and where? How clearly can the three-dimensional shapes be recognized? Ignore background. Do not infer hidden structures. Describe the evidence briefly, at most 35 words total. Do not rank or select."
-set target "For a specific target select an ISO preview only if the description supports recognizing that structure. Otherwise return null for preview_id and rgb. Do not require isolation. Without a specific target choose the most informative coherent view."
+set target "For a specific target select an ISO preview only if the evidence supports recognizing that structure. Otherwise return null for preview_id and rgb. Do not require isolation. Without a specific target choose the most informative coherent view."
 set color "Always return null rgb: ISO has no color ramp."
 set fallback "Set allow_fallback true only when a specific requested structure was not found and the user allows trying other settings and viewpoints. Otherwise set it false."
 set policy "$fallback $target $color"
@@ -82,8 +85,12 @@ if $choice == none
   publish "Only the normalized isovalue varied. The initial isovalue was restored before selection. Image change does not identify a material."
 
   if $model
-    describe 1 "$detail"
-    set choice select "$policy"
+    if $can_select_images
+      set choice select_images "$policy"
+    else
+      describe 1 "$detail"
+      set choice select "$policy"
+    endif
   endif
 endif
 

@@ -138,6 +138,9 @@ func runColorVolumeRenderingTests(device: MTLDevice, queue: MTLCommandQueue) thr
         encoder.setFragmentBytes(&u, length: MemoryLayout<FragmentUniformsArray>.stride, index: 0)
         atlas.bind(to: encoder, atlasIndex: 0, metaIndex: 2, levelIndex: 1)
         encoder.setFragmentTexture(markerDepth, index: TextureIndex.markerDepth.rawValue)
+        let noise = device.makeTexture(descriptor: .texture2DDescriptor(
+          pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false))!
+        encoder.setFragmentTexture(noise, index: TextureIndex.blueNoise.rawValue)
         let requests = device.makeBuffer(length: 64 * 4, options: .storageModeShared)!
         encoder.setFragmentBuffer(requests, offset: 0, index: 3)
         // Deliberately no TF textures: the color shader must not read or require them.

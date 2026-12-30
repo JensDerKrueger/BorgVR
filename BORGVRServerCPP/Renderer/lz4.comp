@@ -1,0 +1,141 @@
+#version 450
+// One independent LZ4 block per workgroup. Input directory entries are
+// (word offset, compressed bytes); zero bytes denotes a raw page.
+layout(local_size_x=128) in;
+layout(binding=4,std430) readonly buffer Packed { uint src[]; };
+layout(binding=3,std430) coherent buffer Pages { uint dst[]; };
+layout(binding=6,std430) buffer Status { uint failed; };
+layout(push_constant) uniform Params { uint inputBank, outputBank, bytes; } p;
+shared uint jump[512], tile[2048], seq[128];
+shared uint stepSrc, stepDst, count, carry, invalid;
+shared uvec4 largeRun;
+
+uint byteAt(uint start,uint i) {
+  return (src[start+(i>>2)]>>((i&3u)*8u))&255u;
+}
+
+uint lengthAt(uint start,uint end,inout uint i,uint n,uint limit) {
+  if (n==15u) while (i<end && n<=limit) {
+    uint a=byteAt(start,i++);
+    n+=a;
+    if (a!=255u) break;
+  }
+  return n;
+}
+
+void main() {
+  uint tid=gl_LocalInvocationID.x, b=gl_WorkGroupID.x;
+  uint entry=p.inputBank+2u*b;
+  uint start=p.inputBank+src[entry], len=src[entry+1u];
+  uint words=(p.bytes+3u)/4u, outputBase=p.outputBank+b*words;
+  if (len==0u) {
+    for (uint j=tid;j<words;j+=128u) dst[outputBase+j]=src[start+j];
+    return;
+  }
+  uint ip=0u,op=0u;
+  if (tid==0u) { carry=0u; invalid=0u; }
+  barrier();
+  while (ip<len) {
+    uint base=op&~3u;
+    // Predict the next token and output length at every possible byte.
+    // Bound speculative length reads, including runs of 0xff in literals.
+    for (uint j=tid;j<512u && ip+j<len;j+=128u) {
+      uint i=ip+j;
+      uint t=byteAt(start,i++);
+      uint l=lengthAt(start,len,i,t>>4u,2048u), m=0u;
+      i+=l;
+      if (i<len) {
+        i+=2u;
+        m=4u+lengthAt(start,len,i,t&15u,2048u);
+      }
+      jump[j]=(i<=len && l+m<=2048u) ? (i-ip)|((l+m)<<12u) : 0u;
+    }
+    barrier();
+    if (tid==0u) {
+      // Only links reached from the actual input cursor are tokens.
+      uint x=0u,y=op-base,n=0u;
+      for (;n<128u && x<512u && ip+x<len;n++) {
+        uint d=jump[x];
+        if (d==0u || y+(d>>12u)>2048u) break;
+        seq[n]=x|(y<<12u);
+        x=d&4095u;
+        y+=d>>12u;
+      }
+      if (n==0u) {
+        // A single literal or overlapping match can span many tiles.
+        uint i=ip;
+        uint t=byteAt(start,i++);
+        uint l=lengthAt(start,len,i,t>>4u,p.bytes), s=i, m=0u, d=0u;
+        i+=l;
+        if (i+2u<=len) {
+          d=byteAt(start,i)|(byteAt(start,i+1u)<<8u);
+          if (d==0u || d>op+l) invalid=1u;
+          i+=2u;
+          m=4u+lengthAt(start,len,i,t&15u,p.bytes);
+        } else if (i!=len) invalid=1u;
+        largeRun=uvec4(s,l,m,d);
+        x=i-ip;
+        y+=l+m;
+      }
+      if (base+y>p.bytes) invalid=1u;
+      count=n; stepSrc=invalid!=0u ? 0u : x; stepDst=y;
+    }
+    barrier();
+    if (stepSrc==0u) { if (tid==0u) atomicOr(failed,1u); return; }
+    if (tid<count) {
+      uint q=seq[tid],x=q&4095u,y=q>>12u;
+      uint i=ip+x;
+      uint t=byteAt(start,i++);
+      uint l=lengthAt(start,len,i,t>>4u,2048u);
+      uint m=(jump[x]>>12u)-l;
+      for (uint k=0u;k<l;k++) tile[y+k]=byteAt(start,i+k);
+      if (m>0u) {
+        uint d=byteAt(start,i+l)|(byteAt(start,i+l+1u)<<8u);
+        if (d==0u || d>base+y+l) atomicOr(invalid,1u);
+        else for (uint k=0u;k<m;k++) tile[y+l+k]=256u+base+y+l+k-d;
+      }
+    }
+    barrier();
+    if (invalid!=0u) { if (tid==0u) atomicOr(failed,1u); return; }
+    uint end=base+stepDst, next=ip+stepSrc;
+    do {
+      base=op&~3u;
+      uint size=min(end-base,2048u);
+      if (tid<op-base) tile[tid]=(carry>>(8u*tid))&255u;
+      if (count==0u) {
+        uint begin=end-largeRun.y-largeRun.z;
+        for (uint j=op-base+tid;j<size;j+=128u) {
+          uint k=base+j-begin;
+          if (k<largeRun.y) tile[j]=byteAt(start,largeRun.x+k);
+          else tile[j]=256u+begin+largeRun.y-largeRun.w+(k-largeRun.y)%largeRun.w;
+        }
+      }
+      barrier();
+      // References strictly decrease. Earlier tiles are visible in dst;
+      // retain the trailing partial word in shared memory until complete.
+      uint tail=0u;
+      for (uint i=4u*tid;i<size;i+=512u) {
+        uint r=0u;
+        for (uint k=0u;k<4u && i+k<size;k++) {
+          uint h=tile[i+k];
+          while (h>=256u+base) h=tile[h-256u-base];
+          if (h>=256u) {
+            uint j=h-256u;
+            h=(dst[outputBase+(j>>2)]>>((j&3u)*8u))&255u;
+          }
+          r|=h<<(8u*k);
+        }
+        // Even when all bytes are produced, a final empty token may follow.
+        if (i+4u<=size || (next==len && base+size==end)) dst[outputBase+(base+i)/4u]=r;
+        else tail=r;
+      }
+      op=base+size;
+      memoryBarrierBuffer();
+      barrier();
+      if ((size&3u)!=0u && tid==((size>>2)&127u)) carry=tail;
+      barrier();
+    } while (op<end);
+    ip=next;
+  }
+  if (tid==0u && op!=p.bytes) atomicOr(failed,1u);
+}

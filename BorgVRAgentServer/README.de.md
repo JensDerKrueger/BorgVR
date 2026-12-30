@@ -46,6 +46,33 @@ Die CUDA-Profile `qwen4-35b-fp8` und `qwen4-35b-bf16` verwenden die offiziellen 
 
 Mit `sudo python3 check_model.py --five-images` prüfst du fünf synthetische Bilder in einer einzigen Anfrage über den HTTPS-Gateway. Der Gateway nimmt Anfragen bis 16 MiB an, und für die Bildanzahl gelten die Modellvorgaben von vLLM. Videoeingaben sind deaktiviert.
 
+## Werkzeugaufrufe ohne Argumente (Qwen4)
+
+Bei konfiguriertem Parser `qwen4` lädt vLLM beim Start automatisch das Plugin
+`borgvr_qwen4` aus `vllm_start.py`. Für `tool_choice: auto` mit
+`parallel_tool_calls: false` lässt es bei geschlossenen, leeren Objektschemata
+genau einen Zeilenumbruch zwischen den Funktionstags zu. Die Einzelaufruf-Regel,
+das Parsen der Antworten und Werkzeuge mit Parametern bleiben unverändert.
+Der Client muss keine Grammatik mitschicken.
+
+Nach einem Imagewechsel prüfen: Ein Aufruf von `zoom_to_fit` muss genau einmal
+mit `{}` zurückkommen. Als Gegenprobe ein Werkzeug mit Pflichtargumenten aufrufen.
+Das Plugin verwendet die Qwen4-Parser- und XGrammar-Schnittstellen des festgelegten Images.
+
+## Stabile Blockauswahl (Qwen4 FP8)
+
+Optional, standardmäßig aus. Nur für das festgelegte CUDA-Image und `qwen4-35b-fp8`. Im Serververzeichnis mit Docker-Zugriff **einen** der folgenden Befehle wählen. Im Mehrmodellbetrieb den aktuellen Port angeben, bei einem Einzelserver `8766` durch `single` ersetzen.
+
+```
+./setup.sh qsa 8766 status
+./setup.sh qsa 8766 on
+./setup.sh qsa 8766 off
+```
+
+`on` und `off` unterbrechen laufende Anfragen und starten nur den ausgewählten Container neu. Vor dem Test auf den Docker-Status `healthy` warten. Bei aktiver Option zeigt der Status `configured=True` und `installed=True`. Der Schalter liegt im Modellvolume unter `/cache/borgvr/qwen4-35b-fp8-stable-qsa`. Er bleibt beim Neuerstellen erhalten und gilt beim nächsten Start für alle Qwen4-FP8-Container mit demselben Volume. Andere Modelle bleiben unverändert.
+
+Das Startskript prüft den SHA-256-Hash des vLLM-Moduls, bevorzugt bei Gleichstand frühere Blöcke und ordnet die Auswahl nach Position. Beim Abschalten stellt es das geprüfte Original wieder her. Die Sortierung kann Zeit kosten und garantiert weder richtige Antworten noch identische Ergebnisse auf anderer Hardware oder mit anderer Software. **Vor einem vLLM-Update ausschalten.** Bei unbekanntem Modul und aktivierter Option bricht der Start ab. Dann zunächst das bisherige Image verwenden, die Option abschalten und das Update wiederholen.
+
 ## Bestehende Installation umstellen
 
 Falls der frühere SSH-Entwicklungsmodus aktiv ist, führe **im alten Checkout** zuerst `sudo ./setup.sh dev disable --remove` aus. Aktualisiere dann den Checkout. Ist vLLM bereits gesund und läuft der alte Agent noch, wechselt `sudo ./migrate-endpoint.sh` auf dem bestehenden HTTPS-Port zum Modellendpunkt, ohne vLLM neu zu starten. Bei einem fehlgeschlagenen Test versucht das Skript, den alten Agenten wieder zu starten. Andernfalls nutze `sudo ./setup.sh install` für eine vollständige Neuinstallation der Dienste. Modell-Cache, TLS-Dateien und `vllm_token` bleiben. Der alte `agent_token` gilt für die neue App nicht. Ein vorgeschalteter TLS-Proxy muss die beiden Modellpfade weiterleiten, nicht `/v1/session`.

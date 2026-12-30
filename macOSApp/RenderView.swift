@@ -1,3 +1,4 @@
+import BorgVRAssistant
 import BorgVRTF2DEditor
 import AppKit
 import SwiftUI
@@ -5,6 +6,7 @@ import UniformTypeIdentifiers
 import simd
 
 struct RenderView: View {
+  @EnvironmentObject private var voiceAgent: VoiceAgentController
   @EnvironmentObject private var appModel: AppModel
   @EnvironmentObject private var renderingParameters: RenderingParameters
   @EnvironmentObject var appSettings: AppSettings
@@ -90,6 +92,9 @@ struct RenderView: View {
         }
       }
       .padding()
+    }
+    .overlay(alignment: .bottom) {
+      VoiceInputFeedback(agent: voiceAgent).padding()
     }
     .overlay {
       if case .opening(let dataset, _) = appModel.datasetSessionState,

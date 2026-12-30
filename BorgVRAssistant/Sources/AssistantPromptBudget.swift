@@ -3,14 +3,12 @@ import Foundation
 /// Local preflight, not a tokenizer. Count JSON punctuation and numbers separately from prose.
 /// Only provider usage is billed as measured tokens in the communication log.
 struct AssistantPromptBudget {
-  let limit: Int
-  let fallback: Bool
+  let limit: Int?
   let reserve: Int
 
   init(window: Int?, requested: Int) {
-    limit = window ?? 16_384
-    fallback = window == nil
-    reserve = min(requested, max(1, limit / 4))
+    limit = window
+    reserve = window.map { min(requested, max(1, $0 / 4)) } ?? requested
   }
 
   static func estimate(_ text: String) -> Int {
@@ -41,49 +39,58 @@ struct AssistantPromptBudget {
     return 128 + (min(w, 8192) + 27) / 28 * ((min(h, 8192) + 27) / 28)
   }
 
-  func prepare(_ original: AssistantModelInput, system: String, retry: Bool) throws
+  func prepare(_ original: AssistantModelInput, system: String, retry: Bool, availableOutput: Int? = nil) throws
     -> (AssistantModelInput, KnowledgeCommunication.Tokens) {
     let fixed = 96 + Self.estimate(system) + original.images.reduce(0) { $0 + Self.imageCost($1.png) }
-    let target = (limit - reserve) * (retry ? 65 : 94) / 100 - fixed
     var input = original
     var cost = Self.estimate(input.context)
+    // Unknown window: let the provider decide. After a rejection, shrink relative
+    // to the rejected request even if the advertised window was too optimistic.
+    let originalCost = cost
+    var target = limit.map { ($0 - reserve) * 94 / 100 - fixed } ?? cost
+    if retry { target = min(target, (fixed + cost) * 65 / 100 - fixed) }
     // Only navigation and execution have optional context. In a dedicated model
     // call the same field can be the entire input (e.g. selecting from knowledge).
-    if cost > target, var context = try? VoiceAgentPolicy.decode(input.context),
+    if cost > target, var context = input.conversation?.budgetFields ?? (try? VoiceAgentPolicy.decode(input.context)),
        context["events"] != nil || original.optionCount > 0 {
+      var events = input.conversation?.events ?? (context["events"] as? [[String: Any]])?.map {
+        AssistantModelConversation.Event(call: nil, fields: $0)
+      } ?? []
       func refresh() throws {
+        if context["events"] != nil { context["events"] = events.map(\.budgetFields) }
         input.context = try VoiceAgentPolicy.encoded(context)
         cost = Self.estimate(input.context)
       }
-      if var events = context["events"] as? [[String: Any]] {
+      if !events.isEmpty {
         // Preserve the latest result, all changes and the live image. Never truncate a JSON string.
-        var dropped = 0
+        var dropped = context["older_observations_omitted"] as? Int ?? 0
         while cost > target, let index = events.indices.dropLast().first(where: {
-          let event = events[$0]
+          let event = events[$0].fields
           return event["status"] as? String == "observation_returned" &&
             event["image_is_current"] as? Bool != true && event["changes"] == nil
         }) {
           events.remove(at: index)
           dropped += 1
           context["older_observations_omitted"] = dropped
-          context["events"] = events
+          input.conversation?.snapshot["older_observations_omitted"] = dropped
           try refresh()
         }
         // Earlier render batches may carry confirmed actions. Remove only the old image findings.
-        for i in events.indices.dropLast() where cost > target && events[i]["image_is_current"] as? Bool == false {
-          events[i].removeValue(forKey: "render_observation")
-          events[i].removeValue(forKey: "goal_check")
-          context["events"] = events
+        for i in events.indices.dropLast() where cost > target && events[i].fields["image_is_current"] as? Bool == false {
+          events[i].fields.removeValue(forKey: "render_observation")
+          events[i].fields.removeValue(forKey: "goal_check")
           try refresh()
         }
       }
       for key in ["earlier_trials", "dataset_knowledge", "conversation_state"] where cost > target && context[key] != nil {
         context.removeValue(forKey: key)
         context[key + "_omitted"] = true
+        input.conversation?.snapshot.removeValue(forKey: key)
+        input.conversation?.snapshot[key + "_omitted"] = true
         try refresh()
       }
       // A native offset-based tool can return the remainder without another model-visible API.
-      if var events = context["events"] as? [[String: Any]], var last = events.last,
+      if var last = events.last?.fields,
          last["status"] as? String == "observation_returned", let name = last["operation"] as? String,
          let tool = input.catalog.first(where: { $0["name"] as? String == name }),
          let schema = tool["inputSchema"] as? [String: Any], let properties = schema["properties"] as? [String: Any],
@@ -99,16 +106,28 @@ struct AssistantPromptBudget {
           if result["truncated"] != nil { result["truncated"] = true }
           if result["returnedCount"] != nil { result["returnedCount"] = rows.count }
           last["result"] = result
-          events[events.count - 1] = last
-          context["events"] = events
+          events[events.count - 1].fields = last
           try refresh()
         }
       }
-      if let events = context["events"] as? [[String: Any]] { input.selection?.restrict(to: events) }
+      input.conversation?.events = events
+      if context["events"] != nil { input.selection?.restrict(to: events.map(\.fields)) }
     }
-    let remaining = limit - fixed - cost
-    let tokens = KnowledgeCommunication.Tokens(estimate: fixed + cost, limit: limit,
-      fallback: fallback, reserved: min(reserve, max(0, remaining)))
+    // An estimate is useful for dropping optional input, not for refusing a
+    // request or starving its reply. Only downsize after a real rejection.
+    var output = reserve
+    if retry {
+      if let availableOutput, availableOutput > 0 {
+        // A small omission may not offset the reported overrun.
+        if cost >= originalCost || (limit.map { fixed + cost + reserve > $0 } ?? false) {
+          output = min(reserve, availableOutput)
+        }
+      } else if cost >= originalCost {
+        guard availableOutput == nil else { throw AssistantRunFailure.contextLimit }
+        output = max(1, reserve / 2)
+      }
+    }
+    let tokens = KnowledgeCommunication.Tokens(estimate: fixed + cost, limit: limit, reserved: output)
     return (input, tokens)
   }
 }

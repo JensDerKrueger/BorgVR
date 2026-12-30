@@ -1,0 +1,81 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) readonly buffer Source { uint pixels[]; } src;
+layout(binding=1,std430) readonly buffer Previous { uint pixels[]; } ref;
+layout(binding=2,std430) buffer Result { uint changed; uint visible; uint pixels[]; } dst;
+layout(push_constant) uniform Params {
+  uvec2 inputSize, outputSize;
+  uint scaleImage, compare, background;
+  vec4 top, bottom;
+} p;
+
+uint downsample(uvec2 pos) {
+  vec2 scale=vec2(p.inputSize)/vec2(p.outputSize);
+  vec2 start=vec2(pos)*scale, end=vec2(pos+1u)*scale;
+  uvec2 hi=min(p.inputSize,uvec2(ceil(end)));
+  vec4 sum=vec4(0);
+  for (uint y=uint(start.y);y<hi.y;++y) {
+    float wy=min(end.y,float(y+1u))-max(start.y,float(y));
+    for (uint x=uint(start.x);x<hi.x;++x) {
+      float wx=min(end.x,float(x+1u))-max(start.x,float(x));
+      vec4 c=unpackUnorm4x8(src.pixels[x+y*p.inputSize.x]);
+      c.rgb*=c.a;
+      if (p.background!=0u) {
+        float t=float(y)/max(1.0,float(p.inputSize.y)-1.0);
+        c.rgb+=(1.0-c.a)*mix(p.top.rgb,p.bottom.rgb,t);
+        c.a=1.0;
+      }
+      sum+=c*(wx*wy);
+    }
+  }
+  return packUnorm4x8(sum/(scale.x*scale.y));
+}
+
+// Reduce within each workgroup before updating the two global counters.
+shared uvec2 counts[64];
+void main() {
+  uvec2 pos=gl_GlobalInvocationID.xy;
+  uint lane=gl_LocalInvocationIndex;
+  uvec2 n=uvec2(0);
+  if (all(lessThan(pos,p.outputSize))) {
+    uint i=pos.y*p.outputSize.x+pos.x;
+    uint pixel=p.scaleImage!=0u ? downsample(pos) : src.pixels[i];
+    if (p.scaleImage!=0u) dst.pixels[i]=pixel;
+    if (p.compare!=0u) {
+      ivec4 a=ivec4(round(unpackUnorm4x8(pixel)*255.0));
+      ivec4 b=ivec4(round(unpackUnorm4x8(ref.pixels[i])*255.0));
+      n=uvec2(any(greaterThanEqual(abs(a-b),ivec4(16))),max(a.w,b.w)>=16);
+    }
+  }
+  if (p.compare==0u) return;
+  counts[lane]=n;
+  for (uint stride=32u;stride>0u;stride>>=1u) {
+    barrier();
+    if (lane<stride) counts[lane]+=counts[lane+stride];
+  }
+  if (lane==0u) {
+    atomicAdd(dst.changed,counts[0].x);
+    atomicAdd(dst.visible,counts[0].y);
+  }
+}
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ software and associated documentation files (the "Software"), to deal in the Software
+ without restriction, including without limitation the rights to use, copy, modify,
+ merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+ permit persons to whom the Software is furnished to do so, subject to the following
+ conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or
+ substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+ PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+ BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ IN THE SOFTWARE.
+ */

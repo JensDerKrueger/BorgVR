@@ -147,7 +147,12 @@ public struct VoiceAgentFeatures: Equatable, Sendable {
     case unlit2D = "transfer_function_2d", lit2D = "transfer_function_2d_lighting"
   }
 
-  public var modes = Set(Mode.allCases)
+  // Keep 2D modes decodable for observations, but never offer them to the agent.
+  private static let supportedModes: Set<Mode> = [.unlit, .lit, .iso]
+  public var modes = supportedModes {
+    didSet { modes.formIntersection(Self.supportedModes) }
+  }
+  public var activeModeIs2D = false
   public var transform = true
   public var clipping = true
   public var transferEditor = true
@@ -173,7 +178,7 @@ public struct VoiceAgentFeatures: Equatable, Sendable {
     case "set_render_mode": modes.count > 1
     case "set_lighting": lightControls
     case "set_transform", "rotate_view", "zoom_to_fit", "focus_at", "rotate_around_point": transform
-    case "set_clipping": clipping
+    case "set_clipping", "clip_relative": clipping
     case "upsert_sphere_marker": placement
     case "upsert_stroke_marker": drawing
     case "list_objects", "remove_object": objects
@@ -221,7 +226,7 @@ public enum VoiceAgentPolicy {
           }) else { return nil }
     return name + "." + suffix
   }
-  static let positionTools: Set<String> = ["focus_at", "rotate_around_point", "pick_screenshot_positions"]
+  static let positionTools: Set<String> = ["focus_at", "rotate_around_point", "pick_screenshot_positions", "clip_relative"]
   static let imageTools = positionTools.union(["capture_screenshot"])
 
   // The graph and MCP keep their native schemas. A model only addresses the current image.
@@ -250,7 +255,7 @@ public enum VoiceAgentPolicy {
   static let allowed: Set<String> = [
     "search_datasets", "open_dataset", "close_dataset", "get_command_history",
     "get_application_state", "get_transfer_function", "get_background", "set_render_mode",
-    "set_transform", "rotate_view", "zoom_to_fit", "focus_at", "rotate_around_point", "set_iso_value", "set_clipping", "set_lighting",
+    "set_transform", "rotate_view", "zoom_to_fit", "focus_at", "rotate_around_point", "set_iso_value", "clip_relative", "set_clipping", "set_lighting",
     "set_background", "set_transfer_function", "set_bounding_box", "set_screen_projection", "reset_state",
     "get_volume_edit_state", "select_edit_state", "create_edit_state", "rename_edit_state", "delete_edit_state",
     "configure_volume_brush", "edit_volume", "wait_volume_edits",
@@ -309,6 +314,18 @@ public enum VoiceAgentPolicy {
                       images: Bool, datasetReady: Bool = true, features: VoiceAgentFeatures = .init()) -> [[String: Any]] {
     var features = features
     if !transferFunctions { features.modes = [] }
+    return sources(definitions).compactMap { original in
+      guard let name = original["name"] as? String, allowed.contains(name) || additionalTools.contains(name) else { return nil }
+      if !datasetReady && !applicationTools.contains(name) { return nil }
+      if datasetReady && conversionTools.contains(name) { return nil }
+      if vision && ["set_background", "set_screen_projection", "get_background"].contains(name) { return nil }
+      guard features.offers(name) else { return nil }
+      if !images && imageTools.contains(name) { return nil }
+      return executionDefinition(original, name: name, vision: vision, features: features)
+    }
+  }
+
+  static func sources(_ definitions: [[String: Any]]) -> [[String: Any]] {
     let history: [String: Any] = ["name": commandHistoryTool,
       "description": "Read confirmed historical BorgVR tool executions in this conversation and current app/dataset/edit context. Use source 'chat' for the user's earlier messages and final assistant text. Filter command receipts by tool or kind, then pass nextCursor as cursor for older matches. Larger fields can be read by id, field and nextOffset (byte offset). History is not current state, permission, or a replay command.",
       "inputSchema": ["type": "object", "additionalProperties": false, "properties": [
@@ -321,14 +338,38 @@ public enum VoiceAgentPolicy {
         "field": ["type": "string", "enum": ["arguments", "result", "text"]],
         "offset": ["type": "integer", "minimum": 0, "maximum": maximumResultBytes],
       ]] as [String: Any]]
-    return (definitions.filter { $0["name"] as? String != commandHistoryTool } + [history]).compactMap { original in
-      guard let name = original["name"] as? String, allowed.contains(name) || additionalTools.contains(name) else { return nil }
-      if !datasetReady && !applicationTools.contains(name) { return nil }
-      if datasetReady && conversionTools.contains(name) { return nil }
-      if vision && ["set_background", "set_screen_projection", "get_background"].contains(name) { return nil }
-      guard features.offers(name) else { return nil }
-      if !images && imageTools.contains(name) { return nil }
+    var tools = definitions.filter { $0["name"] as? String != commandHistoryTool }
+    if let index = tools.firstIndex(where: { $0["name"] as? String == "set_clipping" }),
+       !tools.contains(where: { $0["name"] as? String == "clip_relative" }) {
+      let properties: [String: Any] = [
+        "screenshot_id": ["type": "string"],
+        "side": ["type": "string", "enum": ["viewer", "opposite"],
+                 "description": "Side to remove: viewer faces the camera, opposite faces away."],
+        "fraction": ["type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1,
+                     "description": "Fraction of the current extent to remove, not the fraction to keep."]
+      ]
+      tools.insert(["name": "clip_relative",
+                    "description": "Clip away a fraction of the current extent from one side relative to the view, leaving all other bounds unchanged. Use for view-relative cuts or to see inside.",
+                    "inputSchema": ["type": "object", "additionalProperties": false, "properties": properties,
+                                    "required": ["side", "fraction", "screenshot_id"]] as [String: Any]], at: index)
+    }
+    return tools + [history]
+  }
+
+  // Both catalogs use the same host contract, including file pickers and channel limits.
+  static func executionDefinition(_ original: [String: Any], name: String, vision: Bool,
+                                  features: VoiceAgentFeatures) -> [String: Any]? {
       var value = original
+      let description = original["description"] as? String ?? ""
+      switch name {
+        case "open_dataset":
+          value["description"] = description + " If multiple copies are confirmed equivalent apart from storage layout, use any matching ID unless specified. Equal titles alone do not prove equivalence."
+        case "set_transfer_function_component":
+          value["description"] = description + " For relative or local edits read the current curve first. Do not write unrequested components."
+        case "set_bounding_box":
+          value["description"] = description + " Restore temporary guides and framing after alignment."
+        default: break
+      }
       if name == "set_transform", !vision {
         value["description"] = "Set absolute screen transform fields. Translation must be [x,y,0], scale must be [s,s,s] with s positive. Omitted fields stay unchanged."
       }
@@ -357,6 +398,10 @@ public enum VoiceAgentPolicy {
         value["inputSchema"] = schema
         value["description"] = (original["description"] as? String ?? "") +
           " If nextOffset is present, pass it as offset with the same arguments to continue reading \(field)."
+        if name == "get_histogram_1d" || name == "get_histogram_2d" {
+          value["description"] = (value["description"] as? String ?? "") +
+            " Counts are not visible pixels or structure labels. Missing data is not zero."
+        }
       }
       if ["get_transfer_function", "set_transfer_function"].contains(name) {
         value["description"] = (original["description"] as? String ?? "") +
@@ -383,7 +428,8 @@ public enum VoiceAgentPolicy {
         var scopes: [String] = []
         if features.transform { scopes.append("transform") }
         if features.clipping { scopes.append("clipping") }
-        if features.transfer1D || features.transfer2D { scopes.append("transfer_function") }
+        // The host resets the active editor, which may have been selected manually.
+        if features.activeModeIs2D ? features.transfer2D : features.transfer1D { scopes.append("transfer_function") }
         if features.lightControls { scopes.append("lighting") }
         // A full reset also clears inactive TFs, resets the isovalue and switches to unlit 1D.
         if features.transform && features.clipping && features.transfer1D && features.transfer2D &&
@@ -439,7 +485,7 @@ public enum VoiceAgentPolicy {
         properties["samples"] = samples
         schema["properties"] = properties
         value["inputSchema"] = schema
-        value["description"] = "Apply one locally approved batch of spherical erase or restore stamps to the current personal edit state and channels. The original dataset is not changed. Centers and radii are dataset-local meters from the minimum corner, independent of the view. Do not guess a 3D position from a 2D screenshot. Read get_application_state and get_volume_edit_state first. Submission does not imply bricks are ready: check bricksReady or use wait_volume_edits."
+        value["description"] = "Only for explicit voxel edits, never to zoom or reveal a structure. Apply one locally approved batch of spherical erase or restore stamps to the personal edit state and channels. The original dataset is unchanged. Centers and radii are dataset-local meters from the minimum corner, independent of the view. Do not guess a 3D position from a 2D screenshot. Read get_application_state and get_volume_edit_state first. Check bricksReady or use wait_volume_edits."
       }
       if name == "wait_volume_edits" {
         value["description"] = "Wait briefly for local edit-brick rebuild and persistence. A timeout returns pending status, not failure or cancellation of the edit. This does not verify that every updated brick has been uploaded to the GPU atlas."
@@ -453,7 +499,6 @@ public enum VoiceAgentPolicy {
         value["inputSchema"] = schema
       }
       return value
-    }
   }
 
   struct ArgumentIssue: Error {
@@ -502,6 +547,7 @@ public enum VoiceAgentPolicy {
         if let min = schema["minimum"] as? NSNumber, n < min.doubleValue { throw issue("expected at least \(min), got \(number).") }
         if let max = schema["maximum"] as? NSNumber, n > max.doubleValue { throw issue("expected at most \(max), got \(number).") }
         if let min = schema["exclusiveMinimum"] as? NSNumber, n <= min.doubleValue { throw issue("expected greater than \(min), got \(number).") }
+        if let max = schema["exclusiveMaximum"] as? NSNumber, n >= max.doubleValue { throw issue("expected less than \(max), got \(number).") }
       case "boolean":
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID()
         else { throw issue("expected true or false.") }
@@ -524,7 +570,8 @@ public enum VoiceAgentPolicy {
 
   public static let histogramOverviewBins = 16
   public static let pagedReads = ["get_histogram_1d": "counts", "get_histogram_2d": "counts",
-                           "get_transfer_function_2d": "primitives"]
+                                  "get_transfer_function_2d": "primitives",
+                                  AssistantHelp.workflowHelp: "rules", AssistantHelp.toolHelp: "rules"]
   static func pageField(for tool: String) -> String? {
     switch tool {
     case "search_datasets": "matches"
@@ -538,6 +585,7 @@ public enum VoiceAgentPolicy {
     switch tool {
     case "search_datasets": 24 * 1024
     case "list_objects", "list_measurements": 8 * 1024
+    case AssistantHelp.workflowHelp, AssistantHelp.toolHelp: AssistantKnowledge.maximumGuidanceBytes
     case commandHistoryTool: 16 * 1024
     case "get_transfer_function_2d": 16 * 1024 // A primitive can include 256 RGBA8 rows and polygon vertices.
     case "get_histogram_1d", "get_histogram_2d": 8 * 1024
@@ -595,6 +643,25 @@ public enum VoiceAgentPolicy {
       }
     }
     return value
+  }
+
+  // Keep the original receipts and snapshots for validation. Only their prompt
+  // representations omit transient renderer bookkeeping, including nested results.
+  private static let internalFields: Set<String> = [
+    "dataset_opening", "screenshotId", "screenshot_id", "completedFrame", "renderedFrame"
+  ]
+
+  static func promptFields(_ fields: [String: Any]) -> [String: Any] {
+    func project(_ value: Any) -> Any {
+      if let object = value as? [String: Any] { return promptFields(object) }
+      if let array = value as? [Any] { return array.map(project) }
+      return value
+    }
+    return fields.filter { !internalFields.contains($0.key) }.mapValues(project)
+  }
+
+  static func promptJSON(_ fields: [String: Any], limit: Int = maximumFrameBytes) throws -> String {
+    try encoded(promptFields(fields), limit: limit)
   }
 
   static func encoded(_ value: [String: Any], limit: Int = maximumFrameBytes) throws -> String {
@@ -751,7 +818,7 @@ struct VoiceAgentCommandHistory<Scope: Equatable & Codable>: Codable {
     guard tool != VoiceAgentPolicy.commandHistoryTool, result["not_applied"] as? Bool != true,
           result["ok"] as? Bool != false, result["changed"] as? Bool != false, result["error"] == nil,
           let inputs = try? JSONSerialization.data(withJSONObject: arguments.filter { $0.key != "screenshot_id" }, options: [.sortedKeys]),
-          let output = try? JSONSerialization.data(withJSONObject: result.filter { $0.key != "screenshotId" }, options: [.sortedKeys]),
+          let output = try? JSONSerialization.data(withJSONObject: VoiceAgentPolicy.promptFields(result), options: [.sortedKeys]),
           inputs.count <= VoiceAgentPolicy.maximumResultBytes, output.count <= VoiceAgentPolicy.maximumResultBytes
     else { return }
     let read = VoiceAgentPolicy.reads.contains(tool)

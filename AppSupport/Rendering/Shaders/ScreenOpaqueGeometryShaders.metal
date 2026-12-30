@@ -34,15 +34,19 @@ vertex ScreenVolumeMarkerVaryings screenVolumeMarkerVertex(
 
 fragment float4 screenVolumeMarkerFragment(
   ScreenVolumeMarkerVaryings in [[stage_in]],
-  constant VolumeMarkerStyle &style [[buffer(23)]])
+  constant VolumeMarkerStyle &style [[buffer(23)]],
+  texture2d<float, access::read> noise [[texture(TextureIndexBlueNoise)]])
 {
   if (style.boundingBoxExtent.x > 0.0) {
     return float4(saturate(in.localPosition / style.boundingBoxExtent + 0.5), 1.0);
   }
+  if (style.screenDoorCoverage > 0.0 && !measurementPixel(noise, uint2(in.position.xy), style.screenDoorCoverage)) {
+    discard_fragment();
+  }
   float3 normal = normalize(in.worldNormal);
   float3 lightDirection = normalize(in.eyePosition - in.worldPosition);
   float diffuse = max(dot(normal, lightDirection), 0.0);
-  return float4(style.color.rgb * (0.28 + 0.72 * diffuse), style.color.a);
+  return float4(style.color.rgb * (0.28 + 0.72 * diffuse), style.screenDoorCoverage > 0.0 ? 1.0 : style.color.a);
 }
 
 struct ScreenMeasurementPointInstance {

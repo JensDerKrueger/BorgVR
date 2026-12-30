@@ -45,6 +45,20 @@ enum BORGVRDataError: Error, LocalizedError {
 
 // MARK: - BORGVRDataset
 
+/// One atlas transaction. An evicted brick can be loaded again later in
+/// the same pass, so removals always precede additions.
+struct BorgVRBrickResidencyChange {
+  var reset = false
+  var added: [Int] = []
+  var removed: [Int] = []
+
+  func apply(to ids: inout Set<Int>) {
+    if reset { ids.removeAll(keepingCapacity: true) }
+    ids.subtract(removed)
+    ids.formUnion(added)
+  }
+}
+
 /**
  A protocol that defines the interface for a BorgVR dataset.
 
@@ -54,12 +68,14 @@ enum BORGVRDataError: Error, LocalizedError {
  - Allocate a new memory buffer suitable for storing a brick.
  */
 protocol BORGVRDatasetProtocol {
+  /// Concurrent getBrick calls are safe when each has its own output buffer.
+  var supportsConcurrentBrickReads: Bool { get }
   var isContentReady: Bool { get }
 
   var contentRevision: UInt64 { get }
   func visibilityMetadata(index: Int) -> BrickMetadata?
   func changedBrickIDs(since revision: UInt64) -> [Int]
-  func updateResidentBrickIDs(_ ids: Set<Int>)
+  func updateResidency(_ change: BorgVRBrickResidencyChange)
 
   /// let the dataset know that new requests are coming
   /// an async dataset may use this to invalidate outstanding
@@ -107,6 +123,7 @@ protocol BORGVRDatasetProtocol {
 }
 
 extension BORGVRDatasetProtocol {
+  var supportsConcurrentBrickReads: Bool { false }
   var currentHistogram: BorgVRHistogram2D? { getMetadata().histogram }
   func getASTCBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>, synchronous: Bool) throws -> Bool { false }
   var isContentReady: Bool { true }
@@ -114,7 +131,10 @@ extension BORGVRDatasetProtocol {
   var contentRevision: UInt64 { 0 }
   func visibilityMetadata(index: Int) -> BrickMetadata? { getMetadata().brickMetadata[index] }
   func changedBrickIDs(since revision: UInt64) -> [Int] { [] }
-  func updateResidentBrickIDs(_ ids: Set<Int>) {}
+  func updateResidency(_ change: BorgVRBrickResidencyChange) {}
+  func updateResidentBrickIDs(_ ids: Set<Int>) {
+    updateResidency(.init(reset: true, added: Array(ids)))
+  }
 }
 
 /*

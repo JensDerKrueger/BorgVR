@@ -67,8 +67,12 @@ final class VolumeBoundingBoxRenderer {
 }
 
 extension MTLRenderCommandEncoder {
-  func setVolumeMarkerStyle(color: SIMD4<Float>, boundingBoxExtent: SIMD3<Float> = .zero) {
-    var style = VolumeMarkerStyle(color: color, boundingBoxExtent: boundingBoxExtent)
+  func setVolumeMarkerStyle(
+    color: SIMD4<Float>, boundingBoxExtent: SIMD3<Float> = .zero, screenDoorCoverage: Float = 0
+  ) {
+    var style = VolumeMarkerStyle(
+      color: color, boundingBoxExtent: boundingBoxExtent, screenDoorCoverage: screenDoorCoverage
+    )
     setFragmentBytes(&style, length: MemoryLayout<VolumeMarkerStyle>.stride, index: 23)
   }
 }

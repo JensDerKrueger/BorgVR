@@ -23,6 +23,8 @@ public:
 
   // Copies the stored brick bytes (compressed or uncompressed) into outputBuffer.
   void getRawBrick(const BrickMetadata& brickMeta, uint8_t* outputBuffer, size_t outputCapacity) const;
+  // Borrowed from this file's mapping; valid for its lifetime.
+  const uint8_t* storedBytes(const BrickMetadata& brickMeta) const;
 
 private:
   BORGVRMetaData metadata_;

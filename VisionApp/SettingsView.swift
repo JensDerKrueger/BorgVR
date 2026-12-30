@@ -408,6 +408,9 @@ struct SettingsView: View {
                 }
 
                 Toggle("settings_toggle_sample_jitter", isOn: session.settingsBinding($storedAppModel.sampleJitter))
+                if storedAppModel.sampleJitter {
+                  Toggle("Blue Noise", isOn: session.settingsBinding($storedAppModel.blueNoiseJitter))
+                }
                 Picker("JIT atlas compression (RGB/RGBA)", selection: session.settingsBinding($storedAppModel.atlasCompression)) {
                   Text("No compression").tag(0)
                   Text(verbatim: "ASTC 4x4").tag(4)

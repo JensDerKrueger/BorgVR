@@ -1,4 +1,5 @@
 import AppKit
+import BorgVRAssistant
 import MetalKit
 import SwiftUI
 
@@ -11,6 +12,7 @@ struct RenderDragUpdate {
 }
 
 struct MacMetalView: NSViewRepresentable {
+  @EnvironmentObject private var voiceAgent: VoiceAgentController
   @EnvironmentObject private var storedAppModel: StoredAppModel
   @EnvironmentObject private var sharePlay: SharePlayCoordinator
   @EnvironmentObject private var session: ScreenBorgVRSession
@@ -61,11 +63,13 @@ struct MacMetalView: NSViewRepresentable {
   }
 
   static func dismantleNSView(_ view: InteractiveMTKView, coordinator: MacVolumeRenderer) {
+    view.cancelPushToTalk()
     view.delegate = nil
     coordinator.detach()
   }
 
   private func configureInteractionCallbacks(for view: InteractiveMTKView) {
+    view.voiceAgent = voiceAgent
     view.onDragDelta = onDragDelta
     view.onDragUpdate = onDragUpdate
     view.onDragEnded = onDragEnded
@@ -81,6 +85,8 @@ struct MacMetalView: NSViewRepresentable {
 }
 
 final class InteractiveMTKView: MTKView {
+  weak var voiceAgent: VoiceAgentController?
+  private var returnHeld = false
   var onDragDelta: (CGSize) -> Void = { _ in }
   var onDragUpdate: (RenderDragUpdate) -> Void = { _ in }
   var onDragEnded: () -> Void = {}
@@ -111,6 +117,11 @@ final class InteractiveMTKView: MTKView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+    if let window {
+      NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
+        name: NSWindow.didResignKeyNotification, object: window)
+    }
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.window?.acceptsMouseMovedEvents = true
@@ -216,11 +227,40 @@ final class InteractiveMTKView: MTKView {
   }
 
   override func keyDown(with event: NSEvent) {
+    if event.keyCode == 36 {
+      if returnHeld { return }
+      if !event.isARepeat, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+         window?.firstResponder === self, voiceAgent?.beginPushToTalk() == true {
+        returnHeld = true
+        return
+      }
+    }
     guard let shortcut = MacRenderShortcut(event: event) else {
       super.keyDown(with: event)
       return
     }
     onKeyboardShortcut(shortcut)
+  }
+
+  override func keyUp(with event: NSEvent) {
+    guard event.keyCode == 36, returnHeld else { super.keyUp(with: event); return }
+    returnHeld = false
+    voiceAgent?.endPushToTalk(cancelled: false)
+  }
+
+  override func resignFirstResponder() -> Bool {
+    cancelPushToTalk()
+    return super.resignFirstResponder()
+  }
+
+  @objc private func windowResignedKey(_ notification: Notification) {
+    cancelPushToTalk()
+  }
+
+  func cancelPushToTalk() {
+    guard returnHeld else { return }
+    returnHeld = false
+    voiceAgent?.endPushToTalk(cancelled: true)
   }
 
   override func flagsChanged(with event: NSEvent) {

@@ -399,6 +399,9 @@ Older v5-only clients and servers need updating before they can open v6 files.
   never upscale. For example, GSC `screenshot "preview.png" 100` writes a 100-pixel preview.
   Without alpha, the configured screen background is composited into the PNG; on visionOS
   passthrough is replaced by black. With alpha, only the transparent render image is captured.
+  The same alpha flag applies to macOS GSC in-memory captures: `set image capture 512 false`
+  includes the background; `set image capture 512` preserves transparency. An optional
+  reference handle follows the flag. Assistant scripts always capture transparent images.
 - **Extended screenshot:** In the macOS **Rendering** menu, use **Extended Screenshot**.
   In GSC, use `extendedscreenshot "view.borgvrcapture"` (optional second argument: alpha).
   On macOS, iOS and visionOS, MCP `capture_extended_screenshot` accepts the same

@@ -55,9 +55,59 @@ enum BorgVRVolumeEditStorage {
   }
 }
 
+/// A synchronous read into caller-owned slots. Each result is the included
+/// brush revision, or nil if that slot must be requested again.
+protocol BorgVRBatchBrickSource {
+  func readBricks(_ batch: BorgVRBrickBatch) -> [UInt64?]
+}
+
+struct BorgVRBrickBatch {
+  let ids: [Int]
+  let bytes: UnsafeMutablePointer<UInt8>
+  let stride: Int
+
+  // Only opt-in datasets are read concurrently. The workers own disjoint
+  // slots and finish before either buffer leaves its scope.
+  private struct Reads: @unchecked Sendable {
+    let batch: BorgVRBrickBatch
+    let source: BORGVRDatasetProtocol
+    let results: UnsafeMutableBufferPointer<UInt64?>
+  }
+
+  func read(from source: BORGVRDatasetProtocol, revision: UInt64? = nil,
+            cached: [BorgVRVolumeOriginalBrick?] = []) -> [UInt64?] {
+    precondition(source.supportsConcurrentBrickReads)
+    let brush = source as? BorgVRVolumeGPUBrushSource
+    var results: [UInt64?] = if let revision {
+      Array(repeating: revision, count: ids.count)
+    } else {
+      ids.map { brush?.gpuReadableRevision(index: $0) ?? 0 }
+    }
+    let workers = min(4, ids.count, 1 + ids.count * stride / (512 << 10))
+    results.withUnsafeMutableBufferPointer { buffer in
+      let reads = Reads(batch: self, source: source, results: buffer)
+      DispatchQueue.concurrentPerform(iterations: workers) { worker in
+        let batch = reads.batch
+        let n = batch.ids.count
+        for i in (n * worker / workers)..<(n * (worker + 1) / workers) {
+          let output = batch.bytes + i * batch.stride
+          if !cached.isEmpty, let original = cached[i] {
+            original.copyBytes(to: output)
+          } else {
+            do { try reads.source.getBrick(index: batch.ids[i], outputBuffer: output) }
+            catch { reads.results[i] = nil }
+          }
+        }
+      }
+    }
+    return results
+  }
+}
+
 /// Retains a bounded set of immutable source bricks, preferring current atlas residents.
 /// Editing a streamed resident brick must not download its original values again.
 final class VolumeEditSourceCache: BORGVRDatasetProtocol {
+  var supportsConcurrentBrickReads: Bool { source.supportsConcurrentBrickReads }
   private let source: BORGVRDatasetProtocol
   private let lock = NSLock()
   private var bricks: [Int: BorgVRVolumeOriginalBrick] = [:]
@@ -82,14 +132,37 @@ final class VolumeEditSourceCache: BORGVRDatasetProtocol {
   }
   func getMetadata() -> BORGVRMetaData { source.getMetadata() }
   func allocateBrickBuffer() -> UnsafeMutablePointer<UInt8> { source.allocateBrickBuffer() }
-  func updateResidentBrickIDs(_ ids: Set<Int>) {
+  func updateResidency(_ change: BorgVRBrickResidencyChange) {
     lock.withLock {
-      guard residents != ids else { return }
-      residents = ids
-      nonresidentBricks = Set(bricks.keys).subtracting(ids)
+      change.apply(to: &residents)
+      if change.reset {
+        nonresidentBricks = Set(bricks.keys)
+      } else {
+        for id in change.removed where bricks[id] != nil { nonresidentBricks.insert(id) }
+      }
+      nonresidentBricks.subtract(change.added)
     }
   }
   func cachedBrick(index: Int) -> BorgVRVolumeOriginalBrick? { lock.withLock { bricks[index] } }
+
+  func readOriginals(_ batch: BorgVRBrickBatch, revision: UInt64) -> [UInt64?] {
+    precondition(batch.stride == brickBytes)
+    let cached = lock.withLock { batch.ids.map { bricks[$0] } }
+    let results = batch.read(from: source, revision: revision, cached: cached)
+    lock.withLock {
+      // Avoid repeatedly replacing the same victim while filling one batch.
+      // Cache hits are held strongly until all parallel copies have finished.
+      var remaining = (budget - byteCount) / allocatedBrickBytes + nonresidentBricks.count
+      for i in batch.ids.indices {
+        if remaining == 0 { break }
+        if cached[i] == nil, results[i] != nil {
+          retainLocked(batch.ids[i], buffer: batch.bytes + i * batch.stride)
+          remaining -= 1
+        }
+      }
+    }
+    return results
+  }
 
   func getRawBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>) throws -> Int? {
     do { return try source.getRawBrick(index: index, outputBuffer: outputBuffer) }
@@ -116,21 +189,23 @@ final class VolumeEditSourceCache: BORGVRDatasetProtocol {
   }
 
   private func retain(_ index: Int, buffer: UnsafeMutablePointer<UInt8>) {
-    lock.withLock {
-      guard bricks[index] == nil, allocatedBrickBytes <= budget else { return }
-      if byteCount > budget - allocatedBrickBytes, nonresidentBricks.isEmpty, !residents.contains(index) { return }
-      guard let brick = BorgVRVolumeOriginalBrick(copying: UnsafeRawBufferPointer(start: buffer, count: brickBytes)) else { return }
-      while byteCount > budget - allocatedBrickBytes {
-        // Prefer resident originals. Skip an uncached nonresident request when
-        // the budget is already occupied entirely by atlas residents.
-        guard let evicted = nonresidentBricks.first ?? (residents.contains(index) ? bricks.keys.first : nil) else { return }
-        nonresidentBricks.remove(evicted)
-        if let old = bricks.removeValue(forKey: evicted) { byteCount -= old.allocatedByteCount }
-      }
-      bricks[index] = brick
-      if !residents.contains(index) { nonresidentBricks.insert(index) }
-      byteCount += brick.allocatedByteCount
+    lock.withLock { retainLocked(index, buffer: buffer) }
+  }
+
+  private func retainLocked(_ index: Int, buffer: UnsafeMutablePointer<UInt8>) {
+    guard bricks[index] == nil, allocatedBrickBytes <= budget else { return }
+    if byteCount > budget - allocatedBrickBytes, nonresidentBricks.isEmpty, !residents.contains(index) { return }
+    guard let brick = BorgVRVolumeOriginalBrick(copying: UnsafeRawBufferPointer(start: buffer, count: brickBytes)) else { return }
+    while byteCount > budget - allocatedBrickBytes {
+      // Prefer resident originals. Skip an uncached nonresident request when
+      // the budget is already occupied entirely by atlas residents.
+      guard let evicted = nonresidentBricks.first ?? (residents.contains(index) ? bricks.keys.first : nil) else { return }
+      nonresidentBricks.remove(evicted)
+      if let old = bricks.removeValue(forKey: evicted) { byteCount -= old.allocatedByteCount }
     }
+    bricks[index] = brick
+    if !residents.contains(index) { nonresidentBricks.insert(index) }
+    byteCount += brick.allocatedByteCount
   }
 }
 
@@ -246,7 +321,8 @@ private final class VolumeEditExportWriter {
 }
 
 /// Owns one edit journal/cache. Original dataset metadata and network payloads stay immutable.
-final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrushSource, @unchecked Sendable {
+final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrushSource, BorgVRBatchBrickSource, @unchecked Sendable {
+  var supportsConcurrentBrickReads: Bool { source.supportsConcurrentBrickReads }
   private let source: VolumeEditSourceCache
   private let executor: BorgVRVolumeEditExecutor
   private let materializer: BorgVRVolumeEditMaterializer?
@@ -423,6 +499,21 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
   func gpuReadableRevision(index: Int) -> UInt64? {
     lock.withLock { dirtyIDs.contains(index) ? nil : recordedRevision }
   }
+  func readBricks(_ batch: BorgVRBrickBatch) -> [UInt64?] {
+    let snapshot = lock.withLock {
+      let originals = (desired.isEmpty && dirtyIDs.isEmpty) ||
+        batch.ids.allSatisfy { desired[$0] == nil && !dirtyIDs.contains($0) }
+      return (originals, recordedRevision, editGeneration, stopped || resetting)
+    }
+    let (originals, revision, generation, unavailable) = snapshot
+    guard !unavailable else { return Array(repeating: nil, count: batch.ids.count) }
+    // Edited bricks still go through materialization, demand scheduling and
+    // disk-cache checks. Never publish a batch across a brush or reset.
+    let results = originals ? source.readOriginals(batch, revision: revision) : batch.read(from: self)
+    guard lock.withLock({ !stopped && !resetting && generation == editGeneration && revision == recordedRevision })
+    else { return Array(repeating: nil, count: batch.ids.count) }
+    return results
+  }
   func cachedOriginalBrick(index: Int) -> BorgVRVolumeOriginalBrick? {
     if let bytes = source.cachedBrick(index: index) { return bytes }
     if lock.withLock({ !stopped && !resetting && originalRequests.insert(index).inserted }) {
@@ -437,9 +528,11 @@ final class BorgVREditableVolumeData: BORGVRDatasetProtocol, BorgVRVolumeGPUBrus
   }
   func getMetadata() -> BORGVRMetaData { source.getMetadata() }
   func allocateBrickBuffer() -> UnsafeMutablePointer<UInt8> { source.allocateBrickBuffer() }
-  func updateResidentBrickIDs(_ ids: Set<Int>) {
-    lock.withLock { residentIDs = ids }
-    source.updateResidentBrickIDs(ids)
+  func updateResidency(_ change: BorgVRBrickResidencyChange) {
+    lock.withLock {
+      change.apply(to: &residentIDs)
+      source.updateResidency(change)
+    }
   }
   func prepareForRendering() {
     let overview = getMetadata().brickMetadata.count - 1

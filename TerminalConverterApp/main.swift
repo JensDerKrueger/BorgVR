@@ -259,6 +259,8 @@ OPTIONS  (import, generation and repacking; not export mode E)
       Disable outer LZ4 compression (enabled by default).
   --no-histogram
       Skip the full-resolution 2D value/gradient histogram for scalar channels.
+  --border-mode zero|clamp|repeat
+      Border extension for brick generation (default: zero).
   --color-compression none|astc4x4|astc8x8
       RGB/RGBA brick encoding (default: none). Independent of LZ4.
       ASTC is lossy; the brick size must be a multiple of its footprint.
@@ -448,9 +450,18 @@ func parseArguments(_ args: [String]) -> (Mode, Any) {
 }
 
 func parseImportOptions(_ arguments: [String]) -> (
-  arguments: [String], provenance: [BORGVRProvenanceEntry], sizeXMeters: Float?, forceSizeX: Bool, colorCompression: Int, useLZ4: Bool, quantizeTo8Bit: Bool, computeHistogram: Bool
+  arguments: [String], provenance: [BORGVRProvenanceEntry], sizeXMeters: Float?, forceSizeX: Bool, colorCompression: Int, useLZ4: Bool, quantizeTo8Bit: Bool, computeHistogram: Bool, border: ExtensionStrategy
 ) {
   var args = arguments
+  var border: ExtensionStrategy = .fillZeroes
+  if let index = args.firstIndex(of: "--border-mode") {
+    let modes: [String: ExtensionStrategy] = ["zero": .fillZeroes, "clamp": .clamp, "repeat": .repeatValue]
+    guard index + 1 < args.count, args[1] != "E", let mode = modes[args[index + 1]] else {
+      failUsage("Use --border-mode zero, clamp or repeat when generating bricks.")
+    }
+    border = mode
+    args.removeSubrange(index...index + 1)
+  }
   var colorCompression = 0
   if let index = args.firstIndex(of: "--color-compression") {
     guard index + 1 < args.count, let value = ["none": 0, "astc4x4": 4, "astc8x8": 8][args[index + 1]] else {
@@ -505,7 +516,7 @@ func parseImportOptions(_ arguments: [String]) -> (
     logger.error("--size-x and --force-size-x apply to import modes D/Q/N/P/I/Z/V/R only.")
     exit(1)
   }
-  return (args, provenance, sizeXMeters, forceSizeX, colorCompression, useLZ4, quantizeTo8Bit, computeHistogram)
+  return (args, provenance, sizeXMeters, forceSizeX, colorCompression, useLZ4, quantizeTo8Bit, computeHistogram, border)
 }
 
 func parseResamplingOptions(_ arguments: [String]) -> (arguments: [String], resampling: BorgVRVolumeResampling?) {
@@ -583,7 +594,7 @@ func convertRawVolume(inputFilename: String,
         brickSize: maxBrickSize,
         overlap: overlap,
         useCompression: conversionUseLZ4,
-        extensionStrategy: .fillZeroes,
+        extensionStrategy: importOptions.border,
         quantizeTo8Bit: conversionQuantizeTo8Bit,
         colorCompression: conversionColorCompression,
         computeHistogram: importOptions.computeHistogram
@@ -694,7 +705,7 @@ private func conversionSettings(
     brickSize: parameters.maxBrickSize,
     overlap: parameters.overlap,
     useCompression: conversionUseLZ4,
-    extensionStrategy: .fillZeroes,
+    extensionStrategy: importOptions.border,
     quantizeTo8Bit: conversionQuantizeTo8Bit,
     colorCompression: conversionColorCompression,
     computeHistogram: importOptions.computeHistogram

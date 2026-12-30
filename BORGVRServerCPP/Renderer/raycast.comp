@@ -1,0 +1,360 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const uint renderMode = 0u;
+layout(constant_id = 1) const uint channels = 1u;
+layout(constant_id = 2) const bool adaptive = false;
+const bool iso = renderMode==2u;
+layout(binding = 0, std430) writeonly buffer Image { uint rgba[]; } target;
+layout(binding = 1) uniform sampler3D volume;
+
+// Page table, one request bit per brick, scene configuration and optional accumulators.
+// Bitsets deduplicate misses without a fixed-size hash table dropping requests.
+layout(binding = 2, std430) buffer Paging { uint words[]; };
+const uint DONE = 0xffffffffu;
+
+layout(push_constant) uniform View {
+  vec3 extent; // physical side lengths relative to longest axis
+  float threshold;
+  vec4 rotation; // model-to-view quaternion, xyzw
+  float zoom;
+  uint side;
+  uint border;
+  uint count;
+  uvec3 dimensions;
+  uint imageDimensions;
+
+  vec3 low;
+  uint mode; // TF, lit TF, ISO, TF2D, lit TF2D, stored RGB(A)
+  vec3 high;
+  uint settings;
+  vec2 translation;
+  float perspective;
+  uint channels;
+  uint accumulator;
+  uint objects;
+  uint transferOffset;
+  uint flags;
+} view;
+
+vec3 rotate(vec3 v, vec4 q) {
+  return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+vec3 pageOrigin, firstVoxel, levelSize;
+
+vec4 sampleAt(vec3 p) {
+  vec3 voxel = clamp(p * levelSize, vec3(0.5), levelSize - 0.5);
+  vec3 local = clamp(voxel - firstVoxel + float(view.border), vec3(0.5), vec3(float(view.side) - 0.5));
+  // Clamp to texel centers inside this page before filtering the 3D atlas.
+  vec4 v = textureLod(volume, (pageOrigin + local) / vec3(textureSize(volume, 0)), 0.0);
+  if ((view.flags&64u)!=0u) v.r=dot(v,vec4(1,256,65536,16777216))/16843009.0;
+  if (iso) {
+    if (channels>=2u) v.r=min(v.r,v.g);
+    if (channels>=3u) v.r=min(v.r,v.b);
+    if (channels>=4u) v.r=min(v.r,v.a);
+  }
+  return v;
+}
+
+float jitter(vec3 seed) {
+  vec3 p=fract(seed*0.1031);
+  p+=dot(p,p.yzx+33.33);
+  return fract((p.x+p.y)*p.z);
+}
+
+vec3 gradient(vec3 p, vec3 delta, uint c) {
+  return vec3((sampleAt(p + vec3(delta.x,0,0)) - sampleAt(p - vec3(delta.x,0,0)))[c],
+              (sampleAt(p + vec3(0,delta.y,0)) - sampleAt(p - vec3(0,delta.y,0)))[c],
+              (sampleAt(p + vec3(0,0,delta.z)) - sampleAt(p - vec3(0,0,delta.z)))[c]);
+}
+
+float setting(uint offset) { return uintBitsToFloat(words[view.settings+offset]); }
+vec3 triple(uint i) { return vec3(setting(i),setting(i+1u),setting(i+2u)); }
+vec3 lit(vec3 color, vec3 gradient, vec3 direction) {
+  vec3 g=gradient/view.extent;
+  vec3 n=length(g)>0.0 ? normalize(rotate(g,view.rotation)) : vec3(0);
+  vec3 light=normalize(triple(4u));
+  float diffuse=abs(dot(n,light));
+  float specular=pow(max(dot(reflect(-light,n),direction),0.0),8.0);
+  return clamp(color*(triple(7u)+diffuse*triple(10u))+specular*triple(13u),0.0,1.0);
+}
+
+vec4 row(uint offset,float x,uint width) {
+  uint i=uint(x);
+  return mix(unpackUnorm4x8(words[offset+i]),
+             unpackUnorm4x8(words[offset+min(i+1u,width-1u)]),fract(x));
+}
+vec4 lookupTF(uint offset,uint count,float value,float magnitude,bool twoD) {
+  uint width=twoD?256u:count;
+  float x=clamp(value,0.0,1.0)*float(width-1u);
+  if (!twoD) return row(offset,clamp(value*float(width)-0.5,0.0,float(width-1u)),width);
+  float y=clamp(magnitude,0.0,1.0)*255.0;
+  return mix(row(offset+uint(y)*width,x,width),
+             row(offset+min(uint(y)+1u,255u)*width,x,width),fract(y));
+}
+void under(inout vec4 acc, vec4 color) {
+  acc += (1.0-acc.a)*color.a*vec4(color.rgb,1.0);
+}
+
+// A page miss suspends the ray, including its linear, premultiplied color.
+vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
+  // The high bit records a translucent surface already composited on this ray.
+  bool consumed = (cursor & 0x80000000u)!=0u;
+  float t = uintBitsToFloat(cursor & 0x7fffffffu);
+  cursor = DONE;
+  bool picking=(view.flags&16u)!=0u;
+  uint saved=view.accumulator+(picking?6u:4u)*pixel;
+  float strongest=0.0, hit=-1.0;
+  if (picking && !iso && t!=0.0) {
+    strongest=uintBitsToFloat(words[saved+4u]);
+    hit=uintBitsToFloat(words[saved+5u]);
+  }
+  vec4 acc=vec4(0);
+  if (!iso && t!=0.0)
+    for (uint j=0u;j<4u;++j) acc[j]=uintBitsToFloat(words[saved+j]);
+  vec4 marker=vec4(0);
+  float stop=1e20;
+  if (view.objects!=0u && !consumed) {
+    uint m=view.objects+2u*pixel;
+    marker=unpackUnorm4x8(words[m+1u]);
+    if (marker.a>0.0) stop=-uintBitsToFloat(words[m]);
+  }
+  uint meshes=words[view.settings+31u];
+  if (meshes!=0u && !consumed) {
+    uint m=meshes+2u*pixel;
+    vec4 rgba=vec4(unpackHalf2x16(words[m]),unpackHalf2x16(words[m+1u]));
+    if (rgba.a>0.0) {
+      // Recover the same unscaled view-space distance used by the ray
+      // from the reverse-Z attachment, for both camera projections.
+      uint pixels=(view.imageDimensions&65535u)*(view.imageDimensions>>16u);
+      float z=uintBitsToFloat(words[meshes+2u*pixels+pixel]);
+      float eye=setting(21u),near=setting(23u)+eye,far=setting(24u)+eye;
+      float distance=(view.perspective==0.0 ? mix(far,near,z) : far*near/mix(near,far,z))-eye;
+      if (distance<stop) {
+        stop=distance;
+        marker=vec4(rgba.rgb/rgba.a,rgba.a);
+      }
+    }
+  }
+  vec4 inverseRotation = view.rotation * vec4(-1,-1,-1,1);
+  vec3 o = rotate(vec3((screen-view.translation) / view.zoom, 0), inverseRotation) / view.extent + 0.5;
+  vec3 direction = vec3(screen*view.perspective,-1);
+  vec3 d = rotate(direction, inverseRotation) / view.extent;
+  vec3 safeDir = mix(d, vec3(1e-8), lessThan(abs(d), vec3(1e-8)));
+  vec3 a = (view.low-o) / safeDir, b = (view.high-o) / safeDir;
+  vec3 lo = min(a, b), hi = max(a, b);
+  float start = max(setting(23u), max(lo.x, max(lo.y, lo.z)));
+  float end = min(setting(24u), min(hi.x, min(hi.y, hi.z)));
+  if (any(lessThanEqual(view.high,view.low)) || end <= start || (marker.a==1.0 && stop<=start))
+    return vec4(marker.rgb*marker.a,marker.a);
+
+  uint inner = view.side - 2u * view.border;
+  vec3 pool = vec3(textureSize(volume, 0));
+  uvec3 atlas = uvec3(pool) / view.side;
+  vec3 entry = o + start * d;
+  vec3 ray = (end - start) * d;
+  float oversampling=setting(28u);
+  float phase=0.5;
+  if ((view.flags&128u)!=0u) {
+    // Shift relative to measurement coverage. Keep the same phase on page resumes.
+    uvec2 p=(gl_GlobalInvocationID.xy+uvec2(47,83))&127u;
+    uint i=p.y*128u+p.x;
+    uint ranks=words[view.transferOffset-4096u+i/4u];
+    phase=(float((ranks>>(8u*(i%4u)))&255u)+0.5)/256.0;
+  } else if ((view.flags&8u)!=0u)
+    phase=jitter(entry*vec3(view.dimensions)+normalize(ray*vec3(view.dimensions))*97.0);
+  vec3 voxelStep = normalize(ray * vec3(view.dimensions)) / (2.0 * oversampling);
+  float stepSize = length(voxelStep / pool);
+  float depth = setting(21u);
+  float lodFactor = setting(22u);
+  uint fixedLOD = words[view.settings+25u], maxLOD = words[view.settings+26u];
+  uint previousLOD = DONE;
+  // t is independent of brick dimensions, so paging can resume across LOD changes.
+  while (t < 0.9999) {
+    if (marker.a==1.0 && mix(start,end,t)>=stop) break;
+    float dist = view.perspective==0.0 ? depth : (depth+mix(start,end,t))*length(direction);
+    uint lod = fixedLOD==DONE ? min(maxLOD, uint(log2(max(1.0, lodFactor*dist)))) : fixedLOD;
+    if (lod!=previousLOD) {
+      atomicOr(words[view.settings+27u],1u<<lod);
+      previousLOD=lod;
+    }
+    uint level = view.settings+33u+4u*lod;
+    uvec3 dims = uvec3(words[level],words[level+1u],words[level+2u]);
+    levelSize = vec3(dims);
+    uvec3 grid = (dims + inner - 1u) / inner;
+    vec3 p = entry + t * ray;
+    vec3 cell = clamp(p, 0.0, 1.0) * levelSize / float(inner);
+    // Negative rays on an exact grid plane enter the lower cell.
+    vec3 nearest = round(cell);
+    vec3 snapped = nearest - mix(vec3(0), vec3(0.5), lessThan(ray, vec3(0)));
+    vec3 lookup = mix(cell, snapped, lessThanEqual(abs(cell - nearest), vec3(1e-5)));
+    uvec3 brick = min(uvec3(max(lookup, 0.0)), grid - 1u);
+    uint id = words[level+3u] + brick.x + grid.x * (brick.y + grid.y * brick.z);
+    uint page = words[id];
+    if (page!=0u && (view.flags & (page==1u?4u:2u))!=0u) {
+      vec3 edge=min(fract(cell),1.0-fract(cell));
+      if (min(max(edge.x,edge.y),min(max(edge.x,edge.z),max(edge.y,edge.z)))<0.025)
+        return page==1u ? vec4(1,0.2,0,1) : vec4(0,1,0.3,1);
+    }
+    if (page == 0u) {
+      atomicOr(words[view.count + id / 32u], 1u << (id % 32u));
+      cursor = floatBitsToUint(t) | (consumed ? 0x80000000u : 0u);
+      if (!iso)
+        for (uint j=0u;j<4u;++j) words[saved+j]=floatBitsToUint(acc[j]);
+      if (picking && !iso) {
+        words[saved+4u]=floatBitsToUint(strongest);
+        words[saved+5u]=floatBitsToUint(hit);
+      }
+      return vec4(0);
+    }
+    firstVoxel = vec3(brick * inner);
+    vec3 boundary = firstVoxel + mix(vec3(0), vec3(float(inner)), greaterThan(ray, vec3(0)));
+    bvec3 parallel = lessThan(abs(ray), vec3(1e-8));
+    vec3 distance = mix((boundary/levelSize - entry) / mix(ray, vec3(1), parallel), vec3(1e20), parallel);
+    float exitT = min(1.0, min(distance.x, min(distance.y, distance.z)));
+    // A roundoff at a grid plane must never stall the traversal.
+    if (exitT<=t) exitT=min(1.0,t+1e-6);
+    if (page == 1u) { t = exitT; continue; }
+
+    uint slot = page - 2u;
+    uint divisions=words[view.settings+30u];
+    uint mask=words[view.settings+29u]+slot*(1u+(divisions*divisions*divisions+31u)/32u);
+    uint visibility=(view.flags&32u)!=0u ? words[mask] : 2u;
+    if (visibility==0u) { t=exitT; continue; }
+    pageOrigin = vec3(uvec3(slot % atlas.x, (slot / atlas.x) % atlas.y, slot / (atlas.x * atlas.y)) * view.side);
+    float segmentLength = length((exitT-t)*ray*levelSize/pool);
+    int steps = clamp(int(ceil(segmentLength/stepSize)),1,int(2.0*float(view.side)*oversampling));
+    float opacityScale = exp2(float(lod))*segmentLength/(float(steps)*stepSize*oversampling);
+    // The sample lattice stays fixed. Split adaptive spans at cell boundaries
+    // only on mixed pages, never on a fully visible brick.
+    vec3 from=p*levelSize-firstVoxel, delta=(exitT-t)*ray*levelSize;
+    int segmentEnd=visibility==2u ? steps : 0;
+    for (int i=0; i<steps;) {
+      if (i>=segmentEnd) {
+        bvec3 moving=greaterThan(abs(delta),vec3(1e-7));
+        ivec3 cellIndex=ivec3(0), ends=ivec3(steps);
+        for (uint plane=1u;plane<divisions;++plane) {
+          float edge=float(plane*inner/divisions);
+          vec3 cut=ceil((edge-from)/mix(vec3(1),delta,moving)*float(steps)-phase);
+          bvec3 crossed=lessThanEqual(cut,vec3(float(i)));
+          bvec3 above=notEqual(crossed,lessThan(delta,vec3(0)));
+          cellIndex+=ivec3(mix(greaterThanEqual(from,vec3(edge)),above,moving));
+          ivec3 limit=mix(ivec3(steps),ivec3(clamp(cut,0.0,float(steps))),moving);
+          ends=min(ends,mix(limit,ivec3(steps),crossed));
+        }
+        segmentEnd=min(ends.x,min(ends.y,ends.z));
+        uint bit=uint(cellIndex.x)+divisions*(uint(cellIndex.y)+divisions*uint(cellIndex.z));
+        if ((words[mask+1u+bit/32u]&(1u<<(bit%32u)))==0u) { i=segmentEnd; continue; }
+      }
+      int span=!iso && adaptive ? min(segmentEnd-i,acc.a>=0.85?4:(acc.a>=0.5?2:1)) : 1;
+      float sampleT = mix(t,exitT,(float(i)+phase*float(span))/float(steps));
+      p = entry + sampleT*ray;
+      if (!iso && mix(start,end,sampleT)>=stop) {
+        under(acc,marker);
+        if (acc.a>=1.0) return acc;
+        marker=vec4(0);
+        consumed=true;
+        stop=1e20;
+      }
+      vec4 values=sampleAt(p);
+      if (iso) {
+        if (values.r>=view.threshold) {
+          if (picking) position=p;
+          vec3 halfStep=0.5*voxelStep/levelSize;
+          p-=halfStep;
+          for (int j=0;j<5;++j) {
+            halfStep*=0.5;
+            float v=sampleAt(p).r;
+            p+=v>=view.threshold ? -halfStep : halfStep;
+            if (abs(v-view.threshold)<0.001) break;
+          }
+          if (mix(start,end,sampleT)>=stop) under(acc,marker);
+          under(acc,vec4(lit(vec3(0.5),gradient(p,1.0/levelSize,0u),normalize(-direction)),1));
+          return acc;
+        }
+        ++i;
+        continue;
+      }
+
+      uint offset=view.transferOffset;
+      bool twoD=renderMode==3u || renderMode==4u;
+      bool lighting=renderMode==1u || renderMode==4u;
+      for (uint c=0u;c<(renderMode==5u?1u:channels);++c) {
+        vec4 color=values;
+        vec3 g=vec3(0);
+        if (renderMode!=5u) {
+          if (twoD) g=gradient(p,1.0/levelSize,c);
+          uint count=words[view.settings+17u+c];
+          color=lookupTF(offset,count,values[c]*setting(c),length(g)*setting(c)/sqrt(3.0),twoD);
+          offset+=count;
+        }
+        if (color.a<=0.0) continue;
+        color.a=1.0-pow(1.0-color.a,opacityScale*float(span));
+        if (lighting && color.a>0.01) {
+          if (!twoD) g=gradient(p,1.0/levelSize,c);
+          color.rgb=lit(color.rgb,g,normalize(-direction));
+        }
+        if (picking) {
+          float contribution=(1.0-acc.a)*color.a;
+          if (contribution>strongest) { strongest=contribution; hit=sampleT; }
+        }
+        under(acc,color);
+      }
+      if (acc.a>0.99) {
+        if (picking && hit>=0.0) position=entry+hit*ray;
+        return acc;
+      }
+      i+=span;
+    }
+    t=exitT;
+  }
+  if (picking && hit>=0.0) position=entry+hit*ray;
+  under(acc,marker);
+  return acc;
+}
+
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 dims = ivec2(view.imageDimensions & 65535u,view.imageDimensions >> 16u);
+  if (any(greaterThanEqual(pixel, dims))) return;
+  vec2 screen = (vec2(pixel) + 0.5 - vec2(dims) * 0.5) / float(dims.y);
+  uint index = uint(pixel.x + dims.x * pixel.y);
+  uint slot = words[view.settings+32u] + index;
+  uint cursor = words[slot];
+  if (cursor == DONE) return;
+  vec3 position=vec3(uintBitsToFloat(0x7fc00000u));
+  vec4 color = castRay(screen * vec2(1,-1), index, cursor, position);
+  words[slot] = cursor;
+  // Keep the completion check independent of the page request bitmap.
+  if (cursor != DONE) atomicMin(words[view.settings-1u], index);
+  if (cursor == DONE) {
+    vec3 rgb=clamp(color.rgb/max(color.a,1e-8),0.0,1.0);
+    color.rgb=mix(12.92*rgb,1.055*pow(rgb,vec3(1.0/2.4))-0.055,greaterThan(rgb,vec3(0.0031308)));
+    target.rgba[index]=packUnorm4x8(color);
+    if ((view.flags&16u)!=0u) {
+      uint offset=uint(dims.x*dims.y)+3u*index;
+      for (uint j=0u;j<3u;++j) target.rgba[offset+j]=floatBitsToUint(position[j]);
+    }
+  }
+}
+
+/*
+ Copyright (c) 2026 Computer Graphics and Visualization Group, University of Duisburg-Essen
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ software and associated documentation files (the "Software"), to deal in the Software
+ without restriction, including without limitation the rights to use, copy, modify,
+ merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+ permit persons to whom the Software is furnished to do so, subject to the following
+ conditions:
+
+ The above copyright notice and this permission notice shall be included in all copies or
+ substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+ PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+ BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+ IN THE SOFTWARE.
+ */

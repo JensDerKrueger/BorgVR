@@ -154,6 +154,8 @@ final actor VisionVolumeRenderer {
 
   /// An ARKit session for augmented reality tracking.
   let borgARProvider : BorgARProvider
+  private var speechGesture = VisionSpeechGesture()
+  private var speechHandler: VisionSpeechGesture.Handler?
 
   /// Current rotation value for the scene.
   var rotation: Float = 0
@@ -835,9 +837,10 @@ extension VisionVolumeRenderer {
     )
   }
 
-  func initRenderLoop() async {
+  func initRenderLoop(speechHandler: VisionSpeechGesture.Handler?) async {
+    self.speechHandler = speechHandler
     initPerformanceTracking()
-    await borgARProvider.startARSession(trackHands: storedAppModel.handDisplay == .mesh) {
+    await borgARProvider.startARSession(trackHands: storedAppModel.handDisplay == .mesh || speechHandler != nil) {
       [weak runtimeAppModel, datasetRequestID] active in
       runtimeAppModel?.setHandTrackingActive(active, requestID: datasetRequestID)
     }
@@ -923,6 +926,40 @@ extension VisionVolumeRenderer {
   }
 
   // MARK: Pre-Frame Setup
+
+  struct ReuseScene: Equatable, Sendable {
+    let dataset: UUID
+    let anchor: UUID?
+    let visualization: BorgVRVisualizationSnapshot
+    let revisions2D: [UInt64]
+    let revision: UInt64
+    let rotation, sampling, jitter, epsilon, foveation: Float
+    let adaptive, subbricks: Bool
+  }
+
+  private func measureRayReuse(_ viewports: [MTLViewport], valid: Bool, missing: Bool) {
+    let probe = runtimeAppModel.rayReuseMeasurement
+    guard probe.withLock({ $0 != nil }) else { return }
+    guard valid, !frameState.brickVisualization else {
+      probe.withLock { $0?.skip() }
+      return
+    }
+    let settings = frameSnapshot.settings
+    let scene = ReuseScene(
+      dataset: datasetRequestID, anchor: lastSpatialAnchorID, visualization: frameState,
+      revisions2D: frameState.renderMode.is2D ? frameSnapshot.transferFunctions2D.map(\.revision) : [],
+      revision: volumeAtlas.rayContentRevision, rotation: autoRotationAngle, sampling: activeOversampling,
+      jitter: settings.jitterPhaseMode, epsilon: settings.alphaEpsilon, foveation: settings.foveationSamplingStrength,
+      adaptive: settings.opacityAdaptiveSampling, subbricks: settings.subbrickSkipping
+    )
+    let bounds = uniformBufferFragment.current.uniforms.0.cubeBounds
+    let matrices = currentTextureToClipMatrices
+    let ports = viewports.map { SIMD4(Float($0.originX), Float($0.originY), Float($0.width), Float($0.height)) }
+    probe.withLock {
+      $0?.record(scene: scene, matrices: matrices, viewports: ports, low: bounds.0, high: bounds.1,
+                 time: CACurrentMediaTime(), missing: missing)
+    }
+  }
 
   /**
    Updates the render state with view-projection uniforms and clip parameters per view.
@@ -1067,7 +1104,7 @@ extension VisionVolumeRenderer {
         FragmentUniforms(
           isoValue: frameState.isoValue,
           oversampling: activeOversampling,
-          sampleJitter: frameSnapshot.settings.sampleJitter ? 1 : 0,
+          sampleJitter: frameSnapshot.settings.jitterPhaseMode,
           opacityAdaptiveSampling: frameSnapshot.settings.opacityAdaptiveSampling ? 1 : 0,
           transferBias: frameState.transferBiases,
           cameraPosInTextureSpace: simd_make_float3(viewToTexture * simd_float4(0, 0, 0, 1)),
@@ -2011,7 +2048,11 @@ extension VisionVolumeRenderer {
     }
 
     let rasterizationRateMap = drawable.rasterizationRateMaps.first
-    let hands = borgARProvider.handPoses(at: trackingTime)
+    let trackedHands = borgARProvider.handPoses(at: trackingTime)
+    if let speechHandler, let event = speechGesture.update(trackedHands, at: trackingTime) {
+      Task { @MainActor in speechHandler(event) }
+    }
+    let hands = storedAppModel.handDisplay == .mesh ? trackedHands : []
     let eyedropper = frameState.renderMode.is2D ? session.tf2DProbe.updateFingertips(
       left: hands.first { $0.side == .left && $0.index.isValid }?.index.tip,
       right: hands.first { $0.side == .right && $0.index.isValid }?.index.tip,
@@ -2113,6 +2154,7 @@ extension VisionVolumeRenderer {
     frameResources.bindRasterizationRateMap(rasterizationRateMap, to: renderEncoder)
 
     let viewports = drawable.views.map { $0.textureMap.viewport }
+    let tracked = drawable.deviceAnchor?.isTracked == true
     renderEncoder.setViewports(viewports)
 
     if drawable.views.count > 1 {
@@ -2141,6 +2183,10 @@ extension VisionVolumeRenderer {
                      levelIndex: FragmentBufferIndex.levelTable.rawValue)
 
     hashTable.bind(to: renderEncoder, index: FragmentBufferIndex.hashTable.rawValue)
+    renderEncoder.setFragmentTexture(
+      opaqueGeometryRenderer.blueNoise.texture(device: renderEncoder.device) ?? opaqueGeometryRenderer.sceneMeshWhiteTexture,
+      index: TextureIndex.blueNoise.rawValue
+    )
     renderEncoder.setFragmentTexture(
       opaqueGeometryTargets.depth,
       index: TextureIndex.markerDepth.rawValue
@@ -2256,6 +2302,8 @@ extension VisionVolumeRenderer {
     timer.recordCompletedFrame(commandBuffer)
 
     let missingBrickCount = readBackHashTable(commandBuffer: commandBuffer)
+    measureRayReuse(viewports, valid: tracked && volumeWasDrawn && commandBuffer.status == .completed,
+                    missing: missingBrickCount > 0)
     screenshotPagingComplete = commandBuffer.status == .completed && volumeWasDrawn && missingBrickCount == 0
     previewCapture.complete(preview, succeeded: commandBuffer.status == .completed,
                             pagingComplete: screenshotPagingComplete)
@@ -2306,9 +2354,11 @@ extension VisionVolumeRenderer {
    The main render loop. Handles immersive space state transitions and repeatedly calls `renderFrame()`.
    */
   func renderLoop() async {
+    defer { cancelSpeechGesture() }
     VisionRenderLoopLifecycle(layerRenderer: layerRenderer).run(
       renderFrame: { autoreleasepool { self.renderFrame() } },
       stateChanged: { state in
+        if state != .running { self.cancelSpeechGesture() }
         Task { @MainActor in
           switch state {
             case .invalidated:
@@ -2328,6 +2378,12 @@ extension VisionVolumeRenderer {
         Task { @MainActor in runtimeAppModel.renderLoopFailed() }
       }
     )
+  }
+
+  private func cancelSpeechGesture() {
+    if let speechHandler, let event = speechGesture.reset() {
+      Task { @MainActor in speechHandler(event) }
+    }
   }
 }
 
@@ -2422,6 +2478,7 @@ extension VisionVolumeRenderer {
                               datasetID: String,
                               transferFunctionPanelInteractionState: TransferFunctionPanelInteractionState,
                               immersiveInteraction: ImmersiveInteraction,
+                              speechGesture: VisionSpeechGesture.Handler?,
                               logger: LoggerBase? = nil) {
     let runtimeAppModel = session.runtimeState
     guard case .opening(let activeDataset, let requestID) = runtimeAppModel.datasetSessionState,
@@ -2448,7 +2505,7 @@ extension VisionVolumeRenderer {
 
         guard !Task.isCancelled else { return }
         await runtimeAppModel.setDatasetBufferingPhase(.preparingRenderer, requestID: requestID)
-        await renderer.initRenderLoop()
+        await renderer.initRenderLoop(speechHandler: speechGesture)
         guard !Task.isCancelled else { return }
         await runtimeAppModel.setDatasetBufferingPhase(.renderingFirstFrame, requestID: requestID)
         await renderer.renderLoop()

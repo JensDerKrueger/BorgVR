@@ -427,10 +427,15 @@ enum SceneMeshAssetCatalog {
   static let remoteMeshByteLimit = 1024 * 1024 * 1024
 
   static func storageDirectoryURL(logger: LoggerBase? = nil) -> URL? {
+    #if BORGVR_RENDER_TEST
+    guard let root = ProcessInfo.processInfo.environment["BVR_REFERENCE_DIR"] else { return nil }
+    let documentsURL = URL(fileURLWithPath: root, isDirectory: true)
+    #else
     guard let documentsURL = FileManager.default.urls(
       for: .documentDirectory,
       in: .userDomainMask
     ).first else { return nil }
+    #endif
     let directory = documentsURL.appendingPathComponent(storageDirectoryName, isDirectory: true)
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

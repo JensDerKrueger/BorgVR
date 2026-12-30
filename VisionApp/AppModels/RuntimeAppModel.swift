@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 final class SpatialAnchorSessionState: @unchecked Sendable {
   struct Snapshot: Sendable {
@@ -172,6 +173,7 @@ class RuntimeAppModel {
 
   /// Periodically write performance to log
   var logPerformance: Bool = false
+  let rayReuseMeasurement = OSAllocatedUnfairLock<VisionRayReuseMeasurement<VisionVolumeRenderer.ReuseScene>?>(initialState: nil)
 
   /// Monotonic request ID for rotating the dataset by 360 degrees and recording performance.
   var rotationCaptureRequestID: UInt64 = 0

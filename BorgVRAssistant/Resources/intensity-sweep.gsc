@@ -1,4 +1,8 @@
-# Inputs: channel, model (vision selection available).
+@function sweep_1d_tf
+@description "Explore 1D transfer functions to reveal a requested structure when suitable thresholds are unknown. Compare rendered RGBA ramps with available lighting, choose a matching preview and color for the user's request and apply it. Restore the original curve if no preview fits. Stopping leaves the current ramp visible."
+@param channel integer "Zero-based transfer-function channel." min=0 max=3 default=0
+@modes transfer_function transfer_function_lighting isovalue
+
 # Ask for one historical setting before rendering. A miss or disabled reading returns none.
 set detail "Inspect only this volume rendering. Answer all five questions using only visible evidence. Which structures are visible? Which of them are complete and which are only partially visible? Which structures obscure others? What artifacts or distracting remnants are present, and where? How clearly can the three-dimensional shapes be recognized? Ignore background. Do not infer hidden structures. Describe the evidence briefly, at most 35 words total. Do not rank or select."
 set target "Require visible evidence for a named target, not intensity alone. Without a specific target prefer coherent detail across the region, not isolated contrast or blank areas."
@@ -123,8 +127,12 @@ if $choice == none
   publish "Each changed_fraction compares a candidate with its reference in the original smooth RGBA series. A paired_with image is an unlit alternative at the same ramp midpoint, not a separate transition."
 
   if $model
-    describe 1 "$detail"
-    set choice select "$policy"
+    if $can_select_images
+      set choice select_images "$policy"
+    else
+      describe 1 "$detail"
+      set choice select "$policy"
+    endif
     # Refine only a selected unlit ramp. Do not apply the intermediate choice.
     set optimize 0
     if $choice == colored
@@ -153,9 +161,14 @@ if $choice == none
         endrepeat
         restoretf
         publish "Unlit RGBA variants of $sourceID share a fixed ramp start at $start. Only the width changes. These are not new intensity transitions."
-        describe 1 "$detail"
         set contrast "For cut-plane detail, prefer a broad range of distinguishable intensities across the entire requested region. Avoid large uniform white or black areas that hide detail. Ignore background. Prefer a wider ramp if it restores detail without losing the target."
-        set choice select "$target $contrast Choose one of these four variants. Return null preview_id to keep the previous choice if no variant fits or an exact copy was requested. The original color is preserved: return null rgb and set allow_fallback false."
+        set refinePolicy "$target $contrast Choose one of these four variants. Return null preview_id to keep the previous choice if no variant fits or an exact copy was requested. The original color is preserved: return null rgb and set allow_fallback false."
+        if $can_select_images
+          set choice select_images "$refinePolicy"
+        else
+          describe 1 "$detail"
+          set choice select "$refinePolicy"
+        endif
       endif
     endif
   endif

@@ -23,6 +23,15 @@ enum BorgVRSettingsArchiveError: LocalizedError {
 /// Platform registries reuse their existing defaults and override Keychain-backed values.
 @MainActor
 struct BorgVRSettingsStore {
+  // Previously both flags defaulted to false. Complete a partially saved
+  // pair with the old defaults, so enabling jitter alone keeps hash sampling.
+  nonisolated static func initializeSampleJitter(in defaults: UserDefaults = .standard) {
+    let phase = defaults.object(forKey: "sampleJitter")
+    let noise = defaults.object(forKey: "blueNoiseJitter")
+    if phase == nil { defaults.set(noise == nil, forKey: "sampleJitter") }
+    if noise == nil { defaults.set(phase == nil, forKey: "blueNoiseJitter") }
+  }
+
   nonisolated static let fileExtension = "borgvrsettings"
   nonisolated static let typeIdentifier = "de.uni-due.borgvr.settings"
   nonisolated static let maximumFileSize = 24 * 1024 * 1024
@@ -85,7 +94,7 @@ struct BorgVRSettingsStore {
     "dicomResamplingFilter", "borderMode", "normalizeIsoSurfaceExport", "screenSpaceError", "initialBricks",
     "minHashTableSize", "maxProbingAttempts", "maxBricksPerGetRequest", "atlasSizeMB", "oversampling",
     "oversamplingMode", "dropFPS", "recoveryFPS", "screenFieldOfView", "parallelProjection",
-    "showDatasetBoundingBox", "sampleJitter", "alphaEpsilon", "subbrickSkipping", "opacityAdaptiveSampling",
+    "showDatasetBoundingBox", "sampleJitter", "blueNoiseJitter", "alphaEpsilon", "subbrickSkipping", "opacityAdaptiveSampling",
     "atlasCompression", "requestLowResLOD", "stopOnMiss", "disableFoveation", "foveationSamplingStrength",
     "tfMode", "uiRenderModes", "uiInteractionModes", "uiPanelButtons", "showModeResetButtons", "showPanelButtons",
     "showBrickVisualization", "showLogButton", "showPerformanceButton", "showProfiling", "quickMarker",

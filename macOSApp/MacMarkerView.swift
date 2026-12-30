@@ -428,45 +428,13 @@ struct MacMarkerView: View {
   }
 
   private func applyLoadedMarkers(replacingExisting: Bool) {
-    if replacingExisting {
-      appModel.volumeMarkers = pendingLoadedMarkers
-      appModel.replaceSceneMeshInstances(pendingLoadedMeshInstances)
-    } else {
-      appModel.volumeMarkers.append(contentsOf: markersWithUniqueIDs(pendingLoadedMarkers))
-      appModel.sceneMeshInstances.append(
-        contentsOf: meshInstancesWithUniqueIDs(pendingLoadedMeshInstances)
-      )
-    }
-    appModel.resolveSceneMeshAssets()
+    appModel.applyLoadedObjects(
+      markers: pendingLoadedMarkers,
+      meshInstances: pendingLoadedMeshInstances,
+      replacingExisting: replacingExisting
+    )
     clearPendingLoad()
-    appModel.selectedVolumeMarkerID = nil
     synchronizeMarkers()
-  }
-
-  private func markersWithUniqueIDs(_ markers: [VolumeMarker]) -> [VolumeMarker] {
-    var usedIDs = Set(appModel.volumeMarkers.map(\.id))
-    return markers.map { marker in
-      var marker = marker
-      if usedIDs.contains(marker.id) {
-        marker.id = UUID()
-      }
-      usedIDs.insert(marker.id)
-      return marker
-    }
-  }
-
-  private func meshInstancesWithUniqueIDs(
-    _ instances: [SceneMeshInstance]
-  ) -> [SceneMeshInstance] {
-    var usedIDs = Set(appModel.sceneMeshInstances.map(\.id))
-    return instances.map { instance in
-      var instance = instance
-      if usedIDs.contains(instance.id) {
-        instance.id = UUID()
-      }
-      usedIDs.insert(instance.id)
-      return instance
-    }
   }
 
   private func synchronizeMarkers() {

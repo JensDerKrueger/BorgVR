@@ -13,6 +13,7 @@ final class GSCImaging<Frame> {
   func register(in interpreter: CommandInterpreter,
                 smoothstep: @escaping @MainActor (Int, GSCRamp, String) async throws -> Void,
                 capture: @escaping @MainActor (Int, Frame?) async throws -> Frame,
+                captureWithBackground: (@MainActor (Int) async throws -> Frame)? = nil,
                 difference: @escaping @MainActor (Frame, Frame) async throws -> Double,
                 progress: @escaping @MainActor (Int, Int) -> Void) {
     for signature: [ArgType] in [[.int, .double, .double], [.int, .double, .double, .string]] {
@@ -29,19 +30,29 @@ final class GSCImaging<Frame> {
         }
       }
     }
-    for signature: [ArgType] in [[.int], [.int, .string]] {
+    // Match the alpha flag before the legacy string handle. Agent assets only get transparent captures.
+    var signatures: [[ArgType]] = [[.int]]
+    if captureWithBackground != nil { signatures += [[.int, .bool], [.int, .bool, .string]] }
+    signatures.append([.int, .string])
+    for signature in signatures {
       interpreter.registerValueCommand("capture", signature) { [weak self, weak interpreter] args in
         guard let self, let interpreter, case .int(let width) = args[0], (1...1024).contains(width)
         else { return .status(.invalidArguments) }
+        let alpha: Bool = if args.count > 1, case .bool(let value) = args[1] { value } else { true }
         var reference: Frame?
-        if args.count == 2, case .string(let id) = args[1] {
+        if case .string(let id) = args.last {
           guard let previous = self.frames[id] else { return .status(.invalidArguments) }
           reference = previous
         }
         self.frames = self.frames.filter { interpreter.references($0.key) }
         guard self.frames.count < 32 else { return .status(.callbackError) }
         return .status(interpreter.suspend {
-          let frame = try await capture(width, reference)
+          let frame: Frame
+          if !alpha, let captureWithBackground {
+            frame = try await captureWithBackground(width)
+          } else {
+            frame = try await capture(width, reference)
+          }
           try Task.checkCancellation()
           self.serial += 1
           let handle = "frame:\(self.serial)"

@@ -452,6 +452,14 @@ enum VolumeSubbrickTests {
     uniforms.uniforms.0.transferBias = SIMD4(repeating: 1)
     uniforms.uniforms.0.oversampling = 1.5
     uniforms.uniforms.0.sampleJitter = 1
+    // Exercise every rank without requiring an app bundle on the simulator.
+    let noise = device.makeTexture(descriptor: .texture2DDescriptor(
+      pixelFormat: .r8Unorm, width: 128, height: 128, mipmapped: false))!
+    let ranks = (0..<(128*128)).map { UInt8(truncatingIfNeeded: $0 * 47 + $0 / 128) }
+    ranks.withUnsafeBytes {
+      noise.replace(region: MTLRegionMake2D(0, 0, 128, 128), mipmapLevel: 0,
+                    withBytes: $0.baseAddress!, bytesPerRow: 128)
+    }
     uniforms.uniforms.0.modelView = matrix_identity_float4x4
     uniforms.uniforms.0.modelViewIT = matrix_identity_float4x4
     uniforms.uniforms.0.textureToClip = matrix_identity_float4x4
@@ -492,6 +500,7 @@ enum VolumeSubbrickTests {
       encoder.setFragmentBytes(&flagEnabled, length: 4, index: 6)
       encoder.setFragmentTexture(primary, index: 0)
       encoder.setFragmentTexture(secondary, index: 6)
+      encoder.setFragmentTexture(noise, index: TextureIndex.blueNoise.rawValue)
       if twoDimensional {
         try colors2D.bind([tf2D], to: encoder)
       } else {
@@ -587,6 +596,12 @@ enum VolumeSubbrickTests {
         try require(adaptive.color == actual.color && adaptive.depth == actual.depth,
           "The opacity-adaptive flag affected ISO rendering")
       }
+      uniforms.uniforms.0.sampleJitter = 2
+      let full = try render(state, enabled: false, iso: iso)
+      let skipped = try render(state, enabled: true, iso: iso)
+      try require(full.color == skipped.color && full.depth == skipped.depth,
+        "Blue-noise sampling changed with subbrick skipping in \(name)")
+      uniforms.uniforms.0.sampleJitter = 1
     }
   }
 

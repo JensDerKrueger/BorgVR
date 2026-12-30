@@ -48,6 +48,32 @@ The CUDA profiles `qwen4-35b-fp8` and `qwen4-35b-bf16` select Qwen's official 8-
 
 Run `sudo python3 check_model.py --five-images` to check five synthetic images in a single request through the HTTPS gateway. The gateway accepts request bodies up to 16 MiB, and vLLM applies its model defaults to the image count. Video input is disabled.
 
+## Zero-argument tool calls (Qwen4)
+
+When the configured parser is `qwen4`, vLLM automatically loads the
+`borgvr_qwen4` plugin from `vllm_start.py` at startup. For `tool_choice: auto`
+with `parallel_tool_calls: false`, closed empty object schemas use exactly
+one newline between the function tags. This preserves the single-call constraint,
+response parsing and tools with parameters. Clients need not supply a grammar.
+
+After an image change, verify that a `zoom_to_fit` request returns exactly one
+call with `{}`. Also check a tool with required parameters. The plugin uses
+the Qwen4 parser and XGrammar interfaces in the pinned image.
+
+## Stable block selection (Qwen4 FP8)
+
+Optional, off by default. For the pinned CUDA image and `qwen4-35b-fp8` only. From the server checkout, select **one** command. Use the existing port in a multi-model deployment or replace `8766` with `single` for the single-endpoint setup. Requires local Docker access.
+
+```
+./setup.sh qsa 8766 status
+./setup.sh qsa 8766 on
+./setup.sh qsa 8766 off
+```
+
+`on` and `off` interrupt requests and restart only the selected container. Wait for Docker health before testing. With the option enabled, status should show both `configured=True` and `installed=True`. The flag lives in the model volume at `/cache/borgvr/qwen4-35b-fp8-stable-qsa`. It survives recreation, applies to every Qwen4 FP8 container sharing that volume at its next start, and does not change other models.
+
+The launcher verifies the vLLM source by SHA-256, applies a stable score ranking (ties prefer earlier blocks), and orders selected blocks by position. Disabling restores the verified original. This can cost throughput and does not guarantee correct answers or reproducibility across hardware and versions. Disable **before upgrading vLLM**. With the flag enabled, an unknown module stops startup instead of being patched. In that case revert to the pinned image and turn the option off before retrying.
+
 ## Migrate an old deployment
 
 If you enabled the former SSH development mode, run `sudo ./setup.sh dev disable --remove` **from the previous checkout** before upgrading. Update the checkout. With a healthy vLLM and a running legacy agent, `sudo ./migrate-endpoint.sh` switches the existing HTTPS port without restarting vLLM. If the new endpoint test fails, the script tries to restore the previous agent. Otherwise, use `sudo ./setup.sh install` for a full service reinstall. Both paths retain the model cache and reuse the TLS files and `vllm_token`. The old `agent_token` is not accepted by the new app. A separate upstream TLS reverse proxy must forward the two model API paths, not `/v1/session`.

@@ -152,6 +152,9 @@
 "Linked rule" = "Règle liée";
 "Unlinked rule" = "Règle non liée";
 "Rule use" = "Utilisation";
+"Assistant help" = "Aide de l’assistant";
+"Graph only" = "Graphe uniquement";
+"General workflow" = "Démarche générale";
 "Navigation" = "Navigation";
 "Execution" = "Exécution";
 "Rule text" = "Texte de la règle";

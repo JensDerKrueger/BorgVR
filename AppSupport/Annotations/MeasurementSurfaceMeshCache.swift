@@ -1,10 +1,48 @@
 import Metal
 import simd
 
+extension VolumeMeasurementKind {
+  var surfaceCoverage: Float {
+    switch self {
+    case .length: 0
+    case .area: 22.0 / 64
+    case .volume: 15.0 / 64
+    }
+  }
+}
+
 struct MeasurementSurfaceGPUMesh {
   let positionBuffer: MTLBuffer
   let normalBuffer: MTLBuffer
   let vertexCount: Int
+}
+
+final class BlueNoiseTexture {
+  private var noise: MTLTexture?
+
+  func texture(device: MTLDevice) -> MTLTexture? {
+    if noise == nil {
+      let size = 128
+      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .r8Unorm, width: size, height: size, mipmapped: false
+      )
+      descriptor.usage = .shaderRead
+      descriptor.storageMode = .shared
+      guard let url = Bundle.main.url(forResource: "BlueNoise128", withExtension: "raw"),
+            let data = try? Data(contentsOf: url), data.count == size * size,
+            let texture = device.makeTexture(descriptor: descriptor) else {
+        assertionFailure("Unable to load the blue-noise texture.")
+        return nil
+      }
+      texture.label = "Blue Noise"
+      data.withUnsafeBytes { bytes in
+        texture.replace(region: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0,
+                        withBytes: bytes.baseAddress!, bytesPerRow: size)
+      }
+      noise = texture
+    }
+    return noise
+  }
 }
 
 final class MeasurementSurfaceMeshCache {

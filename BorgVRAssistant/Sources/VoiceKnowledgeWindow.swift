@@ -66,6 +66,9 @@ public struct VoiceKnowledgeWindow: View {
     let observations = VoiceAgentPolicy.reads.union(["inspect.previews", AssistantKnowledge.orientationTool])
     let changes = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools).union(AssistantKnowledge.previewWriteTools)
       .union([AssistantFact.applyTF]).subtracting(observations)
+    let helpTools = VoiceAgentPolicy.allowed.union(VoiceAgentPolicy.additionalTools)
+      .filter(VoiceAgentFeatures().offers).subtracting(["set_transfer_function"])
+      .union([AssistantKnowledge.orientationTool, AssistantKnowledge.recognitionTool, VoiceAgentPolicy.commandHistoryTool])
     let activity = agent.knowledgeActivity.flatMap { trace -> KnowledgeActivity? in
       guard trace.opening == agent.evidenceVersion.opening else { return nil }
       return KnowledgeActivity(package: trace.package, path: trace.state.path, stepIDs: trace.state.stepIDs,
@@ -92,7 +95,7 @@ public struct VoiceKnowledgeWindow: View {
     KnowledgeEditorView(session: agent.knowledgeEditorSession, activePackage: settings.knowledgeData,
       bundledPackage: VoiceAgentSettings.bundledKnowledge,
       operations: .init(observations: observations, changes: changes, automatic: AssistantKnowledge.automaticTools,
-                        protocols: [ResearchQuestion.connectivity]),
+                        protocols: [ResearchQuestion.connectivity], helpTools: helpTools),
       activity: activity, status: KnowledgeStatus(workspace: workspace, request: request),
       communication: agent.communication,
       datasetKnowledge: (voiceAgentText("Dataset knowledge"), AnyView(

@@ -85,7 +85,7 @@ struct RenderPreviewTests {
     let before = try downsample(clear, previous: nil)
     let after = try downsample(red, previous: before)
     try check(after.width == 3 && after.height == 2 && after.coverage == 6, "Raw preview dimensions or coverage differ")
-    try check(Array(after.cpuPixels().rgba.prefix(4)) == [112, 0, 0, 128], "GPU preview altered sRGB or alpha bytes")
+    try check(Array(after.cpuPixels().rgba.prefix(4)) == [77, 0, 0, 128], "GPU preview must premultiply in sRGB")
     let counts = await metal.counts(before, after, color: true)
     try check(counts == after.comparison(to: before) && counts == .init(changed: 6, visible: 6), "Fused GPU comparison differs")
     let png = try after.png()

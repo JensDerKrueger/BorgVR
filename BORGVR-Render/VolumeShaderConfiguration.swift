@@ -7,6 +7,7 @@ struct VolumeShaderConfiguration {
   let stopsOnMissingBrick: Bool
   let fieldOfViewRadians: Float
   let drawableWidth: Float
+  var rayContinuation: Bool = false
 }
 
 enum VolumeShaderCompiler {
@@ -64,7 +65,8 @@ enum VolumeShaderCompiler {
         value: metadata.bytesPerComponent == 4 && metadata.componentCount == 1 ? 1 : 0
       ),
       "REQUEST_LOWRES_LOD": NSNumber(value: configuration.requestsLowResolutionLOD ? 1 : 0),
-      "STOP_ON_MISS": NSNumber(value: configuration.stopsOnMissingBrick ? 1 : 0)
+      "STOP_ON_MISS": NSNumber(value: configuration.stopsOnMissingBrick ? 1 : 0),
+      "VOLUME_RAY_CONTINUATION": NSNumber(value: configuration.rayContinuation && !configuration.stopsOnMissingBrick ? 1 : 0)
     ]
     if #available(iOS 18.0, macOS 15.0, visionOS 2.0, *) {
       options.mathMode = .fast

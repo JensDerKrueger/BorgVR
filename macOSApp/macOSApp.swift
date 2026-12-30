@@ -224,12 +224,34 @@ struct macOSApp: App {
         .environmentObject(updateChecker)
         .environmentObject(mcpController)
         .environmentObject(voiceAgent)
+        #if BORGVR_RENDER_TEST
+        .frame(minWidth: 480, minHeight: 320)
+        #else
         .frame(minWidth: 980, minHeight: 680)
+        #endif
         .onAppear {
           settingsFiles.applySettings = { operation in try session.mutateSettings { try operation() } }
           appDelegate.saveOpenDatasetState = { saveOpenDatasetState() }
           appDelegate.saveAssistantConversation = voiceAgent.applicationWillTerminate
+          #if BORGVR_RENDER_TEST
+          guard let folder = ProcessInfo.processInfo.environment["BVR_REFERENCE_DIR"],
+                let script = ProcessInfo.processInfo.environment["BVR_REFERENCE_SCRIPT"] else { exit(2) }
+          storedAppModel.dataDirectory = folder
+          appSettings.oversamplingMode = "static"
+          appSettings.oversampling = 2
+          appSettings.sampleJitter = false
+          appSettings.screenSpaceError = 0.25
+          appSettings.parallelProjection = false
+          Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            scriptRunner.runScript(at: URL(fileURLWithPath: script))
+            while scriptRunner.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+            print(scriptRunner.scriptLogText)
+            exit(scriptRunner.lastScriptResult == .finished ? 0 : 1)
+          }
+          #else
           presentSharePlayDisplayNameOnboardingIfNeeded()
+          #endif
           sharePlay.startObservingSessions(
             appModel: appModel,
             renderingParameters: renderingParameters,

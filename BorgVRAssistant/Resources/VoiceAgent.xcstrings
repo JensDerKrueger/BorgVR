@@ -553,6 +553,46 @@
         "es": { "stringUnit": { "state": "translated", "value": "Referencia" } }
       }
     },
+    "Native function calling": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Native Werkzeugaufrufe" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Appels de fonctions natifs" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Llamadas a funciones nativas" } }
+      }
+    },
+    "Native with guided tools": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Nativ mit erweiterten Werkzeugen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Natif avec outils enrichis" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Nativo con herramientas ampliadas" } }
+      }
+    },
+    "Native with assistance": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Nativ mit Fachhilfe" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Natif avec assistance" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Nativo con asistencia" } }
+      }
+    },
+    "Native with assistance and plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Nativ mit Fachhilfe und Plan" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Natif avec assistance et plan" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Nativo con asistencia y plan" } }
+      }
+    },
+    "Native with assistance and review": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Nativ mit Fachhilfe und Prüfung" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Natif avec assistance et vérification" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Nativo con asistencia y revisión" } }
+      }
+    },
     "Image sharing is disabled for the general model.": {
       "extractionState": "manual",
       "localizations": {
@@ -599,6 +639,158 @@
         "de": { "stringUnit": { "state": "translated", "value": "Assistentenoptionen" } },
         "fr": { "stringUnit": { "state": "translated", "value": "Options de l’assistant" } },
         "es": { "stringUnit": { "state": "translated", "value": "Opciones del asistente" } }
+      }
+    },
+    "Export model profiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Modellprofile exportieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Exporter les profils de modèles" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Exportar perfiles de modelos" } }
+      }
+    },
+    "Import model profiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Modellprofile importieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Importer des profils de modèles" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Importar perfiles de modelos" } }
+      }
+    },
+    "Include access tokens": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Zugangsschlüssel mit exportieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Inclure les clés d’accès" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Incluir claves de acceso" } }
+      }
+    },
+    "Encrypt export": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Export verschlüsseln" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Chiffrer l’exportation" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Cifrar la exportación" } }
+      }
+    },
+    "Password": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Passwort" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Mot de passe" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Contraseña" } }
+      }
+    },
+    "Confirm password": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Passwort bestätigen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Confirmer le mot de passe" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Confirmar contraseña" } }
+      }
+    },
+    "Passwords do not match.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Die Passwörter stimmen nicht überein." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Les mots de passe ne correspondent pas." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Las contraseñas no coinciden." } }
+      }
+    },
+    "Anyone with the file can read and use the access tokens.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Wer Zugriff auf die Datei hat, kann die Zugangsschlüssel lesen und verwenden." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Toute personne ayant accès au fichier peut lire et utiliser les clés d’accès." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Cualquiera que tenga acceso al archivo podrá leer y usar las claves de acceso." } }
+      }
+    },
+    "Export access tokens without encryption?": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Zugangsschlüssel unverschlüsselt exportieren?" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Exporter les clés d’accès sans chiffrement ?" } },
+        "es": { "stringUnit": { "state": "translated", "value": "¿Exportar las claves de acceso sin cifrar?" } }
+      }
+    },
+    "Existing profiles and access tokens will be kept. Only import files you trust.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Vorhandene Profile und Zugangsschlüssel bleiben erhalten. Importiere nur Dateien aus vertrauenswürdigen Quellen." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Les profils et les clés d’accès existants seront conservés. N’importez que des fichiers de confiance." } },
+        "es": { "stringUnit": { "state": "translated", "value": "Se conservarán los perfiles y las claves de acceso existentes. Importa solo archivos de confianza." } }
+      }
+    },
+    "Server certificate": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Serverzertifikat" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Certificat du serveur" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Certificado del servidor" } }
+      }
+    },
+    "Export": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Exportieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Exporter" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Exportar" } }
+      }
+    },
+    "Import": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Importieren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Importer" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Importar" } }
+      }
+    },
+    "Unlock": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Entsperren" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Déverrouiller" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Desbloquear" } }
+      }
+    },
+    "Invalid or unsupported model profile file.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Die Modellprofildatei ist ungültig oder wird nicht unterstützt." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Le fichier de profils de modèles est invalide ou non pris en charge." } },
+        "es": { "stringUnit": { "state": "translated", "value": "El archivo de perfiles de modelos no es válido o no es compatible." } }
+      }
+    },
+    "Incorrect password or damaged profile file.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Das Passwort ist falsch oder die Profildatei ist beschädigt." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Le mot de passe est incorrect ou le fichier de profils est endommagé." } },
+        "es": { "stringUnit": { "state": "translated", "value": "La contraseña es incorrecta o el archivo de perfiles está dañado." } }
+      }
+    },
+    "Could not encrypt model profiles.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Die Modellprofile konnten nicht verschlüsselt werden." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Impossible de chiffrer les profils de modèles." } },
+        "es": { "stringUnit": { "state": "translated", "value": "No se han podido cifrar los perfiles de modelos." } }
+      }
+    },
+    "The import would exceed the model profile limit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Der Import würde das Limit für Modellprofile überschreiten." } },
+        "fr": { "stringUnit": { "state": "translated", "value": "L’importation dépasserait la limite de profils de modèles." } },
+        "es": { "stringUnit": { "state": "translated", "value": "La importación superaría el límite de perfiles de modelos." } }
+      }
+    },
+    "Add": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Hinzufügen" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Ajouter" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Añadir" } }
       }
     },
     "Model profiles": {
