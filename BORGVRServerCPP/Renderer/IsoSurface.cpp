@@ -31,6 +31,7 @@ struct Surface {
   const Grid size;
   const Point spacing;
   const double threshold;
+  const double positionScale;
   std::ostream& out;
   uint64_t vertices=0,faces=0;
 
@@ -104,7 +105,7 @@ struct Surface {
       index[j]=unsigned(++vertices-start);
       auto& a=raw[j].position;
       auto n=unit(raw[j].normal,fallback);
-      out<<"v "<<float(a[0])<<' '<<float(a[1])<<' '<<float(a[2])<<'\n'
+      out<<"v "<<float(a[0]*positionScale)<<' '<<float(a[1]*positionScale)<<' '<<float(a[2]*positionScale)<<'\n'
          <<"vn "<<float(n[0])<<' '<<float(n[1])<<' '<<float(n[2])<<'\n';
     }
     for (unsigned k=0;k<valid;++k) {
@@ -134,9 +135,10 @@ struct Surface {
 };
 } // namespace
 
-void exportIsoSurface(std::filesystem::path path,const Volume& v,const Edits& e,float iso,std::ostream& log) {
+void exportIsoSurface(std::filesystem::path path,const Volume& v,const Edits& e,float iso,std::ostream& log,bool normalize) {
   namespace fs=std::filesystem;
   if (v.color) throw std::runtime_error("isosurface requires independent scalar channels");
+  if (!(iso>=0 && iso<=1)) throw std::runtime_error("isosurface threshold outside 0..1");
   if (path.extension()!=".obj" && path.extension()!=".OBJ") path+=".obj";
   if (fs::exists(path)) throw std::runtime_error("OBJ already exists");
   if (path.has_parent_path()) fs::create_directories(path.parent_path());
@@ -148,8 +150,16 @@ void exportIsoSurface(std::filesystem::path path,const Volume& v,const Edits& e,
     out.imbue(std::locale::classic());
     out.exceptions(std::ios::badbit|std::ios::failbit);
     out.open(temp,std::ios::binary);
-    out<<"# BorgVR MC33, centered coordinates in meters\n"<<std::setprecision(9);
-    Surface surface{v,BrickReader(v,mask.get()),layout.bounds.hi,layout.spacing,iso*v.fullRange(),out};
+    double longest=0;
+    for (int i=0;i<3;++i) longest=std::max(longest,layout.spacing[i]*layout.bounds.hi[i]);
+    if (!(longest>0) || !std::isfinite(longest)) throw std::runtime_error("invalid volume extent");
+    const double threshold=iso*v.fullRange();
+    out<<"# BorgVR Marching Cubes isosurface\n# Raw isovalue: "<<std::setprecision(17)<<threshold
+       <<"\n# Coordinates are centered on the source volume.\n"
+       <<(normalize ? "# The longest source-volume axis is normalized to [-1, 1]; coordinates are unitless.\n"
+                     : "# Coordinates are expressed in meters.\n")
+       <<"o BorgVR_Isosurface\n"<<std::setprecision(9);
+    Surface surface{v,BrickReader(v,mask.get()),layout.bounds.hi,layout.spacing,threshold,normalize?2/longest:1,out};
     surface.extract();
     if (!surface.faces) throw std::runtime_error("no isosurface at requested threshold");
     out.close();

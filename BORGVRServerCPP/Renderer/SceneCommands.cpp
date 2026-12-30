@@ -121,6 +121,7 @@ void SceneSession::registerCommands(GSCInterpreter& gsc,View& v,std::ostream& lo
   toggle("hideobjects",v.hideMarkers);
   toggle("hidemeasurements",v.hideMeasurements);
   toggle("showmeasurementlabels",v.measurementLabels);
+  toggle("setnormalizeisosurfaceexport",v.normalizeIsoSurfaceExport);
   toggle("showbricks",v.bricks);
   toggle("showresidentbricks",v.resident);
   toggle("showemptybricks",v.empty);
@@ -165,10 +166,13 @@ void SceneSession::registerCommands(GSCInterpreter& gsc,View& v,std::ostream& lo
     });
   gsc.command("clip",[&v](const Args& a){
     require(a.size()==6,"expected clip xmin xmax ymin ymax zmin zmax");
+    Vec3 low{},high{};
     for (unsigned k=0;k<3;++k) {
-      v.low[k]=unit(a,2*k);v.high[k]=unit(a,2*k+1);
-      require(v.low[k]<=v.high[k],"inverted clipping interval");
+      low[k]=unit(a,2*k);high[k]=unit(a,2*k+1);
+      require(low[k]<=high[k],"inverted clipping interval");
     }
+    v.low=low;
+    v.high=high;
   });
   gsc.command("resetclip",[&v](const Args& a){require(a.empty());v.low={};v.high={1,1,1};});
   gsc.command("rendermode",[&v](const Args& a){

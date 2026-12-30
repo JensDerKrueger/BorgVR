@@ -260,24 +260,6 @@ struct Canvas {
     return {view.width*0.5+size()*(a[0]*view.projectedScale()+view.translation[0]/view.visibleHeight())/w,
             view.height*0.5-size()*(a[1]*view.projectedScale()+view.translation[1]/view.visibleHeight())/w,a[2]};
   }
-  template<class Draw> void line(Point a,Point b,double ra,double rb,Draw draw) const {
-    if (a[2]<-1e18 || b[2]<-1e18) return;
-    auto d=b-a;
-    const double r=std::max(ra,rb), len2=d[0]*d[0]+d[1]*d[1];
-    auto start=[&](int i,int n){return int(std::clamp(std::min(a[i],b[i])-r,0.,double(n)));};
-    auto end=[&](int i,int n){return int(std::clamp(std::max(a[i],b[i])+r+1,0.,double(n)));};
-    int xmax=end(0,view.width),ymax=end(1,view.height);
-    for (int y=start(1,view.height);y<ymax;++y) for (int x=start(0,view.width);x<xmax;++x) {
-      double u=x+0.5-a[0],v=y+0.5-a[1];
-      double t=len2>0 ? std::clamp((u*d[0]+v*d[1])/len2,0.,1.) : 0.;
-      u-=d[0]*t; v-=d[1]*t;
-      double radius=ra+t*(rb-ra),z2=radius*radius-u*u-v*v;
-      if (z2<0) continue;
-      // Perspective-correct interpolation of view depth and local coordinates.
-      double f=t*w(a[2])/((1-t)*w(b[2])+t*w(a[2]));
-      draw(y*view.width+x,a[2]+f*d[2],std::sqrt(z2),radius,f);
-    }
-  }
 };
 
 Vec4 measurementColor(const Measurement& m) {
@@ -437,31 +419,33 @@ AnnotationGeometry annotationGeometry(const Volume& volume,const View& view) {
   return result;
 }
 
-void drawBox(const Volume& volume,const View& view,uint32_t* layer) {
-  Canvas canvas{volume,view};
-  auto write=[&](uint32_t pixel,float front,Vec4 color) {
-    auto dest=layer+pixel*2;
-    float old;
-    std::memcpy(&old,dest,4);
-    if ((dest[1]>>24) && old>=front) return;
-    std::memcpy(dest,&front,4);
-    dest[1]=pack(color);
-  };
-  if (view.box) for (int i=0;i<8;++i) {
-    Vec3 a{float(i&1),float((i>>1)&1),float(i>>2)};
-    auto corner=volume.renderingBorder();
-    for (int k=0;k<3;++k) if (a[k]) corner[k]=1-corner[k];
-    for (int j=0;j<3;++j) if (!a[j]) {
-      auto b=corner; b[j]=1-b[j];
-      canvas.line(canvas.project(corner),canvas.project(b),0.85,0.85,
-        [&](uint32_t pixel,double depth,double,double,double t) {
-          Vec4 color{a[0],a[1],a[2],1};
-          color[j]=float(t);
-          write(pixel,float(depth),color);
-        });
+MeshAsset boundingBoxGeometry(Vec3 extent) {
+  MeshAsset mesh;
+  // Match Metal's twelve inset bars. XYZ is affine, so the rasterizer
+  // can interpolate the unlit color directly from the eight corners of each bar.
+  const float thickness=std::min(.0015f,.25f*std::min({extent[0],extent[1],extent[2]}));
+  if (!(thickness>0)) return mesh;
+  for (int axis=0;axis<3;++axis) for (int side=0;side<4;++side) {
+    Vec3 center{},size{thickness,thickness,thickness};
+    size[axis]=extent[axis];
+    for (int i=0;i<2;++i) {
+      int k=(axis+i+1)%3;
+      center[k]=(extent[k]-thickness)*((side&(1<<i))?.5f:-.5f);
     }
+    const auto first=uint32_t(mesh.vertices.size());
+    for (int corner=0;corner<8;++corner) {
+      Vec3 p{},color{};
+      for (int k=0;k<3;++k) {
+        p[k]=center[k]+size[k]*((corner&(1<<k))?.5f:-.5f);
+        color[k]=std::clamp(p[k]/extent[k]+.5f,0.f,1.f);
+      }
+      mesh.vertices.push_back({p,{},{},color});
+    }
+    for (uint32_t i:{0,2,3,0,3,1, 4,5,7,4,7,6, 0,1,5,0,5,4,
+                     2,6,7,2,7,3, 0,4,6,0,6,2, 1,3,7,1,7,5})
+      mesh.indices.push_back(first+i);
   }
-
+  return mesh;
 }
 
 void drawOverlay(const Volume& volume,const View& view,std::vector<uint8_t>& rgba) {

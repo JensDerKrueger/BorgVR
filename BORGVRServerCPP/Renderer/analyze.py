@@ -1,16 +1,19 @@
 """Opt-in, local batch analysis for the BorgVR Vulkan renderer. Standard library only."""
 import argparse
-import base64
 import json
 import os
 from pathlib import Path
 import ssl
-import subprocess
 import tempfile
 import time
 import urllib.parse
 import urllib.request
 import uuid
+
+if __package__:
+    from .session import RendererSession
+else:
+    from session import RendererSession
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -47,42 +50,30 @@ def client(args):
     return ask
 
 
-def analyze(args, source, ask):
-    # Keep scripts, model replies and the server's command shell separate.
-    # The model can supply a value, never a new command.
+def analyze(args, source, ask, session):
     path = source.resolve(strict=True).as_posix()
     if "\n" in path or "\r" in path:
         raise ValueError("invalid input path")
     operand = json.dumps(path.replace("$", "$$"), ensure_ascii=False)
-    with tempfile.TemporaryDirectory() as work:
-        script = Path(work) / "batch.gsc"
-        script.write_text("opendataset " + operand + "\n" + args.script.read_text(encoding="utf-8"),
-                          encoding="utf-8")
-        command = [args.binary.resolve(strict=True), "-d", work, "--gsc-agent", script]
-        records = []
-        with subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
-            try:
-                for line in process.stdout:
-                    prefix, ident, prompt, picture, state = line.split()
-                    if prefix != b"BVR1" or len(records) >= args.max_calls:
-                        raise RuntimeError("unexpected renderer output or request budget exhausted")
-                    dataset = str(uuid.UUID(base64.b64decode(ident).decode())).upper()
-                    if records and dataset != records[0]["dataset"]:
-                        raise RuntimeError("one dataset per analysis required")
-                    question = base64.b64decode(prompt).decode()
-                    view = json.loads(base64.b64decode(state))
-                    start = time.monotonic()
-                    text = ask(question, picture.decode("ascii"))
-                    elapsed = time.monotonic() - start
-                    records.append({"dataset": dataset, "model": args.model, "question": question,
-                                    "description": text, "seconds": elapsed, "visualization": view})
-                    process.stdin.write(b"OK " + base64.b64encode(text.encode()) + b"\n")
-                    process.stdin.flush()
-                if process.wait() or not records:
-                    raise RuntimeError("analysis failed or produced no observations")
-            finally:
-                if process.poll() is None:
-                    process.kill()
+    records = []
+
+    def observe(ident, question, picture, view):
+        if len(records) >= args.max_calls:
+            raise RuntimeError("request budget exhausted")
+        dataset = str(uuid.UUID(ident)).upper()
+        if records and dataset != records[0]["dataset"]:
+            raise RuntimeError("one dataset per analysis required")
+        start = time.monotonic()
+        text = ask(question, picture)
+        elapsed = time.monotonic() - start
+        records.append({"dataset": dataset, "model": args.model, "question": question,
+                        "description": text, "seconds": elapsed, "visualization": view})
+        return text
+
+    session.execute("opendataset " + operand)
+    session.run_file(args.script.resolve(strict=True), on_prompt=observe)
+    if not records:
+        raise RuntimeError("analysis produced no observations")
 
     # Publish only complete runs. Preserve earlier evidence; no images or credentials on disk.
     folder = args.output / records[0]["dataset"]
@@ -109,8 +100,11 @@ def main():
     p.add_argument("datasets", type=Path, nargs="+")
     args = p.parse_args()
     ask = client(args)
-    for source in args.datasets:
-        analyze(args, source, ask)
+    with tempfile.TemporaryDirectory() as work, RendererSession(args.binary, work) as session:
+        for index, source in enumerate(args.datasets):
+            if index:
+                session.reset(keep_device=True)
+            analyze(args, source, ask, session)
 
 
 if __name__ == "__main__":

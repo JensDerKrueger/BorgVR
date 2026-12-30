@@ -12,6 +12,7 @@ namespace server_renderer {
 class GSCInterpreter {
 public:
   using Args = std::vector<std::string>;
+  using Variables = std::unordered_map<std::string, std::string>;
   using Command = std::function<void(const Args&)>;
   using Value = std::function<std::string(const Args&)>;
 
@@ -24,6 +25,7 @@ public:
   std::filesystem::path resolve(const std::string& path) const;
   void value(const std::string& name, Value action);
   void execute(std::istream& source) const;
+  void execute(std::istream& source, Variables& vars) const;
 
 private:
   std::filesystem::path directory_;

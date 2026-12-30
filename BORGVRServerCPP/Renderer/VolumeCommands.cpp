@@ -402,7 +402,7 @@ void SceneSession::registerVolumeCommands(GSCInterpreter& gsc,View& v,std::ostre
       threshold=arg.number();
       arg.finish();
     }
-    exportIsoSurface(fs::u8path(a[0]),metadata,v,threshold,log);
+    exportIsoSurface(fs::u8path(a[0]),metadata,v,threshold,log,v.normalizeIsoSurfaceExport);
   });
   gsc.fileCommand("exportediteddataset",[this,&v,opened,&log](const Args& a) {
     opened(); check(a.size()==1 || a.size()==3);

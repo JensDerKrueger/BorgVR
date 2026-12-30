@@ -1009,6 +1009,10 @@ This renders the bundled head dataset, writes `head-bones.png` and `head-surface
 in the working directory (overwriting existing files), and exits without listening
 for network connections.
 
+For repeated commands, the server console (`gsc <file>`, `gsc -e <command>`)
+and the [Python renderer session](BORGVRServerCPP/Renderer/README.md#persistent-sessions)
+can keep the device, dataset, cached bricks and view between calls.
+
 ### Apple Vision Pro development
 
 Short setup notes for pairing and enabling development on Apple Vision Pro are kept in

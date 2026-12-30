@@ -25,6 +25,13 @@ smoothstep 0 0.3 0.09
 screenshot compare-tf.png true
 rendermode lighting
 screenshot compare-lit.png true
+showboundingbox true
+setrotationquaternion 0 .258819045 0 .965925826
+screenshot compare-box.png true
+setparallelprojection true
+screenshot compare-box-ortho.png true
+showboundingbox false
+setrotationquaternion 0 0 0 1
 setparallelprojection true
 screenshot compare-ortho.png true
 setparallelprojection false

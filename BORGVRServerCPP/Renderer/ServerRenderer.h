@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
+#include <memory>
 #include <string>
 
 namespace server_renderer {
@@ -16,6 +17,23 @@ using DatasetLookup = AssetLookup;
 using Analysis = std::function<std::string(const std::string& dataset, const std::string& prompt,
                                            const std::string& png, const std::string& visualization)>;
 std::string stdioAnalysis(const std::string&, const std::string&, const std::string&, const std::string&);
+
+// Synchronous, one caller at a time. The log stream must outlive the session.
+class RendererSession final {
+public:
+  explicit RendererSession(std::ostream& log, DatasetLookup lookup = {}, AssetLookup meshLookup = {},
+                           Analysis analysis = {});
+  ~RendererSession();
+  void runFile(const std::filesystem::path& path);
+  void execute(const std::string& source);
+  void reset(bool keepDevice = false);
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+void runStdioSession(const DatasetLookup& lookup, const AssetLookup& meshLookup);
 void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetLookup& lookup = {},
             const AssetLookup& meshLookup = {}, const Analysis& analysis = {});
 

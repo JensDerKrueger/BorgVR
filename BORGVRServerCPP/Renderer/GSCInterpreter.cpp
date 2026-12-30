@@ -15,7 +15,7 @@
 namespace server_renderer {
 namespace {
 using Args = GSCInterpreter::Args;
-using Variables = std::unordered_map<std::string, std::string>;
+using Variables = GSCInterpreter::Variables;
 using Integer = std::int64_t;
 
 void require(bool ok, const std::string& message) {
@@ -229,7 +229,19 @@ void GSCInterpreter::value(const std::string& name, ManagedValue action) {
 }
 
 void GSCInterpreter::execute(std::istream& source) const {
+  Variables vars;
+  execute(source, vars);
+}
+
+void GSCInterpreter::execute(std::istream& source, Variables& vars) const {
   size_t line = 0;
+  std::vector<Loop> loops;
+  auto restoreCounter = [&] {
+    auto& loop = loops.back();
+    if (loop.saved) vars[loop.counter] = std::move(*loop.saved);
+    else if (!loop.counter.empty()) vars.erase(loop.counter);
+    loops.pop_back();
+  };
   try {
     std::vector<Instruction> program;
     std::vector<size_t> blocks;
@@ -274,8 +286,6 @@ void GSCInterpreter::execute(std::istream& source) const {
       throw std::runtime_error("unclosed " + program[blocks.back()].name);
     }
 
-    Variables vars;
-    std::vector<Loop> loops;
     References references=[&](const std::string& handle) {
       for (const auto& var:vars) if (var.second==handle) return true;
       for (const auto& loop:loops) if (loop.saved==handle) return true;
@@ -313,9 +323,7 @@ void GSCInterpreter::execute(std::istream& source) const {
           pc = loop.first;
         } else {
           pc = loop.end;
-          if (loop.saved) vars[loop.counter] = *loop.saved;
-          else if (!loop.counter.empty()) vars.erase(loop.counter);
-          loops.pop_back();
+          restoreCounter();
         }
         continue;
       }
@@ -338,6 +346,7 @@ void GSCInterpreter::execute(std::istream& source) const {
       }
     }
   } catch (const std::exception& error) {
+    while (!loops.empty()) restoreCounter();
     throw std::runtime_error("line " + std::to_string(line) + ": " + error.what());
   }
 }

@@ -141,25 +141,39 @@ std::string stdioAnalysis(const std::string& dataset,const std::string& prompt,
   return answer;
 }
 
-void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetLookup& lookup,
-            const AssetLookup& meshLookup, const Analysis& analysis) {
-  try {
-    std::ifstream file(path);
-    if (!file) throw std::runtime_error("cannot open script");
+struct RendererSession::Impl {
+  std::ostream& log;
+  DatasetLookup lookup;
+  AssetLookup meshLookup;
+  Analysis analysis;
+  std::optional<uint32_t> selected;
+  std::unique_ptr<VulkanContext> context;
+  View view;
+  SceneSession scene;
+  bool opened = false;
+  std::optional<View> pickFrame;
+  std::vector<Vec3> pickPositions;
+  uint32_t cacheMiB = 256;
+  struct Capture { Preview image; std::string reference; double change=0; };
+  std::unordered_map<std::string,Capture> frames;
+  unsigned serial=0;
+  std::filesystem::path scriptDirectory;
+  GSCInterpreter::Variables variables;
+  GSCInterpreter gsc;
 
-    std::optional<uint32_t> selected;
-    std::unique_ptr<VulkanContext> context;
-    auto gpu = [&]() -> VulkanContext& {
-      if (!context) context = std::make_unique<VulkanContext>(selected);
-      return *context;
-    };
-    GSCInterpreter gsc;
+  VulkanContext& gpu() {
+    if (!context) context = std::make_unique<VulkanContext>(selected);
+    return *context;
+  }
+
+  Impl(std::ostream& output, DatasetLookup datasets, AssetLookup meshes, Analysis adapter)
+    : log(output), lookup(std::move(datasets)), meshLookup(std::move(meshes)), analysis(std::move(adapter)) {
     using Args = GSCInterpreter::Args;
-    gsc.command("log", [&](const Args& args) {
+    gsc.command("log", [this](const Args& args) {
       if (args.size() != 1) throw std::runtime_error("expected log <text>");
       log << args.front() << '\n';
     });
-    gsc.command("vkdevice", [&](const Args& args) {
+    gsc.command("vkdevice", [this](const Args& args) {
       if (context) throw std::runtime_error("select vkdevice before first Vulkan operation");
       if (args.size() != 1) throw std::runtime_error("expected vkdevice <index>");
       const auto& text = args.front();
@@ -169,12 +183,12 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       if (parsed.ec != std::errc{} || parsed.ptr != end) throw std::runtime_error("invalid Vulkan device index");
       selected = index;
     });
-    gsc.command("vkinfo", [&](const Args& args) {
+    gsc.command("vkinfo", [this](const Args& args) {
       if (!args.empty()) throw std::runtime_error("vkinfo takes no arguments");
       const auto& c = gpu();
       log << "Vulkan " << c.version() << " | device " << c.deviceIndex() << " | " << c.deviceName() << '\n';
     });
-    gsc.value("vkinfo", [&](const Args& args) -> std::string {
+    gsc.value("vkinfo", [this](const Args& args) -> std::string {
       if (args.size() == 1) {
         if (args[0] == "device") return gpu().deviceName();
         if (args[0] == "index") return std::to_string(gpu().deviceIndex());
@@ -182,137 +196,137 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       }
       throw std::runtime_error("expected vkinfo device|index|version");
     });
-    gsc.command("vktest", [&](const Args& args) {
+    gsc.command("vktest", [this](const Args& args) {
       if (!args.empty()) throw std::runtime_error("vktest takes no arguments");
       gpu().testOffscreen();
       log << "Vulkan 16x16 RGBA readback and 16 atomic slots OK\n";
     });
-    View view;
     SceneSession::resetRendering(view);
-    SceneSession scene;
     scene.registerCommands(gsc,view,log);
-    bool opened = false;
-    gsc.value("getstate",[&](const Args& args){
+    gsc.value("getstate",[this](const Args& args){
       if (args.size()!=1) throw std::runtime_error("expected getstate <field>");
       if (!opened && args.front()!="rendererReady" && args.front().rfind("renderingOptions.",0)!=0 &&
           args.front().rfind("background.",0)!=0)
         throw std::runtime_error("open a dataset before reading "+args.front());
       return stateValue(view,scene.metadata,args.front());
     });
-    gsc.command("setdir",[&](const Args& args){
+    gsc.command("setdir",[this](const Args& args){
       if (args.size()!=1) throw std::runtime_error("expected setdir <directory>");
       gsc.setDirectory(args.front());
     });
-    std::optional<View> pickFrame;
-    std::vector<Vec3> pickPositions;
-    uint32_t cacheMiB = 256;
-    gsc.command("brickcache", [&](const Args& args) {
-      if (opened || args.size() != 1) throw std::runtime_error("expected brickcache <MiB> before opendataset");
+    gsc.command("brickcache", [this](const Args& args) {
+      if (args.size() != 1) throw std::runtime_error("expected brickcache <MiB>");
       cacheMiB = dimension(args[0]);
     });
-    gsc.command("bricklod", [&](const Args& args) {
+    gsc.command("bricklod", [this](const Args& args) {
       if (args.size() != 1) throw std::runtime_error("expected bricklod auto|<level>");
       if (args[0] == "auto") view.lod.reset();
       else view.lod = args[0] == "0" ? 0u : dimension(args[0]);
     });
-    gsc.command("opendataset", [&](const Args& args) {
+    gsc.command("opendataset", [this](const Args& args) {
       if (args.size() != 1) throw std::runtime_error("expected opendataset <path or UUID>");
       auto dataset = lookup ? lookup(args.front()) : std::filesystem::path{};
       if (dataset.empty()) dataset = gsc.resolve(args.front());
       auto volume=loadVolume(dataset,log);
-      pickFrame.reset();
-      pickPositions.clear();
-      scene=SceneSession{};
-      scene.meshLookup=[&,dir=dataset.parent_path()](const std::string& id) {
+      SceneSession next;
+      next.meshLookup=[this,dir=dataset.parent_path(),scriptDir=scriptDirectory](const std::string& id) {
         if (meshLookup) {
           auto asset=meshLookup(id);
           if (!asset.empty()) return asset;
         }
-        for (auto& root:{dir,path.parent_path()}) {
+        for (auto& root:{dir,scriptDir}) {
           auto candidate=root/(id+".mesh");
           if (std::filesystem::is_regular_file(candidate)) return candidate;
         }
         throw std::runtime_error("mesh not in catalog: "+id);
       };
-      scene.metadata.datasetID=volume.datasetID;
-      scene.metadata.extent=volume.extent;
-      scene.metadata.normalizedMaximum=volume.normalizedMaximum;
-      scene.metadata.longestMeters=volume.longestMeters;
-      scene.metadata.channels=volume.channels;
-      scene.metadata.color=volume.color;
-      scene.metadata.bytesPerVoxel=volume.bytesPerVoxel;
-      scene.metadata.levels=volume.levels;
-      scene.metadata.side=volume.side;
-      scene.metadata.border=volume.border;
-      scene.metadata.fileInfo=volume.fileInfo;
-      scene.metadata.readBrick=volume.readBrick;
-      scene.metadata.maximaByChannel=volume.maximaByChannel;
+      next.metadata.datasetID=volume.datasetID;
+      next.metadata.extent=volume.extent;
+      next.metadata.normalizedMaximum=volume.normalizedMaximum;
+      next.metadata.longestMeters=volume.longestMeters;
+      next.metadata.channels=volume.channels;
+      next.metadata.color=volume.color;
+      next.metadata.bytesPerVoxel=volume.bytesPerVoxel;
+      next.metadata.levels=volume.levels;
+      next.metadata.side=volume.side;
+      next.metadata.border=volume.border;
+      next.metadata.fileInfo=volume.fileInfo;
+      next.metadata.readBrick=volume.readBrick;
+      next.metadata.maximaByChannel=volume.maximaByChannel;
+      gpu().open(std::move(volume), cacheMiB);
+      scene=std::move(next);
+      pickFrame.reset();
+      pickPositions.clear();
       static_cast<Edits&>(view)={};
       view.measurements.clear();
       view.markers.clear();
       view.meshes.clear();
       SceneSession::resetRendering(view);
-      gpu().open(std::move(volume), cacheMiB);
       opened = true;
     });
     // Nothing is queued between GSC commands. Only captures drive paging.
     for (auto cmd:{"waitloaded","waitidle","waitframes"}) {
-      gsc.command(cmd,[&,cmd](const Args& args) {
+      gsc.command(cmd,[this,cmd](const Args& args) {
         if (!opened || args.size()>1 || (std::string(cmd)=="waitframes" && args.empty()))
           throw std::runtime_error(std::string("invalid ")+cmd+" or no open dataset");
         if (!args.empty() && args[0]!="0") dimension(args[0],INT32_MAX);
       });
     }
-    auto setIso = [&](const Args& args) {
+    auto setIso = [this](const Args& args) {
       if (args.size() != 1) throw std::runtime_error("expected isovalueNormalized <0..1>");
-      view.iso = number(args[0]);
-      if (view.iso < 0 || view.iso > 1) throw std::runtime_error("isovalue outside 0..1");
+      const auto iso = number(args[0]);
+      if (iso < 0 || iso > 1) throw std::runtime_error("isovalue outside 0..1");
+      view.iso = iso;
     };
     gsc.command("isovalueNormalized", setIso);
     gsc.command("isovaluenormalized", setIso);
-    gsc.command("isovalue", [&](const Args& args){
+    gsc.command("isovalue", [this](const Args& args){
       if (!opened || args.size()!=1) throw std::runtime_error("expected isovalue <raw fraction> after opendataset");
       view.iso=std::clamp(number(args[0])/scene.metadata.normalizedMaximum,0.f,1.f);
     });
-    gsc.command("setrotationquaternion", [&](const Args& args) {
+    gsc.command("setrotationquaternion", [this](const Args& args) {
       if (args.size() != 4) throw std::runtime_error("expected setrotationquaternion x y z w");
+      auto rotation = view.rotation;
       double norm = 0;
       for (size_t i = 0; i < 4; ++i) {
-        view.rotation[i] = number(args[i]);
-        norm += double(view.rotation[i])*view.rotation[i];
+        rotation[i] = number(args[i]);
+        norm += double(rotation[i])*rotation[i];
       }
       if (!norm) throw std::runtime_error("zero quaternion");
-      for (auto& item : view.rotation) item = float(item/std::sqrt(norm));
+      for (auto& item : rotation) item = float(item/std::sqrt(norm));
+      view.rotation = rotation;
     });
-    gsc.command("resetrotation", [&](const Args& args) {
+    gsc.command("resetrotation", [this](const Args& args) {
       if (!args.empty()) throw std::runtime_error("resetrotation takes no arguments");
       view.rotation = {0, 0, 0, 1};
     });
-    auto scale = [&](const Args& args) {
+    auto scale = [this](const Args& args) {
       if (args.size() != 1) throw std::runtime_error("expected setscale <positive factor>");
-      view.zoom = number(args.front());
-      if (view.zoom <= 0) throw std::runtime_error("scale must be positive");
+      const auto zoom = number(args.front());
+      if (zoom <= 0) throw std::runtime_error("scale must be positive");
+      view.zoom = zoom;
     };
     gsc.command("setscale",scale);
     gsc.command("zoom",scale);
-    auto setSize = [&](const Args& args) {
-      view.width = dimension(args[0],8192);
+    auto setSize = [this](const Args& args) {
+      const auto width = dimension(args[0],8192);
       view.height = dimension(args[1],8192);
+      view.width = width;
     };
-    gsc.command("rendersize", [&](const Args& args) {
+    gsc.command("rendersize", [setSize](const Args& args) {
       if (args.size() != 2) throw std::runtime_error("expected rendersize <width> <height>");
       setSize(args);
     });
-    gsc.command("resize", [&](const Args& args) {
+    gsc.command("resize", [setSize](const Args& args) {
       if (args.size()!=2 && (args.size()!=4 || args[2]!="pixels" || args[3]!="content"))
         throw std::runtime_error("headless resize requires <width> <height> pixels content");
       setSize(args);
     });
-    auto pointAt=[&](const Args& args,bool nearby) {
+    auto pointAt=[this](const Args& args,bool nearby) {
       if (!opened || args.size()<2) throw std::runtime_error("expected normalized x y after opendataset");
       auto x=number(args[0]),y=number(args[1]);
       // Picking is volume-only: adding annotations does not invalidate depth.
-      auto sameDepth=[&](const View& b) {
+      auto sameDepth=[this](const View& b) {
         return static_cast<const Edits&>(view)==b && view.width==b.width && view.height==b.height &&
           view.lod==b.lod && view.mode==b.mode && view.iso==b.iso && view.zoom==b.zoom &&
           view.rotation==b.rotation && view.translation==b.translation && view.fov==b.fov &&
@@ -333,7 +347,7 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       return pick(view,scene.metadata.extent,pickPositions,x,y,nearby);
     };
     for (bool screen:{true,false}) gsc.value(screen?"pipette":"samplehistogram",
-      [&,screen](const Args& args)->std::string {
+      [this,screen,pointAt](const Args& args)->std::string {
         const size_t count=screen?3:4;
         if (!opened || (args.size()!=count && args.size()!=count+1))
           throw std::runtime_error("expected channel x y [z for samplehistogram] [value|gradient]");
@@ -356,7 +370,7 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
         else throw std::runtime_error("expected value or gradient");
         return result.str();
       });
-    gsc.value("pick",[&](const Args& args)->std::string {
+    gsc.value("pick",[pointAt](const Args& args)->std::string {
       if (args.size()!=2 && args.size()!=3) throw std::runtime_error("expected pick x y [x|y|z]");
       auto point=pointAt(args,false);
       if (!point) return "none";
@@ -370,31 +384,28 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       } else result << '[' << (*point)[0] << ',' << (*point)[1] << ',' << (*point)[2] << ']';
       return result.str();
     });
-    gsc.command("zoom_to_fit",[&](const Args& args) {
+    gsc.command("zoom_to_fit",[this](const Args& args) {
       if (!opened || !args.empty()) throw std::runtime_error("expected zoom_to_fit after opendataset");
       zoomToFit(view,scene.metadata.extent);
     });
-    gsc.command("focus_at",[&](const Args& args) {
+    gsc.command("focus_at",[this,pointAt](const Args& args) {
       if (args.size()!=2 && args.size()!=3) throw std::runtime_error("expected focus_at x y [zoom]");
       auto point=pointAt(args,true);
       if (!point) throw std::runtime_error("no usable depth near selected pixel");
       focusAt(view,scene.metadata.extent,*point,args.size()==3?number(args[2]):2);
     });
-    gsc.command("rotate_around_point",[&](const Args& args) {
+    gsc.command("rotate_around_point",[this,pointAt](const Args& args) {
       if (args.size()!=3) throw std::runtime_error("expected rotate_around_point x y degrees");
       auto point=pointAt(args,false);
       if (!point) throw std::runtime_error("no visible volume at selected pixel");
       rotateAroundPoint(view,scene.metadata.extent,*point,number(args[2]));
     });
-    struct Capture { Preview image; std::string reference; double change=0; };
-    std::unordered_map<std::string,Capture> frames;
-    unsigned serial=0;
-    auto find=[&](const std::string& id) -> const Capture& {
+    auto find=[this](const std::string& id) -> const Capture& {
       auto it=frames.find(id);
       if (it==frames.end()) throw std::runtime_error("unknown capture: "+id);
       return it->second;
     };
-    gsc.value("capture",[&](const Args& args,const GSCInterpreter::References& references) {
+    gsc.value("capture",[this,find](const Args& args,const GSCInterpreter::References& references) {
       if (!opened || args.empty() || args.size()>3)
         throw std::runtime_error("expected capture <width> [alpha] [reference] after opendataset");
       size_t next=1;
@@ -414,7 +425,7 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       frames.emplace(id,std::move(frame));
       return id;
     });
-    gsc.value("difference",[&](const Args& args) {
+    gsc.value("difference",[this,find](const Args& args) {
       if (args.size()!=2) throw std::runtime_error("expected difference <before> <after>");
       const auto& a=find(args[0]);
       const auto& b=find(args[1]);
@@ -432,7 +443,7 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       }
       return bytes;
     };
-    auto prompt=[&](const Args& args) {
+    auto prompt=[this,straight](const Args& args) {
       if (!analysis) throw std::runtime_error("prompt requires an explicit analysis adapter");
       if (!opened || args.empty()) throw std::runtime_error("expected prompt <question> after opendataset");
       std::string question;
@@ -446,8 +457,8 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       return analysis(scene.metadata.datasetID,question,png.str(),document::saveState(view,scene.metadata));
     };
     gsc.value("prompt",prompt);
-    gsc.command("prompt",[&](const Args& args){log<<prompt(args)<<'\n';});
-    gsc.command("savecapture",[&](const Args& args) {
+    gsc.command("prompt",[this,prompt](const Args& args){log<<prompt(args)<<'\n';});
+    gsc.command("savecapture",[this,straight,find](const Args& args) {
       if (args.size()!=2) throw std::runtime_error("expected savecapture <frame> <file.png>");
       View size;
       auto bytes=straight(find(args[0]).image,size);
@@ -455,14 +466,14 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       if (!path.has_extension()) path+=".png";
       savePNG(path,size,bytes);
     });
-    gsc.command("progress",[&](const Args& args) {
+    gsc.command("progress",[this](const Args& args) {
       if (args.size()!=2) throw std::runtime_error("expected progress <current> <total>");
       auto current=number(args[0]), total=number(args[1]);
       if (current<0 || total<=0 || current>total || current!=std::floor(current) || total!=std::floor(total))
         throw std::runtime_error("invalid progress");
       log << current << " / " << total << std::endl;
     });
-    auto screenshot=[&](const Args& args,bool extended) {
+    auto screenshot=[this](const Args& args,bool extended) {
       if (!opened) throw std::runtime_error("screenshot requires an open dataset");
       if (args.empty() || args.size() > 3) throw std::runtime_error("expected screenshot <file.png> [alpha] [width]");
       auto frame = view;
@@ -499,12 +510,94 @@ void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetL
       else savePNG(output,frame,rgba);
       log << "Saved " << args.front() << " (" << frame.width << 'x' << frame.height << ")\n";
     };
-    gsc.command("screenshot",[&](const Args& args){screenshot(args,false);});
-    gsc.command("extendedscreenshot",[&](const Args& args){screenshot(args,true);});
-    gsc.execute(file);
+    gsc.command("screenshot",[screenshot](const Args& args){screenshot(args,false);});
+    gsc.command("extendedscreenshot",[screenshot](const Args& args){screenshot(args,true);});
+  }
+
+  void run(std::istream& source, const std::filesystem::path& directory) {
+    scriptDirectory = directory;
+    gsc.execute(source, variables);
     log.flush();
+  }
+};
+
+RendererSession::RendererSession(std::ostream& log, DatasetLookup lookup, AssetLookup meshes, Analysis analysis)
+  : impl_(std::make_unique<Impl>(log, std::move(lookup), std::move(meshes), std::move(analysis))) {}
+
+RendererSession::~RendererSession() = default;
+
+void RendererSession::reset(bool keepDevice) {
+  auto next = std::make_unique<Impl>(impl_->log, impl_->lookup, impl_->meshLookup, impl_->analysis);
+  if (keepDevice) {
+    if (impl_->context) impl_->context->closeVolume();
+    next->selected = impl_->selected;
+    next->context = std::move(impl_->context);
+  }
+  impl_ = std::move(next);
+}
+
+void RendererSession::execute(const std::string& source) {
+  std::istringstream input(source);
+  impl_->run(input, {});
+}
+
+void RendererSession::runFile(const std::filesystem::path& path) {
+  try {
+    std::ifstream file(path);
+    if (!file) throw std::runtime_error("cannot open script");
+    impl_->run(file, path.parent_path());
   } catch (const std::exception& error) {
     throw std::runtime_error(path.u8string() + ": " + error.what());
+  }
+}
+
+void runGSC(const std::filesystem::path& path, std::ostream& log, const DatasetLookup& lookup,
+            const AssetLookup& meshLookup, const Analysis& analysis) {
+  RendererSession(log, lookup, meshLookup, analysis).runFile(path);
+}
+
+namespace {
+// Script output must never be interpreted as a message from the adapter.
+class SessionLog final : public std::streambuf {
+  char buffer[8192];
+public:
+  SessionLog() { setp(buffer, buffer + sizeof buffer); }
+  int sync() override {
+    if (pptr() != pbase()) {
+      std::cout << "LOG " << document::base64(std::string(pbase(), pptr())) << '\n';
+      setp(buffer, buffer + sizeof buffer);
+    }
+    return std::cout ? 0 : -1;
+  }
+  int_type overflow(int_type ch) override {
+    if (sync() != 0) return traits_type::eof();
+    if (!traits_type::eq_int_type(ch, traits_type::eof())) {
+      *pptr() = traits_type::to_char_type(ch);
+      pbump(1);
+    }
+    return traits_type::not_eof(ch);
+  }
+};
+} // namespace
+
+void runStdioSession(const DatasetLookup& lookup, const AssetLookup& meshLookup) {
+  SessionLog buffer;
+  std::ostream log(&buffer);
+  RendererSession session(log, lookup, meshLookup, stdioAnalysis);
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    try {
+      if (line == "RESET") session.reset();
+      else if (line == "CLEAR") session.reset(true);
+      else if (line.compare(0, 4, "RUN ") == 0) session.execute(document::decode64(line.substr(4)));
+      else if (line.compare(0, 5, "FILE ") == 0)
+        session.runFile(std::filesystem::u8path(document::decode64(line.substr(5))));
+      else throw std::runtime_error("expected RUN, FILE, CLEAR or RESET");
+      std::cout << "DONE" << std::endl;
+    } catch (const std::exception& e) {
+      log.flush();
+      std::cout << "ERROR " << document::base64(e.what()) << std::endl;
+    }
   }
 }
 

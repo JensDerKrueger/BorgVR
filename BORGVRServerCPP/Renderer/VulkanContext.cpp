@@ -21,6 +21,7 @@ VulkanContext::VulkanContext(std::optional<uint32_t>) {
 }
 VulkanContext::~VulkanContext() = default;
 void VulkanContext::open(Volume, uint32_t) { throw std::runtime_error("Vulkan unavailable"); }
+void VulkanContext::closeVolume() {}
 std::vector<uint8_t> VulkanContext::render(const View&, std::vector<Vec3>*) { throw std::runtime_error("Vulkan unavailable"); }
 Preview VulkanContext::capture(const View&,uint32_t,bool,const Preview*,double*) {
   throw std::runtime_error("Vulkan unavailable");
@@ -715,7 +716,7 @@ struct RayParameters {
   Vec3 high;
   uint32_t settings;
   float tx, ty, perspective;
-  uint32_t channels, accumulator, objects;
+  uint32_t channels, accumulator, brickMask;
   uint32_t transferOffset;
   uint32_t flags;
 };
@@ -769,14 +770,15 @@ struct VulkanContext::Native::Frame {
   uint32_t partialSlots=0, maskOffset=0, cursors=0;
   uint32_t lookupBegin=0, lookupEnd=0;
   bool lookupDirty=true;
-  uint32_t settings = 0, accumulator = 0, objects = 0;
+  uint32_t settings = 0, accumulator = 0;
   uint32_t mode = 0;
   VkImage image{};
   VkImageView view{};
   VkDeviceMemory imageMemory{};
   VkShaderModule shader{};
   VkPipelineLayout layout{};
-  VkPipeline pipeline{}, brushPipeline{}, uploadPipeline{}, lz4Pipeline{}, classification{}, pipelines[6*4*2]{};
+  static constexpr uint32_t diagnosticMode=6;
+  VkPipeline pipeline{}, brushPipeline{}, uploadPipeline{}, lz4Pipeline{}, classification{}, pipelines[6*4*2+1]{};
   VkDescriptorSetLayout bindings{};
   VkDescriptorPool pool{};
   VkDescriptorSet descriptors{};
@@ -804,7 +806,7 @@ struct VulkanContext::Native::Frame {
     // coherent linear buffer; no partial storage-image updates across passes.
     if (camera) {
       width=camera->width; height=camera->height;
-      objects=accumulator=0;
+      accumulator=0;
       const size_t bytes=size_t(width)*height*(picking?16:4);
       VkPhysicalDeviceProperties props{};
       vkGetPhysicalDeviceProperties(vk.gpu, &props);
@@ -850,7 +852,7 @@ struct VulkanContext::Native::Frame {
     const bool transfer = mode!=2 && mode!=5, twoD = mode==3 || mode==4;
     const auto& maps = twoD ? camera->tf2d : camera->tf;
     std::vector<uint32_t> fallback;
-    // Page table | feedback | settings & levels | masks | noise & LUTs | box | cursors | ray state | meshes.
+    // Page table | feedback | settings & levels | masks | noise & LUTs | cursors | ray state | meshes.
     // Mask addresses stay fixed across resizes and TF changes. Only feedback crosses back per pass.
     const bool skip=camera->subbrickSkipping && atlas.maskStride;
     partialSlots = brickCount + (brickCount+31)/32;
@@ -874,20 +876,15 @@ struct VulkanContext::Native::Frame {
     if (lookupEnd!=end) lookupDirty=true;
     lookupEnd=end;
     const auto pixels=width*height;
-    objects=0;
-    if (camera->box) {
-      objects=end;
-      end+=2*pixels;
-    }
     cursors=end;
     end+=pixels;
-    if (mode!=2) { accumulator=end; end+=(picking?6:4)*pixels; }
+    if (mode!=2 && !camera->bricks) { accumulator=end; end+=(picking?6:4)*pixels; }
     meshOffset=0;
     bool annotations=(!camera->hideMarkers && !camera->markers.empty()) ||
                      (!camera->hideMeasurements && !camera->measurements.empty());
     bool meshes=!camera->hideMarkers && std::any_of(camera->meshes.begin(),camera->meshes.end(),
                                                    [](const MeshInstance& m){return m.visible;});
-    if (annotations || meshes) {
+    if (camera->box || annotations || meshes) {
       meshOffset=(end+1u)&~1u;
       end=meshOffset+3*pixels; // RGBA16F followed by D32
       if (!meshPass) meshPass=std::make_unique<MeshPass>(vk);
@@ -978,10 +975,6 @@ struct VulkanContext::Native::Frame {
         range.high=high>=1 ? UINT32_MAX : uint32_t(std::ceil(high*unit));
       }
     }
-    if (objects) {
-      std::fill_n(table+objects,2*pixels,0u);
-      drawBox(src,*camera,table+objects);
-    }
     atlas.prepareMasks(skip,bufferChanged);
     for (uint32_t i = 0; i < brickCount; ++i) {
       bool keep=atlas.iso;
@@ -1001,6 +994,31 @@ struct VulkanContext::Native::Frame {
         ++stats.empty;
       } else {
         atlas.setPage(table,i,atlas.resident[i]);
+      }
+    }
+    if (camera->bricks) markEmptySubtrees(atlas,table);
+  }
+
+  // Only the diagnostic table distinguishes an empty parent from one whose
+  // entire subtree is empty. Never put this sentinel in the residency cache.
+  static void markEmptySubtrees(Texture& atlas,uint32_t* table) {
+    const auto& src=atlas.source;
+    const uint32_t inner=src.side-2*src.border;
+    auto count=[inner](uint32_t n){return (n-1)/inner+1;};
+    for (size_t l=1;l<src.levels.size();++l) {
+      const auto& level=src.levels[l];
+      const auto& child=src.levels[l-1];
+      const auto nx=count(child.width),ny=count(child.height),nz=count(child.depth);
+      const auto w=count(level.width),h=count(level.height);
+      for (uint32_t i=0;i<level.count;++i) {
+        if (table[level.first+i]!=1) continue;
+        const auto x=2*(i%w),y=2*(i/w%h),z=2*(i/w/h);
+        bool empty=true;
+        for (uint32_t dz=z;dz<std::min(z+2,nz);++dz)
+          for (uint32_t dy=y;dy<std::min(y+2,ny);++dy)
+            for (uint32_t dx=x;dx<std::min(x+2,nx);++dx)
+              empty &= table[child.first+dx+nx*(dy+ny*dz)]==(l==1?1u:UINT32_MAX);
+        if (empty) atlas.setPage(table,level.first+i,UINT32_MAX);
       }
     }
   }
@@ -1099,7 +1117,8 @@ struct VulkanContext::Native::Frame {
     if (!shader) createShader();
     const uint32_t channels=camera?vk.volume->source.channels:1;
     const uint32_t adaptive=camera && mode!=2 && camera->adaptive;
-    auto& cached=pipelines[(mode*4+channels-1)*2+adaptive];
+    const bool diagnostic=camera && camera->bricks;
+    auto& cached=pipelines[diagnostic?diagnosticMode*8:(mode*4+channels-1)*2+adaptive];
     if (cached) { pipeline=cached; return; }
     auto compute = init<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
     compute.layout = layout;
@@ -1107,7 +1126,7 @@ struct VulkanContext::Native::Frame {
     compute.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     compute.stage.module = shader;
     compute.stage.pName = "main";
-    const uint32_t values[]={mode,channels,adaptive};
+    const uint32_t values[]={diagnostic?diagnosticMode:mode,channels,adaptive};
     const VkSpecializationMapEntry entries[]={{0,0,4},{1,4,4},{2,8,4}};
     const VkSpecializationInfo specialization{3,entries,sizeof(values),values};
     if (camera) compute.stage.pSpecializationInfo=&specialization;
@@ -1235,7 +1254,6 @@ struct VulkanContext::Native::Frame {
     if (!resume) {
       copy(settings,maskOffset);
       if (lookupDirty) copy(lookupBegin,lookupEnd);
-      if (objects) copy(objects,cursors);
       vkCmdFillBuffer(cmd,pageBuffer(),4ull*cursors,4ull*width*height,0);
     }
     if (!changes.empty())
@@ -1302,9 +1320,9 @@ struct VulkanContext::Native::Frame {
                                  low, mode, high, settings,
                                  camera->translation[0]/camera->visibleHeight(),
                                  camera->translation[1]/camera->visibleHeight(), camera->perspective(),
-                                 src.channels, accumulator, objects, transferOffset,
-                                 (camera->adaptive?1u:0u) | (camera->bricks && camera->resident?2u:0u)
-                                 | (camera->bricks && camera->empty?4u:0u)
+                                 src.channels, accumulator,
+                                 (camera->resident?1u:0u) | (camera->empty?2u:0u) | (camera->missing?4u:0u),
+                                 transferOffset, (camera->adaptive?1u:0u)
                                  | (camera->sampleJitter==SampleJitter::Hash?8u:0u) | (picking?16u:0u)
                                  | (camera->sampleJitter==SampleJitter::BlueNoise?128u:0u)
                                  | (vk.volume->masks?32u:0u) | (src.stride()==4?64u:0u)};
@@ -1557,6 +1575,12 @@ void VulkanContext::testOffscreen() {
   probe.verify();
 }
 
+void VulkanContext::closeVolume() {
+  native_->frame.reset();
+  native_->volume.reset();
+  stats_ = {};
+}
+
 void VulkanContext::open(Volume volume, uint32_t cacheMiB) {
   if (!volume.readBrick || volume.levels.empty() || volume.levels.size()>32 ||
       volume.maxima.size() > UINT32_MAX/2 || !volume.side || volume.side > 2048 ||
@@ -1607,8 +1631,15 @@ void VulkanContext::renderFrame(const View& view, std::vector<Vec3>* positions, 
   if (!view.width || view.width > 8192 || !view.height || view.height > 8192)
     throw std::runtime_error("invalid render dimensions");
   if (!(view.oversampling>=.25f && view.oversampling<=16)) throw std::runtime_error("invalid oversampling");
+  // Diagnostic rays have no volume hit. An auxiliary volume pass here would
+  // change the very residency state the extended screenshot is measuring.
+  if (positions && view.bricks) {
+    const float miss=std::numeric_limits<float>::quiet_NaN();
+    positions->assign(size_t(view.width)*view.height,Vec3{miss,miss,miss});
+    positions=nullptr;
+  }
   // Annotations can occlude a visible ray but must never become volume picks.
-  if (positions && (view.box || view.bricks || (!view.hideMarkers && (!view.markers.empty() || !view.meshes.empty())) ||
+  if (positions && (view.box || (!view.hideMarkers && (!view.markers.empty() || !view.meshes.empty())) ||
                     (!view.hideMeasurements && !view.measurements.empty()))) {
     auto volumeOnly=view;
     volumeOnly.box=volumeOnly.bricks=false;

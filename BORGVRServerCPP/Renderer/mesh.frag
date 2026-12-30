@@ -8,6 +8,10 @@ layout(binding=0) uniform sampler2D assetTexture;
 layout(location=0) out vec4 hit;
 
 void main() {
+  if (kind==4u) {
+    hit=vec4(tint,1);
+    return;
+  }
   if (kind==2u) {
     float r=length(texcoord),w=max(fwidth(r),0.015);
     float ring=smoothstep(0.68-w,0.68+w,r)*(1.0-smoothstep(0.94-w,0.94+w,r));

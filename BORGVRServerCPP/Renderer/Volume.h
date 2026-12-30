@@ -146,8 +146,9 @@ struct View : Edits {
   float fov = 45, epsilon = 0;
   bool parallel = false, box = false, hideMarkers = false, hideMeasurements = false;
   bool measurementLabels = true;
+  bool normalizeIsoSurfaceExport = false;
   bool adaptive = true, subbrickSkipping = true;
-  SampleJitter sampleJitter = SampleJitter::Off;
+  SampleJitter sampleJitter = SampleJitter::BlueNoise;
   float oversampling = 2.f;
   bool bricks = false, resident = true, empty = true, missing = true;
   Lighting light;

@@ -38,7 +38,7 @@ struct AnnotationGeometry {
   uint32_t surfaces=0,edges=0,handles=0;
 };
 AnnotationGeometry annotationGeometry(const Volume&,const View&);
-void drawBox(const Volume&, const View&, uint32_t* depthAndColor);
+MeshAsset boundingBoxGeometry(Vec3 extent);
 void drawOverlay(const Volume&, const View&, std::vector<uint8_t>&);
 double measure(const Volume&, const Measurement&, std::vector<std::array<size_t,2>>& edges);
 std::vector<uint32_t> defaultTransfer(bool twoDimensions);

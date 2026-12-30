@@ -50,6 +50,7 @@ struct ServerConfiguration {
 #if defined(SERVER_RENDERER) && SERVER_RENDERER
   std::string script;
   bool scriptAgent = false;
+  bool scriptSession = false;
 #endif
 };
 
@@ -130,6 +131,7 @@ static void printUsage(const char* filename) {
 #if defined(SERVER_RENDERER) && SERVER_RENDERER
     << "  --gsc <file>                    Run a local script and exit without listening.\n"
     << "  --gsc-agent <file>              Same, with the analysis adapter on stdin/stdout.\n"
+    << "  --gsc-session                   Persistent local renderer on stdin/stdout, no listener.\n"
 #endif
     << "  --version, -v                   Show the version.\n"
     << "  --help, -h                      Show this help.\n\n"
@@ -697,8 +699,11 @@ static ArgumentParseResult parseArguments(int argc,
       }
       configuration.datasetDirectory = value;
 #if defined(SERVER_RENDERER) && SERVER_RENDERER
+    } else if (option=="--gsc-session") {
+      if (!configuration.script.empty() || configuration.scriptSession) return ArgumentParseResult::ExitFailure;
+      configuration.scriptSession=true;
     } else if (option=="--gsc" || option=="--gsc-agent") {
-      if (!configuration.script.empty() ||
+      if (configuration.scriptSession || !configuration.script.empty() ||
           !requireArgumentValue(argc,argv,index,option,value,logger) || value.empty())
         return ArgumentParseResult::ExitFailure;
       configuration.script=value;
@@ -826,7 +831,9 @@ static void printConsoleHelp() {
     << "  i  Show the startup and server configuration information.\n"
     << "  r  Refresh the server catalog now.\n"
 #if defined(SERVER_RENDERER) && SERVER_RENDERER
-    << "  gsc <file>  Execute a local server renderer script.\n"
+    << "  gsc <file>  Run a local script in the current renderer session.\n"
+    << "  gsc -e ...  Execute a GSC instruction in the same session.\n"
+    << "  gsc --reset Clear the session and release its Vulkan device.\n"
 #endif
     << "  h  Show this command list.\n"
     << "  q  Stop the server and quit.\n"
@@ -859,7 +866,7 @@ int main(int argc, char** argv) {
   }
 
 #if defined(SERVER_RENDERER) && SERVER_RENDERER
-  if (!configuration.script.empty()) {
+  if (!configuration.script.empty() || configuration.scriptSession) {
     try {
       const auto datasets=scanDatasetDirectory(configuration.datasetDirectory,logger);
       const auto meshes=scanMeshDirectory(configuration.datasetDirectory,logger);
@@ -867,10 +874,11 @@ int main(int argc, char** argv) {
         for (const auto& entry:items) if (entry.id==id) return entry.filename;
         return {};
       };
-      server_renderer::runGSC(std::filesystem::u8path(configuration.script),
-        configuration.scriptAgent?std::cerr:std::cout,
-        [&](const std::string& id){return lookup(datasets,id);},
-        [&](const std::string& id){return lookup(meshes,id);},
+      auto dataset=[&](const std::string& id){return lookup(datasets,id);};
+      auto mesh=[&](const std::string& id){return lookup(meshes,id);};
+      if (configuration.scriptSession) server_renderer::runStdioSession(dataset,mesh);
+      else server_renderer::runGSC(std::filesystem::u8path(configuration.script),
+        configuration.scriptAgent?std::cerr:std::cout, dataset, mesh,
         configuration.scriptAgent?server_renderer::stdioAnalysis:server_renderer::Analysis{});
       return 0;
     } catch (const std::exception& e) {
@@ -982,6 +990,20 @@ int main(int argc, char** argv) {
 
   printConsoleHelp();
 
+#if defined(SERVER_RENDERER) && SERVER_RENDERER
+  server_renderer::RendererSession renderer(std::cout,
+    [&server](const std::string& id) -> std::filesystem::path {
+      for (const auto& entry : server.datasetsSnapshot()) {
+        if (entry.id == id) return entry.filename;
+      }
+      return {};
+    },
+    [&server](const std::string& id) -> std::filesystem::path {
+      MeshFileInfo asset;
+      if (server.findMeshFileById(id, asset)) return asset.filename;
+      return {};
+    });
+#endif
   std::string line;
   while (std::getline(std::cin, line)) {
     const std::string command = trimCopy(line);
@@ -1012,25 +1034,18 @@ int main(int argc, char** argv) {
     } else if ((command.compare(0, 3, "gsc") == 0 || command.compare(0, 3, "GSC") == 0) &&
                (command.size() == 3 || command[3] == ' ' || command[3] == '\t')) {
       auto file = trimCopy(command.substr(3));
-      if (file.size() >= 2 && (file.front() == '"' || file.front() == '\'') && file.back() == file.front())
-        file = file.substr(1, file.size()-2);
-      if (file.empty()) {
-        logger->warning("Usage: gsc <file>");
-        continue;
-      }
       try {
-        server_renderer::runGSC(std::filesystem::u8path(file), std::cout,
-          [&](const std::string& id) -> std::filesystem::path {
-            for (const auto& entry : server.datasetsSnapshot()) {
-              if (entry.id == id) return entry.filename;
-            }
-            return {};
-          },
-          [&](const std::string& id) -> std::filesystem::path {
-            MeshFileInfo asset;
-            if (server.findMeshFileById(id, asset)) return asset.filename;
-            return {};
-          });
+        if (file == "--reset") {
+          renderer.reset();
+          std::cout << "Renderer session reset.\n" << std::flush;
+        } else if (file.compare(0,3,"-e ") == 0 || file.compare(0,3,"-e\t") == 0) {
+          renderer.execute(file.substr(3));
+        } else {
+          if (file.size() >= 2 && (file.front() == '"' || file.front() == '\'') && file.back() == file.front())
+            file = file.substr(1, file.size()-2);
+          if (file.empty() || file == "-e") logger->warning("Usage: gsc <file> | -e <command> | --reset");
+          else renderer.runFile(std::filesystem::u8path(file));
+        }
       } catch (const std::exception& error) {
         logger->error(std::string("GSC: ") + error.what());
       }

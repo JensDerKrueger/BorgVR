@@ -56,11 +56,15 @@ struct VulkanContext::Native::MeshPass {
   };
   std::map<const MeshAsset*,std::unique_ptr<Asset>> cache;
   std::unique_ptr<Asset> annotations;
+  std::unique_ptr<Asset> box;
+  Vec3 boxExtent{};
+  uint32_t boxIndices=0;
   uint32_t surfacesBegin=0,edgesBegin=0,handlesBegin=0,annotationCount=0;
   explicit MeshPass(const Native& n):vk(n),device(n.device),hits(n),depth(n) {}
   ~MeshPass() {
     cache.clear();
     annotations.reset();
+    box.reset();
     vkDestroyPipeline(device,twoSided,nullptr);
     vkDestroyFramebuffer(device,framebuffer,nullptr);
     vkDestroyPipeline(device,pipeline,nullptr);
@@ -255,6 +259,19 @@ struct VulkanContext::Native::MeshPass {
       f.width=v.width;f.height=v.height;f.layers=1;
       check(vkCreateFramebuffer(device,&f,nullptr,&framebuffer),"mesh framebuffer");
     }
+    if (v.box) {
+      auto size=volume.extent, border=volume.renderingBorder();
+      for (int k=0;k<3;++k) size[k]*=1-2*border[k];
+      if (size!=boxExtent) {
+        auto geometry=boundingBoxGeometry(size);
+        if (!geometry.indices.empty()) {
+          if (!box) box=std::make_unique<Asset>(vk);
+          upload(*box,geometry);
+        }
+        boxIndices=uint32_t(geometry.indices.size());
+        boxExtent=size;
+      }
+    }
     annotationCount=0;
     if (hasAnnotations) {
       auto geometry=annotationGeometry(volume,v);
@@ -302,6 +319,14 @@ struct VulkanContext::Native::MeshPass {
         View::cameraDistance,View::nearZ,View::farZ,v.parallel,m.asset->baseColor};
       vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(transform),&transform);
       vkCmdDrawIndexed(cmd,uint32_t(m.asset->indices.size()),1,0,0,0);
+    }
+    if (v.box && boxIndices) {
+      bind(*box);
+      Transform transform{v.rotation,{0,0,0,1},{},v.zoom,{1,1,1},1,
+        v.translation[0],v.translation[1],v.visibleHeight(),float(v.width)/v.height,
+        View::cameraDistance,View::nearZ,View::farZ,v.parallel,{1,1,1},4};
+      vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(transform),&transform);
+      vkCmdDrawIndexed(cmd,boxIndices,1,0,0,0);
     }
     if (annotationCount) {
       bind(*annotations);

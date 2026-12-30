@@ -4,6 +4,7 @@ layout(constant_id = 0) const uint renderMode = 0u;
 layout(constant_id = 1) const uint channels = 1u;
 layout(constant_id = 2) const bool adaptive = false;
 const bool iso = renderMode==2u;
+const bool diagnostic = renderMode==6u;
 layout(binding = 0, std430) writeonly buffer Image { uint rgba[]; } target;
 layout(binding = 1) uniform sampler3D volume;
 
@@ -31,7 +32,7 @@ layout(push_constant) uniform View {
   float perspective;
   uint channels;
   uint accumulator;
-  uint objects;
+  uint brickMask;
   uint transferOffset;
   uint flags;
 } view;
@@ -96,6 +97,50 @@ void under(inout vec4 acc, vec4 color) {
   acc += (1.0-acc.a)*color.a*vec4(color.rgb,1.0);
 }
 
+uint locate(vec3 p,vec3 ray,uint inner,uint lod,out vec3 size,out uvec3 brick) {
+  uint level=view.settings+33u+4u*lod;
+  uvec3 dims=uvec3(words[level],words[level+1u],words[level+2u]);
+  size=vec3(dims);
+  uvec3 grid=(dims+inner-1u)/inner;
+  vec3 cell=clamp(p,0.0,1.0)*size/float(inner);
+  // Negative rays on an exact grid plane enter the lower cell.
+  vec3 nearest=round(cell);
+  vec3 snapped=nearest-mix(vec3(0),vec3(0.5),lessThan(ray,vec3(0)));
+  vec3 lookup=mix(cell,snapped,lessThanEqual(abs(cell-nearest),vec3(1e-5)));
+  brick=min(uvec3(max(lookup,0.0)),grid-1u);
+  return words[level+3u]+brick.x+grid.x*(brick.y+grid.y*brick.z);
+}
+
+vec4 brickColor(bool empty,bool missing) {
+  uint type=empty?2u:(missing?4u:1u);
+  if ((view.brickMask&type)==0u) return vec4(0);
+  return empty?vec4(0,.1,0,.1):(missing?vec4(0,0,.1,.1):vec4(.1,0,0,.1));
+}
+
+// Count each crossed subbrick once, independently of the volume sample lattice.
+vec4 inspectCells(vec3 from,vec3 delta,uint inner,uint divisions,uint mask,bool missing) {
+  bvec3 moving=greaterThan(abs(delta),vec3(1e-7));
+  vec3 direction=mix(vec3(1),delta,moving);
+  vec4 result=vec4(0);
+  float t=0;
+  for (uint i=0u;i<3u*divisions && t<1.0;++i) {
+    uvec3 cell=uvec3(0);
+    vec3 end=vec3(1);
+    for (uint plane=1u;plane<divisions;++plane) {
+      float edge=float(plane*inner/divisions);
+      vec3 cut=(edge-from)/direction;
+      bvec3 crossed=lessThanEqual(cut,vec3(t));
+      bvec3 above=notEqual(crossed,lessThan(delta,vec3(0)));
+      cell+=uvec3(mix(greaterThanEqual(from,vec3(edge)),above,moving));
+      end=min(end,mix(vec3(1),mix(cut,vec3(1),crossed),moving));
+    }
+    uint bit=cell.x+divisions*(cell.y+divisions*cell.z);
+    result+=brickColor((words[mask+1u+bit/32u]&(1u<<(bit%32u)))==0u,missing);
+    t=min(end.x,min(end.y,end.z));
+  }
+  return result;
+}
+
 // A page miss suspends the ray, including its linear, premultiplied color.
 vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
   // The high bit records a translucent surface already composited on this ray.
@@ -105,20 +150,15 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
   bool picking=(view.flags&16u)!=0u;
   uint saved=view.accumulator+(picking?6u:4u)*pixel;
   float strongest=0.0, hit=-1.0;
-  if (picking && !iso && t!=0.0) {
+  if (!diagnostic && picking && !iso && t!=0.0) {
     strongest=uintBitsToFloat(words[saved+4u]);
     hit=uintBitsToFloat(words[saved+5u]);
   }
   vec4 acc=vec4(0);
-  if (!iso && t!=0.0)
+  if (!diagnostic && !iso && t!=0.0)
     for (uint j=0u;j<4u;++j) acc[j]=uintBitsToFloat(words[saved+j]);
   vec4 marker=vec4(0);
   float stop=1e20;
-  if (view.objects!=0u && !consumed) {
-    uint m=view.objects+2u*pixel;
-    marker=unpackUnorm4x8(words[m+1u]);
-    if (marker.a>0.0) stop=-uintBitsToFloat(words[m]);
-  }
   uint meshes=words[view.settings+31u];
   if (meshes!=0u && !consumed) {
     uint m=meshes+2u*pixel;
@@ -178,25 +218,29 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
       atomicOr(words[view.settings+27u],1u<<lod);
       previousLOD=lod;
     }
-    uint level = view.settings+33u+4u*lod;
-    uvec3 dims = uvec3(words[level],words[level+1u],words[level+2u]);
-    levelSize = vec3(dims);
-    uvec3 grid = (dims + inner - 1u) / inner;
     vec3 p = entry + t * ray;
-    vec3 cell = clamp(p, 0.0, 1.0) * levelSize / float(inner);
-    // Negative rays on an exact grid plane enter the lower cell.
-    vec3 nearest = round(cell);
-    vec3 snapped = nearest - mix(vec3(0), vec3(0.5), lessThan(ray, vec3(0)));
-    vec3 lookup = mix(cell, snapped, lessThanEqual(abs(cell - nearest), vec3(1e-5)));
-    uvec3 brick = min(uvec3(max(lookup, 0.0)), grid - 1u);
-    uint id = words[level+3u] + brick.x + grid.x * (brick.y + grid.y * brick.z);
+    uvec3 brick;
+    uint id=locate(p,ray,inner,lod,levelSize,brick);
     uint page = words[id];
-    if (page!=0u && (view.flags & (page==1u?4u:2u))!=0u) {
-      vec3 edge=min(fract(cell),1.0-fract(cell));
-      if (min(max(edge.x,edge.y),min(max(edge.x,edge.z),max(edge.y,edge.z)))<0.025)
-        return page==1u ? vec4(1,0.2,0,1) : vec4(0,1,0.3,1);
-    }
-    if (page == 0u) {
+    bool missing=page==0u;
+    if (diagnostic) {
+      // Resolve an existing coarser page without requesting or evicting any brick.
+      while (page==0u && lod<maxLOD) {
+        ++lod;
+        page=words[locate(p,ray,inner,lod,levelSize,brick)];
+      }
+      if (page==1u || page==DONE) {
+        while (lod<maxLOD) {
+          vec3 size;
+          uvec3 parent;
+          if (words[locate(p,ray,inner,lod+1u,size,parent)]!=DONE) break;
+          levelSize=size;
+          brick=parent;
+          ++lod;
+        }
+        page=1u;
+      }
+    } else if (missing) {
       atomicOr(words[view.count + id / 32u], 1u << (id % 32u));
       cursor = floatBitsToUint(t) | (consumed ? 0x80000000u : 0u);
       if (!iso)
@@ -214,12 +258,23 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     float exitT = min(1.0, min(distance.x, min(distance.y, distance.z)));
     // A roundoff at a grid plane must never stall the traversal.
     if (exitT<=t) exitT=min(1.0,t+1e-6);
-    if (page == 1u) { t = exitT; continue; }
+    if (page <= 1u) {
+      if (diagnostic) acc+=brickColor(page==1u,missing);
+      t=exitT;
+      continue;
+    }
 
     uint slot = page - 2u;
     uint divisions=words[view.settings+30u];
     uint mask=words[view.settings+29u]+slot*(1u+(divisions*divisions*divisions+31u)/32u);
     uint visibility=(view.flags&32u)!=0u ? words[mask] : 2u;
+    if (diagnostic) {
+      if (visibility==1u)
+        acc+=inspectCells(p*levelSize-firstVoxel,(exitT-t)*ray*levelSize,inner,divisions,mask,missing);
+      else acc+=brickColor(visibility==0u,missing);
+      t=exitT;
+      continue;
+    }
     if (visibility==0u) { t=exitT; continue; }
     pageOrigin = vec3(uvec3(slot % atlas.x, (slot / atlas.x) % atlas.y, slot / (atlas.x * atlas.y)) * view.side);
     float segmentLength = length((exitT-t)*ray*levelSize/pool);
@@ -308,6 +363,7 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     }
     t=exitT;
   }
+  if (diagnostic) acc=min(acc,vec4(1));
   if (picking && hit>=0.0) position=entry+hit*ray;
   under(acc,marker);
   return acc;

@@ -302,6 +302,21 @@ static void testCameraAndDocuments() {
   unsigned faces=0;
   for (std::string line;std::getline(mesh,line);) if (line.rfind("f ",0)==0) ++faces;
   check(faces==8,"MC33 did not extract the edited voxel");
+  exportIsoSurface(path/"unit.obj",volume,loaded,.5f,log,true);
+  std::ifstream meters(path/"surface.obj"),normalized(path/"unit.obj");
+  unsigned vertices=0;
+  for (std::string line,other;std::getline(meters,line);) {
+    check(bool(std::getline(normalized,other)),"truncated normalized OBJ");
+    if (line.rfind("v ",0)==0) {
+      std::istringstream a(line.substr(2)),b(other.substr(2));
+      for (int k=0;k<3;++k) {
+        double x,y;
+        check(bool(a>>x) && bool(b>>y) && std::abs(y-2*x)<1e-6,"wrong OBJ scale or origin");
+      }
+      ++vertices;
+    } else if (line[0]!='#') check(line==other,"normalization changed OBJ normals or topology");
+  }
+  check(vertices && normalized.peek()==EOF,"normalized OBJ vertex count");
   volume.datasetID[0]='0';
   rejected=false;
   try {loadEditState(state,volume,log);} catch (const std::exception&) {rejected=true;}
@@ -344,6 +359,7 @@ static void testScene() {
   std::istringstream input(R"gsc(
     setsubbrickskipping false
     setsamplejitter true
+    setnormalizeisosurfaceexport true
     setoversampling 1.5
     setscreenspaceerror .4
     set front viewangle 0 0 5
@@ -373,7 +389,7 @@ static void testScene() {
     settransferfunction2d 0 '[{"shape":"rectangle","center":[0.5,0.5],"size":[1,1],"opacity":1},{"shape":"ellipse","subtract":true,"opacity":1}]'
   )gsc");
   gsc.execute(input);
-  check(!view.subbrickSkipping && view.sampleJitter==SampleJitter::Hash && view.oversampling==1.5f &&
+  check(view.normalizeIsoSurfaceExport && !view.subbrickSkipping && view.sampleJitter==SampleJitter::Hash && view.oversampling==1.5f &&
         view.screenSpaceError==.4f,"sampling controls");
   check(view.box && view.low[0]==.2f && view.high[1]==.4f && view.markers.size()==2,"scene commands");
   check(view.edits.size()==1 && view.edits[0].erase,"edit snapshots");
@@ -525,7 +541,8 @@ static void testRaycast(VulkanContext& device) {
   view.box=true;
   auto box=device.render(view);
   size_t nearEdge=(100*201+78)*4,farEdge=(100*201+122)*4;
-  check(box[nearEdge]==0 && box[nearEdge+2]==255,"front edge lost");
+  // With solid bars the pixel center is just inside the edge (up to .0015/.75 in linear RGB).
+  check(box[nearEdge]<=7 && std::abs(int(box[nearEdge+1])-188)<=1 && box[nearEdge+2]==255,"front edge lost");
   check(std::equal(box.begin()+farEdge,box.begin()+farEdge+4,opaque.begin()+farEdge),
         "back edge visible through opaque volume");
   view.mode=Mode::TF;
@@ -535,7 +552,7 @@ static void testRaycast(VulkanContext& device) {
         "back edge not attenuated by volume");
   view.tf[0]={0,0};
   auto clear=device.render(view);
-  check(clear[farEdge]==255 && clear[farEdge+2]==0,"back edge lost behind transparent volume");
+  check(clear[farEdge]==255 && clear[farEdge+2]<=7,"back edge lost behind transparent volume");
   view=View{};
   view.width=view.height=129;
   view.parallel=true;
@@ -622,7 +639,68 @@ static void testVisibility(VulkanContext& device) {
   check(withEpsilon[center] && withEpsilon==device.render(v),"epsilon discarded individual samples");
 }
 
+static void testBrickView(VulkanContext& device) {
+  Volume volume{8,0,1,{1,1,1},1,{{16,16,16,0,8},{8,8,8,8,1}},
+    std::vector<uint32_t>(9,255),[](uint32_t,uint8_t* data,size_t n){std::memset(data,255,n);}};
+  device.open(volume);
+  View v;
+  check(v.sampleJitter==SampleJitter::BlueNoise,"expected blue noise by default");
+  v.width=v.height=65;
+  v.parallel=true;
+  v.lod=0;
+  v.bricks=true;
+  auto probe=[&](int channel,int count) {
+    auto image=device.render(v);
+    auto p=image.data()+4*(32*65+32);
+    check(!device.pagingStats().uploads && !device.pagingStats().evictions,"brick view paged data");
+    check(std::abs(int(p[3])-25.5*count)<=1,"wrong brick traversal count");
+    for (int c=0;c<3;++c) if (p[c]!=(c==channel?255:0)) {
+      std::cerr<<"expected channel "<<channel<<", got "<<int(p[0])<<' '<<int(p[1])<<' '<<int(p[2])<<' '<<int(p[3])<<'\n';
+      throw std::runtime_error("wrong brick classification");
+    }
+  };
+  probe(2,1); // No fallback resident: one missing root.
+  std::vector<Vec3> hits;
+  device.render(v,&hits);
+  check(!device.pagingStats().uploads && hits.size()==65*65 && std::isnan(hits[32*65+32][2]),
+        "diagnostic capture generated volume hits");
+  probe(2,1);
+  v.missing=false;
+  probe(-1,0);
+  v.bricks=false;
+  v.lod=1;
+  device.render(v);
+  v.lod=0;
+  v.bricks=v.missing=true;
+  probe(2,1); // Coarse fallback is still a miss at the requested level.
+  v.bricks=false;
+  device.render(v);
+  v.bricks=true;
+  // The opaque ISO hit terminates the ray in front of the second page.
+  auto mixed=device.render(v);
+  const auto center=4*(32*65+32);
+  check(mixed[center]>180 && mixed[center+2]>180 && mixed[center+3]==51 &&
+        !device.pagingStats().uploads,"expected one resident and one missing brick");
+  v.bricks=false;
+  v.mode=Mode::TF;
+  v.tf[0]={0x010000ff};
+  device.render(v);
+  v.bricks=true;
+  probe(0,2);
+  v.resident=false;
+  probe(-1,0);
+  v.mode=Mode::TF;
+  v.tf[0]={0};
+  probe(1,1); // Empty siblings merge into a single empty subtree.
+  v.empty=false;
+  probe(-1,0);
+  v.mode=Mode::Iso;
+  v.resident=true;
+  probe(0,2);
+}
+
 static void testImaging(VulkanContext& device) {
+  testBrickView(device);
   // First component fills the brick. Only the left quarter crosses the
   // isovalue in both components, including interpolation at the boundary.
   Volume dual{36,2,2,{1,1,1},1,{{32,32,32,0,1}},{255},[](uint32_t,uint8_t* data,size_t n) {
@@ -639,6 +717,12 @@ static void testImaging(VulkanContext& device) {
   auto reference=device.render(v);
   check(reference[4*(128*48+32)+3] && !reference[4*(128*48+64)+3],"multi-channel ISO");
   check(device.pagingStats().partialBricks==1,"missing mixed page");
+  v.bricks=true;
+  auto diagnostic=device.render(v);
+  auto left=4*(128*48+32),right=4*(128*48+96);
+  check(diagnostic[left]==255 && diagnostic[right+1]==255 && diagnostic[left+3]==102 &&
+        diagnostic[right+3]==102,"expected four subbricks per ray on the mixed page");
+  v.bricks=false;
   v.subbrickSkipping=false;
   check(reference==device.render(v),"skipping changed ISO result");
   v.subbrickSkipping=true;

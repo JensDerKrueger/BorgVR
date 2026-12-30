@@ -239,7 +239,8 @@ struct macOSApp: App {
           storedAppModel.dataDirectory = folder
           appSettings.oversamplingMode = "static"
           appSettings.oversampling = 2
-          appSettings.sampleJitter = false
+          appSettings.sampleJitter = true
+          appSettings.blueNoiseJitter = true
           appSettings.screenSpaceError = 0.25
           appSettings.parallelProjection = false
           Task { @MainActor in

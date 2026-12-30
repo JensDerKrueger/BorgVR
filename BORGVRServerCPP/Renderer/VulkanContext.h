@@ -25,6 +25,7 @@ public:
   uint32_t deviceIndex() const { return index_; }
   void testOffscreen();
   void open(Volume volume, uint32_t cacheMiB = 256);
+  void closeVolume();
   const PagingStats& pagingStats() const { return stats_; }
   std::vector<uint8_t> render(const View& view, std::vector<Vec3>* positions = nullptr);
 

@@ -39,7 +39,7 @@ struct EditMask {
 };
 std::shared_ptr<const EditMask> materializeMask(const Volume&,const Edits&);
 void saveEditState(const std::filesystem::path&,const Volume&,const Edits&,const std::string&,std::ostream&);
-void exportIsoSurface(std::filesystem::path,const Volume&,const Edits&,float,std::ostream&);
+void exportIsoSurface(std::filesystem::path,const Volume&,const Edits&,float,std::ostream&,bool normalize=false);
 Edits loadEditState(const std::filesystem::path&,const Volume&,std::ostream&);
 
 struct BrickLayout {

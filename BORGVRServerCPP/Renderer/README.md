@@ -1,10 +1,11 @@
 # Headless Vulkan server renderer
 
 Optional C++17 module. With the default build the server has no renderer
-sources, graphics dependency or GSC shell command. The only server entry
-point is `server_renderer::runGSC(path, log)`. Scripts run synchronously
-from the local console or batch CLI, not over the network. A script starts with fresh
-variables and creates a device only on the first graphics operation.
+sources, graphics dependency or GSC shell command. The local console and
+Python binding share the synchronous C++ `server_renderer::RendererSession`
+implementation. Each session creates a device only on the first graphics
+operation. The one-shot `runGSC(path, log)` wrapper still uses a fresh session.
+There is no network endpoint for executing scripts.
 
 ## Build from BORGVRServerCPP
 
@@ -62,6 +63,51 @@ rendersize 512 512
 screenshot c60.png true
 ```
 
+## Persistent sessions
+
+The running server console keeps one renderer. Submit a script with
+`gsc <file>` or a single instruction with `gsc -e <command>`. For example:
+
+```text
+gsc Renderer/volume.gsc
+gsc -e addrotationy 90
+gsc -e screenshot side.png
+gsc --reset
+```
+
+In Python, from BORGVRServerCPP:
+
+```python
+from Renderer.session import RendererSession
+
+with RendererSession("./build/borgvr_server", directory="..") as renderer:
+    renderer.execute('opendataset "head_32.data"\nrendersize 512 512')
+    print(renderer.execute("screenshot first.png"))
+    renderer.execute("addrotationy 90")
+    print(renderer.execute("screenshot side.png"))
+    renderer.reset(keep_device=True)
+    renderer.run_file("BORGVRServerCPP/Renderer/headless.gsc")
+```
+
+Each Python session owns one separate `--gsc-session` subprocess. It scans
+its directory once, never listens on a port, and exits when the context
+manager closes stdin. The server console instead uses the live server catalog.
+Calls are sequential. The dataset, cached bricks, view, edits, variables,
+referenced captures and `setdir` survive between submissions. Send whole
+if/repeat blocks together. A failed submission reports its line number;
+earlier changes are not rolled back. Opening another dataset replaces the
+volume, not the entire session. Avoid reopening it to reuse cached bricks.
+
+- `gsc -e reset` / `renderer.execute("reset")`: reset the view only.
+- `renderer.reset(keep_device=True)`: discard dataset and GSC state, retain
+  the Vulkan device. Select a different device only after a full reset.
+- `gsc --reset` / `renderer.reset()`: start fresh and release the GPU resources.
+
+Both Python submission methods accept an optional
+`on_prompt(dataset_id, question, png_base64, visualization)` callback returning
+text. Without one, a GSC `prompt` fails without sending any data. Callbacks
+must not submit further work to the same session.
+
 ## Paging and output
 
 - `opendataset` takes a path or catalog UUID. Opening reads metadata;
@@ -69,8 +115,9 @@ screenshot c60.png true
   points only: no background frames are produced. Each capture completes
   paging before returning. The file stays mapped and only requested
   bricks are decoded into the 3D atlas, including their overlap.
-- `brickcache 256` before the first open sets the voxel atlas budget in
-  MiB (1..4096, default 256). Capacity is rounded down to whole slots.
+- `brickcache 256` sets the voxel atlas budget in MiB (1..4096, default 256)
+  for subsequent opens without evicting the current volume's bricks.
+  Capacity is rounded down to whole slots.
   Staging (one or two banks of up to 32 MiB or one brick each), edit
   scratch, page tables, request bits, image and per-ray state are additional.
   FIFO residency persists across frames. Up to four workers decode CPU batches;
@@ -115,7 +162,7 @@ screenshot c60.png true
   to reach the isovalue; TFs use the union of active scalar ranges.
 - `setoversampling 2` (0.25..16), `setsamplejitter false|hash|blue` (legacy `true` selects hash) and
   `setscreenspaceerror 0.25` (positive) set fixed offline sampling parameters.
-  Jitter uses a deterministic phase per ray, not a frame counter.
+  Blue noise is the default. Jitter uses a deterministic phase per ray, not a frame counter.
 - `rendersize width height` accepts 1..8192 per side (default 512 square),
   subject to Vulkan buffer limits. `resize width height pixels content`
   is the equivalent shared with Mac GSC. `screenshot file.png [true|false] [width]`
@@ -155,18 +202,19 @@ extendedscreenshot "result.borgvrcapture" true
   normalized XYZ triple per pixel, NaN for misses. ISO uses the first hit;
   compositing uses the strongest contribution, including across page misses.
   With overlays the server renders positions separately so annotations never
-  replace a volume hit. `Tests/Server/imaging-comparison.gsc` exercises both
+  replace a volume hit. In brick diagnostics there is no volume hit: all positions
+  are NaN, avoiding a second pass that would populate the atlas.
+  `Tests/Server/imaging-comparison.gsc` exercises both
   projections, captures, comparison and XYZ output against the Mac client.
 
 ## Scene commands
 
-Run `gsc Renderer/scene.gsc` for a complete example. A script has its own
+Run `gsc Renderer/scene.gsc` for a complete example. A session has its own
 scene. Opening a new dataset clears edits, annotations and TFs.
 
 - `reset` restores the Swift initial rotation, scale, translation, clipping,
   TFs, lighting and ISO setting, without dropping edits or annotations.
-  `showmissingbricks` stores the flag but final frames have no missing bricks.
-- `setdir path` creates a script-local base for subsequent relative paths.
+- `setdir path` creates a session-local base for subsequent relative asset and output paths.
   Absolute paths still work; the process working directory does not change.
 - `set mode getstate renderMode` reads a state field. Supported fields include
   `rendererReady`, `dataset.id`, `dataset.description`, `dataset.dimensions`,
@@ -222,8 +270,15 @@ scene. Opening a new dataset clears edits, annotations and TFs.
   a direct hit and rotates clockwise around it. `zoom_to_fit` centers
   the full projected volume box without changing its orientation.
 - `clip xmin xmax ymin ymax zmin zmax` and `resetclip` use normalized bounds.
-  `showboundingbox true` draws the full XYZ-colored box at its actual depth;
-  `showbricks`, `showemptybricks`, `showresidentbricks` control debug edges.
+  `showboundingbox true` draws the full, unclipped XYZ-colored box at its actual depth.
+- `showbricks true` replaces normal raycasting with a read-only traversal of the
+  current atlas. Red indicates resident pages, green empty regions and blue
+  missing pages (including those using a coarser fallback). Each crossed unit
+  contributes 0.1 opacity. Empty subtrees are counted as one unit; mixed
+  resident bricks use the subbrick mask when enabled. `showresidentbricks`,
+  `showemptybricks` and `showmissingbricks` toggle the contributions independently.
+  Capture a normal frame first to inspect a populated cache. A diagnostic
+  screenshot alone does not fetch any bricks.
 - `addspheremarker name x y z radius r g b`, `adddirectionalmarker` with
   three extra origin coordinates, `addstrokemarker name radius r g b x y z ...`.
   Also `setspheremarker`, `setstrokemarker`, `removemarker`, `clearmarkers`,
@@ -276,7 +331,10 @@ scene. Opening a new dataset clears edits, annotations and TFs.
   active level-zero scalar field (minimum across independent channels)
   using MC33 with smooth normals in centered meter coordinates. The value
   is relative to the full component range, defaulting to the current ISO
-  parameter. Neither export replaces an existing file.
+  parameter. Use `setnormalizeisosurfaceexport true` before `exportisosurface` to
+  map the longest source-volume axis to [-1, 1], keeping the aspect ratio,
+  origin and normals. Set it to `false` (default) for meters. Neither export
+  replaces an existing file.
 - BorgVR sliced LDR ASTC 4x4 and 8x8 RGB(A) bricks stay compressed on
   devices with filtered 3D ASTC support (1 or 0.25 bytes per voxel).
   Otherwise the CPU decodes the Swift encoder's subset into RGBA8 on demand.
@@ -342,8 +400,9 @@ or volume edits.
 This is not a full Swift GSC interpreter. No rendering of interactive
 tool widgets or progressive missing-brick preview.
 The GPU rasterizes spheres, strokes, measurement hulls, edges and point
-handles together with scene meshes. The bounding box uses a separate
-CPU depth layer. Both renderers use a fixed 128x128 blue-noise screen-door
+handles and the bounding box together with scene meshes. The box uses
+twelve solid bars, unlit local XYZ colors and the same depth buffer as the
+other geometry. Both renderers use a fixed 128x128 blue-noise screen-door
 mask (R8) in screen space: 34.375% coverage for areas and 23.4375% for volume hulls. Front
 and back faces share the mask. Only covered pixels write opaque color and
 depth; the remaining pixels leave both untouched. Numeric labels are drawn
@@ -369,8 +428,10 @@ python3 Renderer/analyze.py --binary build/borgvr_server --output /tmp/observati
 ```
 
 Use `--ca` for a private CA. Only loopback addresses can use plain HTTP.
-The Python standard-library client runs one isolated `--gsc-agent` process per
-input, opens the file and executes `analysis.gsc` or `--script path`. Only the
+The Python standard-library client uses one persistent process for all inputs.
+It clears the session between datasets while retaining the Vulkan device,
+then opens the file and executes `analysis.gsc` or `--script path`. The
+one-shot `--gsc-agent <file>` protocol is also still available. Only the
 question and current transparent PNG are submitted to chat completions.
 The default script probes three axes, optionally with three additional
 lit TF ramps per axis. The default `--max-calls` is 12 per dataset.
@@ -400,7 +461,8 @@ python3 Tests/Server/test-renderer-analysis.py BORGVRServerCPP/build/borgvr_serv
 
 The Vulkan step can run on Linux with the same fixtures; copy the PNGs
 and measurement file back for comparison on the Mac. The three CSVs cover
-35 images. Per image require matching dimensions, nonempty foreground,
+37 images with blue-noise sampling, including both projections of the bounding
+box. Per image require matching dimensions, nonempty foreground,
 mask intersection over union >= 0.97 (alpha >= 128) and mean absolute
 premultiplied sRGB channel error <= 5/255 over the mask union. Measurement
 files must match byte for byte. The analysis test uses a loopback mock,
@@ -412,7 +474,7 @@ not a real inference service.
 Run `Tests/Server/camera-comparison.gsc` from the repository root in the
 Mac client and the server with the bundled head in their catalogs. Use
 separate output directories, since both write the same PNG names.
-For the Mac reference use fixed 2x oversampling, no jitter, screen-space
+For the Mac reference use fixed 2x oversampling, blue-noise jitter, screen-space
 error 0.25, default lighting and a window that permits the requested pixel
 sizes. Check the actual PNG dimensions before comparing. The script changes
 the window and rendering settings. It logs the local Y angle (about 142.602
@@ -420,6 +482,10 @@ degrees) and captures six perspective/orthographic pairs including an
 off-center view, a LOD transition, a transfer function and portrait framing.
 
 ## Diagnostics
+
+Run `python3 ../Tests/Server/test-renderer-session.py build/borgvr_server ../head_32.data`
+to check both the local shell and the Python binding, including image equality,
+brick reuse, prompt callbacks and resets.
 
 Enter `gsc Renderer/headless.gsc` in the running server (paths relative
 to the working directory; quotes optional). The script runs an offscreen
