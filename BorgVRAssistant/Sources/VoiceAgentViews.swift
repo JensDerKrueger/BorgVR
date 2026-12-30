@@ -28,7 +28,12 @@ public struct VoiceAgentButton: View {
         openWindow(id: VoiceAgentView.windowID)
         #endif
       } label: {
-        Label(voiceAgentText("AI Assistant"), systemImage: "mic")
+        #if os(iOS)
+        let icon = "bubble.left.and.bubble.right"
+        #else
+        let icon = "mic"
+        #endif
+        Label(voiceAgentText("AI Assistant"), systemImage: icon)
           .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: fullWidth ? 32 : nil, alignment: .leading)
       }
       .buttonStyle(.bordered)
@@ -36,6 +41,33 @@ public struct VoiceAgentButton: View {
     }
   }
 }
+
+#if os(iOS)
+public struct VoiceShortcutButton: View {
+  @ObservedObject private var agent: VoiceAgentController
+  @ObservedObject private var settings: VoiceAgentSettings
+
+  public init(agent: VoiceAgentController) {
+    self.agent = agent
+    self.settings = agent.settings
+  }
+
+  public var body: some View {
+    if agent.isAvailable {
+      Button(action: agent.startVoiceShortcut) {
+        Image(systemName: "mic.fill")
+          .font(.title2)
+          .frame(width: 48, height: 48)
+          .background(.regularMaterial, in: Circle())
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(voiceAgentText("Speak"))
+      .disabled(!agent.canStartShortcut)
+    }
+  }
+}
+#endif
 
 #if os(macOS) || os(visionOS)
 public struct VoiceInputFeedback: View {

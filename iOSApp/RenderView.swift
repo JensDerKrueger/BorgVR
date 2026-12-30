@@ -340,8 +340,6 @@ struct RenderView: View {
         .ignoresSafeArea()
 
       MobileMetalView(renderSurface: renderSurface)
-        .onAppear { renderSurface.onThreeFingerTap = voiceAgent.startVoiceShortcut }
-        .onDisappear { renderSurface.onThreeFingerTap = nil }
         .gesture(interactionGesture)
         .simultaneousGesture(zoomGesture)
         .simultaneousGesture(doubleTapInteractionGesture)
@@ -366,6 +364,12 @@ struct RenderView: View {
         }
       }
 
+    }
+    .overlay(alignment: .bottomTrailing) {
+      if !shows2DEditor, case .rendering = appModel.datasetSessionState {
+        VoiceShortcutButton(agent: voiceAgent)
+          .padding(16)
+      }
     }
     .overlay {
       if case .opening(let dataset, _) = appModel.datasetSessionState,

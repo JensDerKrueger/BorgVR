@@ -127,7 +127,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
     speech.cancelInput()
   }
 
-  private var canStartShortcut: Bool {
+  var canStartShortcut: Bool {
     isAvailable && !busy && connectionState != .connecting && !speech.isMicrophoneActive && pushToTalk == nil
   }
 
