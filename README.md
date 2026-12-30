@@ -28,7 +28,8 @@ The current development version is **3.9**. The SharePlay wire protocol is versi
 - **TerminalServerApp**: command-line dataset server.
 - **TerminalConverterApp**: command-line dataset conversion tool.
 - **BORGVRServerCPP**: cross-platform C++17 implementation of the dataset server protocol,
-  including synchronization and the embedded WebGPU frontend.
+  including synchronization, the embedded WebGPU frontend, and an optional
+  [headless Vulkan renderer](#headless-vulkan-renderer).
 - **web**: responsive WebGPU renderer served directly by a BorgVR server.
 - **Model serving**: optional self-hosted vLLM and an HTTPS proxy, with
   [English](BorgVRAgentServer/README.md) / [German](BorgVRAgentServer/README.de.md) guides
@@ -511,7 +512,8 @@ TransferFunctions/      Bundled transfer-function presets
   17.0 or newer, macOS 15.2 or newer, and visionOS 26.0 or newer.
 - Apple development signing for device and App Store builds.
 - A C++17 compiler and `make` for the standalone C++ server on macOS or Linux. A Visual Studio
-  solution is also included for Windows.
+  solution is also included for Windows. Vulkan is only needed for
+  [server-side GPU rendering](#headless-vulkan-renderer).
 - A browser with WebGPU support for the browser renderer. WebGPU on iPhone and iPad requires
   iOS/iPadOS 26 or newer.
 
@@ -933,6 +935,79 @@ to select developer/debug, info, warning, or error output, `i` to repeat the sta
 Like the Swift server, the C++ server accepts its password through `BORGVR_SERVER_PASSWORD` when
 `--password` is omitted. Its network layer bounds requests and response batches and applies connection timeouts.
 Rejected commands and invalid client-supplied dataset IDs are not echoed into logs.
+
+### Headless Vulkan renderer
+
+**You do not need the Vulkan SDK** for the standard C++ dataset server, the Swift apps
+(Metal), or the browser renderer (WebGPU). Enable `SERVER_RENDERER=1` only if you want
+the C++ server to run local GSC scripts, for example to render a volume to PNG without
+a window or display server. Run the following build commands from `BORGVRServerCPP`.
+
+#### Linux
+
+The build needs Vulkan headers and the loader link library. On Debian or Ubuntu the
+distribution packages suffice; the full LunarG SDK is not required.
+
+```sh
+sudo apt update
+sudo apt install build-essential libvulkan-dev
+make SERVER_RENDERER=1
+make SERVER_RENDERER=1 test-renderer
+```
+
+Running the binary or the GPU tests requires the Vulkan loader (`libvulkan1`) and a
+Vulkan 1.1 or newer compute-capable driver for your GPU. Installing the headers alone
+does not install the GPU driver. To check which devices the loader sees, optionally
+install `vulkan-tools` and run `vulkaninfo --summary`.
+
+#### Windows
+
+Install the [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home) and restart Visual
+Studio so it picks up `VULKAN_SDK`. Open `BorgVRServer.sln` and select **Debug Renderer**
+or **Release Renderer**. Plain **Debug** and **Release** build without Vulkan.
+
+The project uses the headers under `%VULKAN_SDK%\Include` and the target architecture's
+`vulkan-1.lib`. Native x64 and ARM64 builds use `Lib`. For cross-compilation, install
+`Lib-X64` on ARM64 hosts or `Lib-ARM64` on x64 hosts. From a Developer Command Prompt:
+
+```bat
+msbuild BorgVRServer.sln /p:Configuration="Release Renderer" /p:Platform=x64
+```
+
+To run a prebuilt renderer, only the Vulkan loader (`vulkan-1.dll`) and a GPU driver
+with Vulkan 1.1 compute support are required, not the SDK.
+
+#### macOS
+
+The C++ renderer uses [MoltenVK](https://formulae.brew.sh/formula/molten-vk) to run
+Vulkan on Metal. The build uses its headers and statically links `lib/libMoltenVK.a`
+for the target architecture. No full Vulkan SDK or separate runtime loader is needed.
+
+```sh
+brew install molten-vk
+make SERVER_RENDERER=1 MOLTENVK_ROOT="$(brew --prefix molten-vk)" all test-renderer
+```
+
+For the C++ Xcode project, also set `SERVER_MOLTENVK=1` alongside `SERVER_RENDERER=1`
+and set `MOLTENVK_ROOT` to the same prefix. With `make SERVER_RENDERER=1` alone,
+GSC works but graphics commands report a runtime error. In this configuration
+`test-renderer` checks that error instead of testing the GPU.
+
+#### Shader development and verification
+
+The repository includes precompiled SPIR-V, so you only need `glslc` when changing
+shaders. Vulkan validation layers are optional debugging tools. See the
+[renderer guide](BORGVRServerCPP/Renderer/README.md) for shader rebuild commands
+and example scripts. To verify a GPU-enabled build, run the following command on
+Linux or macOS, or substitute the path to the built executable on Windows:
+
+```sh
+./build/borgvr_server -d .. --gsc Renderer/volume.gsc
+```
+
+This renders the bundled head dataset, writes `head-bones.png` and `head-surface.png`
+in the working directory (overwriting existing files), and exits without listening
+for network connections.
 
 ### Apple Vision Pro development
 
