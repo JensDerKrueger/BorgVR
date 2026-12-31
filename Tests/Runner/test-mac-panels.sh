@@ -4,6 +4,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD_DIR="${TMPDIR:-/tmp}/borgvr-mac-panel-tests"
 mkdir -p "$BUILD_DIR/swift-module-cache"
 swiftc -module-cache-path "$BUILD_DIR/swift-module-cache" \
+  "$ROOT/macOSApp/MainWindowPreferences.swift" \
   "$ROOT/macOSApp/DockingController.swift" \
   "$ROOT/macOSApp/PanelWindow.swift" \
   "$ROOT/Tests/UI/DockingControllerTests.swift" \

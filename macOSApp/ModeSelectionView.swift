@@ -93,6 +93,7 @@ struct ModeSelectionView: View {
         VoiceAgentButton(agent: voiceAgent, fullWidth: true)
           .controlSize(.large)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .modifier(MenuButtonFocusRing())
 
         if storedAppModel.enableDatasetServer {
           Divider()
@@ -187,10 +188,37 @@ struct ModeSelectionView: View {
     .buttonStyle(.bordered)
     .controlSize(.large)
     .frame(maxWidth: .infinity)
+    .modifier(MenuButtonFocusRing())
     .help(
       shortcut.map { MacKeyboardShortcut.help(title, shortcut: $0) }
         ?? String(localized: String.LocalizationValue(title))
     )
+  }
+}
+
+// SwiftUI's separate focus ring can retain the old button width during live resize.
+private struct MenuButtonFocusRing: ViewModifier {
+  @FocusState private var focused: Bool
+  @Environment(\.appearsActive) private var appearsActive
+
+  func body(content: Content) -> some View {
+    content
+      .focusEffectDisabled()
+      .focused($focused)
+      .overlay {
+        if focused && appearsActive {
+          ringShape
+            .stroke(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
+            .padding(-1.5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
+  }
+
+  private var ringShape: AnyShape {
+    if #available(macOS 26, *) { return AnyShape(Capsule(style: .circular)) }
+    return AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
   }
 }
 

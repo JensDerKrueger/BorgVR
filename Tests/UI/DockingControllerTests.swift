@@ -9,7 +9,39 @@ struct MacCommandRequest {
 @main
 @MainActor
 struct DockingControllerTests {
+  static func testMainWindowMigration() {
+    let suite = "BorgVR.FrameTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let key = "NSWindow Frame BorgVRMain-AppWindow-1"
+    let frame = "125 120 468 256 0 0 1728 1117 "
+    let otherFrame = "50 100 1200 820 0 0 1728 1117 "
+    let old = "NSWindow Frame SwiftUI.WindowGroup<SwiftUI.ModifiedContent<BorgVR.ContentView, SwiftUI.(unknown context at $10b8555d4).Modifier>>-1-AppWindow-1"
+    let another = old.replacingOccurrences(of: "$10b8555d4", with: "$10a111111")
+    let unrelated: [String: Any] = [
+      "NSWindow Frame BorgVR.Lighting": otherFrame,
+      old.replacingOccurrences(of: "BorgVR.ContentView", with: "BorgVR.OtherView"): frame,
+      "assistant.modelProfiles": Data([1, 2, 3]),
+      "sharePlayDisplayNameOnboardingCompleted": true
+    ]
+    func check(_ input: [String: String], expected: String?) {
+      var before = unrelated
+      input.forEach { before[$0.key] = $0.value }
+      defaults.setPersistentDomain(before, forName: suite)
+      var after = unrelated
+      after[key] = expected
+      for _ in 0..<2 {
+        MainWindowPreferences.migrateLegacyFrames(in: defaults, domain: suite)
+        precondition(NSDictionary(dictionary: defaults.persistentDomain(forName: suite)!).isEqual(to: after))
+      }
+    }
+    check([old: frame, another: frame, String(old.dropLast()) + "2": otherFrame], expected: frame)
+    check([old: frame, another: otherFrame], expected: nil)
+    check([old: frame, key: otherFrame], expected: otherFrame)
+  }
+
   static func main() {
+    testMainWindowMigration()
     let suite = "BorgVR.PanelTests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }

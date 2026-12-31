@@ -100,6 +100,7 @@ struct macOSApp: App {
   @StateObject private var windowAutomation = MacWindowAutomation()
 
   init() {
+    MainWindowPreferences.migrateLegacyFrames()
     let appModel = AppModel()
     let renderingParameters = RenderingParameters()
     let appSettings = AppSettings()
@@ -160,7 +161,7 @@ struct macOSApp: App {
   }
 
   var body: some Scene {
-    WindowGroup("BorgVR") {
+    WindowGroup("BorgVR", id: MainWindowPreferences.sceneID) {
       ContentView()
         .alert("Unable to Save Recording", isPresented: Binding(
           get: { recordingSaveError != nil }, set: { if !$0 { recordingSaveError = nil } }
