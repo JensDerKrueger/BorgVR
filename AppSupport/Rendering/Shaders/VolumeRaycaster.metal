@@ -223,11 +223,15 @@ inline bool usesParallelProjection(FragmentUniforms uniforms) {
 }
 
 inline bool outsideTransferSupport(float4 values, FragmentUniforms uniforms) {
+#ifdef VISION_TF_BASELINE
+  return false;
+#else
   float4 uv = values * uniforms.transferBias;
   for (int c = 0; c < VOLUME_COMPONENT_COUNT; ++c) {
     if (uv[c] >= uniforms.transferMinimum[c] && uv[c] <= uniforms.transferMaximum[c]) return false;
   }
   return true;
+#endif
 }
 
 inline float distanceFromCameraInNormalizedVolumeSpace(FragmentUniforms uniforms,

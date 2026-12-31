@@ -199,9 +199,19 @@ struct RenderView: View {
         || displayedRenderModeIDs.count > 1
       {
         VStack(spacing: 6) {
-          Text("render_picker_title")
-            .font(.headline)
-            .bold()
+          HStack(spacing: 24) {
+            Text("render_picker_title")
+              .font(.headline)
+              .bold()
+            if runtimeAppModel.activeDatasetInfo?.channelInterpretation == .independentChannels {
+              @Bindable var runtime = runtimeAppModel
+              Toggle("TF Min/Max", isOn: $runtime.tfBoundsEnabled)
+                .toggleStyle(.switch)
+                .fixedSize()
+                .disabled(sharedAppModel.brickVis || sharedAppModel.renderMode.is2D ||
+                  sharedAppModel.renderMode == .isoValue)
+            }
+          }
 
           if let interpretation = runtimeAppModel.activeDatasetInfo?.channelInterpretation,
             interpretation != .independentChannels

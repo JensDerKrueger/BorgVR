@@ -96,10 +96,9 @@ final actor VisionVolumeRenderer {
   var uniformBufferVertex: AlignedBuffer<VertexUniformsArray>
   /// A dynamic buffer for fragment uniforms.
   var uniformBufferFragment: AlignedBuffer<FragmentUniformsArray>
-  /// Render pipeline state for transfer function rendering.
-  var pipelineStateTF: MTLRenderPipelineState
-  /// Render pipeline state for transfer function rendering with lighting.
-  var pipelineStateTFL: MTLRenderPipelineState
+  typealias TFComparison = (optimized: MTLRenderPipelineState, baseline: MTLRenderPipelineState)
+  let pipelineStateTF: TFComparison
+  let pipelineStateTFL: TFComparison
   var pipelineStateTF2D: MTLRenderPipelineState
   var pipelineStateTF2DLit: MTLRenderPipelineState
   private let renderTF2D = RenderTransferFunction2DSet()
@@ -514,7 +513,7 @@ extension VisionVolumeRenderer {
                                              borgVRMetaData: BORGVRMetaData,
                                              atlasTexture: MTLTexture,
                                              hasTable: GPUHashtable) throws ->
-  (MTLRenderPipelineState, MTLRenderPipelineState,
+  (TFComparison, TFComparison,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
@@ -565,6 +564,24 @@ extension VisionVolumeRenderer {
     pipelineDescriptorTFL.colorAttachments[1].pixelFormat = .r32Float
     pipelineDescriptorTFL.depthAttachmentPixelFormat = layerRenderer.configuration.depthFormat
     pipelineDescriptorTFL.maxVertexAmplificationCount = layerRenderer.properties.viewCount
+
+    // Compile out the bounds check entirely so the baseline pays no per-sample test cost.
+    let baselineLibrary: MTLLibrary?
+    if borgVRMetaData.channelInterpretation == .independentChannels {
+      preprocessorMacros["VISION_TF_BASELINE"] = NSNumber(value: 1)
+      compileOptions.preprocessorMacros = preprocessorMacros
+      baselineLibrary = try device.makeLibrary(source: shaderSource, options: compileOptions)
+    } else {
+      baselineLibrary = nil
+    }
+    func comparison(_ descriptor: MTLRenderPipelineDescriptor) throws -> TFComparison {
+      let optimized = try device.makeRenderPipelineState(descriptor: descriptor)
+      guard let baselineLibrary else { return (optimized, optimized) }
+      let baseline = descriptor.copy() as! MTLRenderPipelineDescriptor
+      baseline.label = (descriptor.label ?? "1D TF") + " (no Min/Max)"
+      baseline.fragmentFunction = baselineLibrary.makeFunction(name: descriptor.fragmentFunction!.name)
+      return (optimized, try device.makeRenderPipelineState(descriptor: baseline))
+    }
 
     func make2DState(_ name: String) throws -> MTLRenderPipelineState {
       let descriptor = pipelineDescriptorTFL.copy() as! MTLRenderPipelineDescriptor
@@ -746,8 +763,8 @@ extension VisionVolumeRenderer {
     pipelineDescriptorMarkerCompositeDepth.colorAttachments[0].isBlendingEnabled = false
 
     return (
-      try device.makeRenderPipelineState(descriptor: pipelineDescriptorTF),
-      try device.makeRenderPipelineState(descriptor: pipelineDescriptorTFL),
+      try comparison(pipelineDescriptorTF),
+      try comparison(pipelineDescriptorTFL),
       try make2DState("volumeFragmentShaderTF2D"),
       try make2DState("volumeFragmentShaderTF2DLighting"),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorIso),
@@ -1922,15 +1939,15 @@ extension VisionVolumeRenderer {
     if frameState.brickVisualization {
       renderEncoder.setRenderPipelineState(pipelineStateBrickVis)
     } else if borgData.getMetadata().channelInterpretation != .independentChannels {
-      renderEncoder.setRenderPipelineState(pipelineStateTF)
+      renderEncoder.setRenderPipelineState(pipelineStateTF.optimized)
     } else {
       switch frameState.renderMode {
         case .isoValue:
           renderEncoder.setRenderPipelineState(pipelineStateIso)
-        case .transferFunction1D:
-          renderEncoder.setRenderPipelineState(pipelineStateTF)
-        case .transferFunction1DLighting:
-          renderEncoder.setRenderPipelineState(pipelineStateTFL)
+        case .transferFunction1D, .transferFunction1DLighting:
+          let pair = frameState.renderMode == .transferFunction1D ? pipelineStateTF : pipelineStateTFL
+          let optimized = runtimeAppModel.useTFBounds.withLock { $0 }
+          renderEncoder.setRenderPipelineState(optimized ? pair.optimized : pair.baseline)
         case .transferFunction2D:
           renderEncoder.setRenderPipelineState(pipelineStateTF2D)
         case .transferFunction2DLighting:
