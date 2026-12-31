@@ -9,7 +9,7 @@ public struct TransferFunctionHistogram: Hashable {
       heights = []
       return
     }
-    // A large background peak should not hide less common structures.
+    // Keep rare values visible regardless of the scale selected for the TF curves.
     let peak = log1p(Double(max(1, counts.max() ?? 0)))
     heights = counts.map { log1p(Double($0)) / peak }
   }
@@ -194,11 +194,7 @@ struct TF1DCurves {
         let x = rect.minX + CGFloat(col) * cellSize
         let y = rect.minY + CGFloat(row) * cellSize
 
-        let alignedX = x.rounded(.down)
-        let alignedY = y.rounded(.down)
-
-        let cellRect = CGRect(x: alignedX, y: alignedY,
-                              width: cellSize, height: cellSize)
+        let cellRect = CGRect(x: x, y: y, width: cellSize, height: cellSize).intersection(rect)
         let isLight = (row + col) % 2 == 0
 
         if isLight {

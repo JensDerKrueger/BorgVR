@@ -14,7 +14,8 @@ struct TF1DGraph: View {
       let ribbon = bottomRibbonHeight > 0
         ? CGRect(x: 0, y: rect.maxY, width: bounds.width, height: bottomRibbonHeight)
         : rect.insetBy(dx: 0, dy: rect.height * 0.38)
-      transferFunction.drawCheckerboard(in: context, rect: bounds)
+      context.fill(Path(bounds), with: .color(Color(white: 0.7)))
+      transferFunction.drawCheckerboard(in: context, rect: ribbon)
       histogram.draw(in: context, rect: rect, color: .black)
       transferFunction.drawRibbon(in: context, rect: ribbon)
       transferFunction.drawGrid(in: context, rect: rect)

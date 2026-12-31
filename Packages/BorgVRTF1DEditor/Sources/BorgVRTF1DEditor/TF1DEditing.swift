@@ -5,18 +5,29 @@ public enum TF1DYScale: String {
 
   public static let preferenceKey = "tf1d.logScaleY"
 
-  // The byte range maps to eight octaves with an exact zero at the bottom.
+  // Four octaves keep the first byte step near 2% of the plot height.
+  private static let octaves: Float = 4
+  private static let gain = exp2(octaves) - 1
+
   func height(for value: Float) -> Float {
-    self == .linear ? value : log2(1 + 255 * value) / 8
+    self == .linear ? value : log2(1 + Self.gain * value) / Self.octaves
   }
 
   func value(at height: Float) -> Float {
     let h = min(1, max(0, height))
-    return self == .linear ? h : (exp2(8 * h) - 1) / 255
+    return self == .linear ? h : (exp2(Self.octaves * h) - 1) / Self.gain
   }
 
   func moving(_ value: Float, by delta: Float) -> Float {
     delta == 0 ? value : self.value(at: height(for: value) + delta)
+  }
+}
+
+extension TF1DBand {
+  func positioned(at point: CGPoint, in plot: CGSize, yScale: TF1DYScale) -> Self {
+    var band = positioned(at: point.x, width: plot.width)
+    band.opacity = yScale.value(at: Float(1 - point.y / max(1, plot.height)))
+    return band
   }
 }
 

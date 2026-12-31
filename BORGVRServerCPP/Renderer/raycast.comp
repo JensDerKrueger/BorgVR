@@ -194,6 +194,8 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
   vec3 entry = o + start * d;
   vec3 ray = (end - start) * d;
   float oversampling=setting(28u);
+  // Two samples per voxel at unit oversampling, even across the full interior diagonal.
+  int brickSampleLimit=int(ceil(2.0*sqrt(3.0)*float(inner)*oversampling));
   float phase=0.5;
   if ((view.flags&128u)!=0u) {
     // Shift relative to measurement coverage. Keep the same phase on page resumes.
@@ -278,7 +280,7 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     if (visibility==0u) { t=exitT; continue; }
     pageOrigin = vec3(uvec3(slot % atlas.x, (slot / atlas.x) % atlas.y, slot / (atlas.x * atlas.y)) * view.side);
     float segmentLength = length((exitT-t)*ray*levelSize/pool);
-    int steps = clamp(int(ceil(segmentLength/stepSize)),1,int(2.0*float(view.side)*oversampling));
+    int steps = clamp(int(ceil(segmentLength/stepSize)),1,brickSampleLimit);
     float opacityScale = exp2(float(lod))*segmentLength/(float(steps)*stepSize*oversampling);
     // The sample lattice stays fixed. Split adaptive spans at cell boundaries
     // only on mixed pages, never on a fully visible brick.
@@ -344,11 +346,11 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
           offset+=count;
         }
         if (color.a<=0.0) continue;
-        color.a=1.0-pow(1.0-color.a,opacityScale*float(span));
-        if (lighting && color.a>0.01) {
+        if (lighting) {
           if (!twoD) g=gradient(p,1.0/levelSize,c);
           color.rgb=lit(color.rgb,g,normalize(-direction));
         }
+        color.a=1.0-pow(1.0-color.a,opacityScale*float(span));
         if (picking) {
           float contribution=(1.0-acc.a)*color.a;
           if (contribution>strongest) { strongest=contribution; hit=sampleT; }

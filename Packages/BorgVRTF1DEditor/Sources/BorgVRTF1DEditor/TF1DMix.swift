@@ -18,6 +18,12 @@ struct TF1DBand: Identifiable, Equatable, Codable, Sendable {
     return Self(color: SIMD3(rgb))
   }
 
+  func positioned(at x: CGFloat, width: CGFloat) -> Self {
+    var result = self
+    result.center = min(1, max(0, Float(x / max(1, width))))
+    return result
+  }
+
   func moved(centerBy dx: Float = 0, opacityBy dy: Float = 0) -> Self {
     var result = self
     result.center = min(1, max(0, center + dx))

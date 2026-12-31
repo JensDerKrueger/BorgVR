@@ -4,7 +4,8 @@ import XCTest
 final class TF1DEditingTests: XCTestCase {
   private let size = CGSize(width: 8, height: 8)
 
-  func testYScaleRoundTripsEveryByteThroughTheBrush() {
+  func testYScaleRoundTripsEveryByteThroughBrushAndBandPlacement() {
+    let band = TF1DBand.newBand()
     for scale in [TF1DYScale.linear, .logarithmic] {
       for byte in 0...255 {
         let height = scale.height(for: Float(byte) / 255)
@@ -13,14 +14,32 @@ final class TF1DEditingTests: XCTestCase {
         var stroke = TF1DStroke()
         stroke.paint(&samples, at: point, in: size, channels: [0, 3], yScale: scale)
         XCTAssertEqual(samples[0], [UInt8(byte), 0, 0, UInt8(byte)])
+        let placed = band.positioned(at: point, in: size, yScale: scale)
+        XCTAssertEqual(placed.opacity, Float(byte) / 255, accuracy: 1e-6)
       }
     }
   }
 
+  func testBandPlacementPreservesPreviewIdentityAndColor() {
+    let band = TF1DBand.newBand()
+    let point = CGPoint(x: 2, y: 4)
+    let preview = band.positioned(at: point, in: size, yScale: .logarithmic)
+    let placed = band.positioned(at: point, in: size, yScale: .linear)
+    XCTAssertEqual(placed.center, 0.25)
+    XCTAssertEqual(placed.opacity, 0.5)
+    XCTAssertEqual(preview.opacity, 0.2, accuracy: 1e-6)
+    XCTAssertEqual(preview.positioned(at: point, in: size, yScale: .linear), placed)
+    XCTAssertEqual(placed.id, band.id)
+    XCTAssertEqual(placed.color, band.color)
+    XCTAssertEqual(band.positioned(at: -1, width: 640).center, 0)
+    XCTAssertEqual(band.positioned(at: 641, width: 640).center, 1)
+  }
+
   func testLogarithmicBandDrag() {
     let scale = TF1DYScale.logarithmic
-    XCTAssertEqual(scale.height(for: 15 / 255), 0.5, accuracy: 1e-6)
-    XCTAssertEqual(scale.moving(0, by: 0.5), 15 / 255, accuracy: 1e-6)
+    XCTAssertEqual(scale.height(for: 1 / 255), 0.0206, accuracy: 0.0001)
+    XCTAssertEqual(scale.height(for: 51 / 255), 0.5, accuracy: 1e-6)
+    XCTAssertEqual(scale.moving(0, by: 0.5), 51 / 255, accuracy: 1e-6)
     XCTAssertEqual(scale.moving(0.007, by: 0), 0.007)
     XCTAssertEqual(scale.moving(0.01, by: -1), 0)
     XCTAssertEqual(scale.moving(0.1, by: 1), 1)

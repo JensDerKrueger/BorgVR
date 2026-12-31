@@ -257,12 +257,13 @@ struct VisionApp: App {
         .environment(sharedAppModel)
         .environmentObject(storedAppModel)
         .frame(
-          minWidth: is2D ? 900 : 400, maxWidth: is2D ? 1100 : 600,
-          minHeight: is2D ? 640 : 1100, maxHeight: is2D ? 810 : 1100
+          minWidth: is2D ? 900 : 1000, maxWidth: is2D ? 1100 : 1440,
+          minHeight: is2D ? 640 : 560, maxHeight: is2D ? 810 : 840
         )
     }
     .windowResizability(.contentSize)
-    .defaultSize(width: 940, height: 710)
+    .defaultSize(width: sharedAppModel.renderMode.is2D ? 940 : 1100,
+                 height: sharedAppModel.renderMode.is2D ? 710 : 600)
 
     // Iso-Value Editor Window
     WindowGroup(id: "IsovalueEditorView") {

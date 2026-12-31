@@ -401,6 +401,11 @@ inline RayProgress rayProgress(device uint4 *state, uint2 layout, float4 pixel, 
 
 // MARK: - Transfer Function Fragment Shader
 
+// Two samples per voxel at unit oversampling, even across the full interior diagonal.
+inline int brickSampleLimit(float oversampling) {
+  return int(ceil(2.0f * sqrt(3.0f) * float(BRICK_INNER_SIZE) * oversampling));
+}
+
 // Integer spans stay on the base sampling lattice and stop at the current cell boundary.
 inline int opacitySamplingSpan(float accumulatedOpacity, int remaining) {
   int span = accumulatedOpacity >= 0.85 ? 4 : (accumulatedOpacity >= 0.5 ? 2 : 1);
@@ -510,7 +515,7 @@ inline VolumeFragmentOutput raycastTransferFunction(
       float segmentLength = length(brickResult.poolBrickInfo.poolExitCoords
                                    - brickResult.poolBrickInfo.poolEntryCoords);
       int iSteps = int(ceil(segmentLength / stepSize));
-      iSteps = min(int(2*BRICK_SIZE*oversampling),iSteps);
+      iSteps = min(brickSampleLimit(oversampling), iSteps);
       float actualStepScale = segmentLength / max(float(iSteps) * stepSize, 1e-6);
       float ocFactor = float(1 << iLOD) * actualStepScale / oversampling;
 
@@ -773,7 +778,7 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
       float segmentLength = length(brickResult.poolBrickInfo.poolExitCoords
                                    - brickResult.poolBrickInfo.poolEntryCoords);
       int iSteps = int(ceil(segmentLength / stepSize));
-      iSteps = min(int(2*BRICK_SIZE*oversampling),iSteps);
+      iSteps = min(brickSampleLimit(oversampling), iSteps);
       float actualStepScale = segmentLength / max(float(iSteps) * stepSize, 1e-6);
       float ocFactor = float(1 << iLOD) * actualStepScale / oversampling;
 
@@ -838,13 +843,10 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
               volumeValues, uniforms.transferBias, s, transferFunc, transferFunc2, transferFunc3, transferFunc4
             );
           }
+          // Visibility for shading must not depend on the step length used for compositing.
           bool needsLighting = false;
           for (int channel = 0; channel < VOLUME_COMPONENT_COUNT; ++channel) {
-            float correctedAlpha = 1.0 - pow(
-              1.0 - transferSamples.values[channel].a,
-              sampleOcFactor
-            );
-            needsLighting = needsLighting || correctedAlpha > 0.01;
+            needsLighting = needsLighting || transferSamples.values[channel].a > 0.0f;
           }
 
           half3 posInView = half3(0.0);
@@ -859,6 +861,7 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
 
           for (int channel = 0; channel < VOLUME_COMPONENT_COUNT; ++channel) {
             float4 current = transferSamples.values[channel];
+            if (current.a <= 0.0f) continue;
             current.a = 1.0 - pow(1.0 - current.a, sampleOcFactor);
             float contribution = (1.0 - interactionOpacity) * current.a;
             if (contribution > strongestContribution) {
@@ -867,7 +870,7 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
             }
             interactionOpacity += contribution;
 
-            if (Lit && current.a > 0.01) {
+            if constexpr (Lit) {
               float3 normal = componentNormal(
                 componentGradients,
                 channel,
@@ -1045,7 +1048,7 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                             length(brickResult.poolBrickInfo.poolExitCoords
                                    - brickResult.poolBrickInfo.poolEntryCoords) / stepSize
                             ));
-      iSteps = min(int(2*BRICK_SIZE*oversampling),iSteps);
+      iSteps = min(brickSampleLimit(oversampling), iSteps);
       #if VOLUME_SUBBRICK_SKIPPING
       uint visibility = subbrickEnabled ? subbrickMasks[brickResult.pageIndex * SUBBRICK_MASK_STRIDE] : 2u;
       SubbrickSampleTraversal subbricks;

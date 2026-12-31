@@ -283,6 +283,7 @@ enum VolumeSubbrickTests {
         float opacity = float((index >> 3) % 4) * 0.3;
         float baseScale = (index & 1) ? 0.5 : 1.5;
         int i = 0, reads = 0, flags = 0;
+        if (float(brickSampleLimit(2.0f)) < 4.0f * length(float3(float(BRICK_INNER_SIZE)))) flags |= 4;
         if (opacitySamplingSpan(0.49999, 7) != 1 || opacitySamplingSpan(0.5, 7) != 2 ||
             opacitySamplingSpan(0.84999, 7) != 2 || opacitySamplingSpan(0.85, 7) != 4 ||
             opacitySamplingSpan(0.9, 3) != 3 || opacitySamplingSpan(0.9, 1) != 1) flags |= 1;
@@ -603,6 +604,19 @@ enum VolumeSubbrickTests {
         "Blue-noise sampling changed with subbrick skipping in \(name)")
       uniforms.uniforms.0.sampleJitter = 1
     }
+
+    // At 8x, even the 16/255 plateau falls below 1% alpha per step.
+    // With no illumination it must still absorb light, not emit its TF color.
+    twoDimensional = false
+    d.fragmentFunction = library.makeFunction(name: "volumeFragmentShaderTFLighting")
+    let lit = try device.makeRenderPipelineState(descriptor: d)
+    uniforms.uniforms.0.oversampling = 8
+    uniforms.uniforms.0.ambientLightColor = .zero
+    uniforms.uniforms.0.diffuseLightColor = .zero
+    uniforms.uniforms.0.specularLightColor = .zero
+    let dark = try render(lit, enabled: false).color
+    try require(dark.contains { $0.w > 0 } && dark.allSatisfy { $0.x == 0 && $0.y == 0 && $0.z == 0 },
+      "Low-alpha samples bypassed lighting or lost their opacity")
   }
 
   static func verifyOpacitySampling(device: MTLDevice, queue: MTLCommandQueue, library: MTLLibrary) throws {
@@ -624,6 +638,7 @@ enum VolumeSubbrickTests {
       let initial = Double((index >> 3) % 4) * 0.3
       let transmission = (0..<(1 + index % 4)).reduce(1.0) { $0 * pow(1 - 0.0025 * Double($1 + 1), scale) }
       let expected = 1 - (1 - initial) * pow(transmission, Double(total))
+      try require(Int(data[index].w) & 4 == 0, "Sample limit truncates a brick diagonal")
       try require(abs(Double(data[index].x) - expected) < 2e-5 && data[index].z == Float(total) && data[index].w == 0,
         "Opacity correction/threshold/cell clipping failed: \(index), \(data[index]), expected \(expected)")
       reduced = reduced || data[index].y < Float(total)

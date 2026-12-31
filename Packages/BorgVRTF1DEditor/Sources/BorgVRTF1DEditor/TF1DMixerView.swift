@@ -134,6 +134,8 @@ private struct BandEditor<Commands: View>: View {
   @State private var previewOwner = UUID()
   @State private var preview: [SIMD4<UInt8>]?
   @State private var draft: Draft?
+  @State private var nextBand = TF1DBand.newBand()
+  @GestureState private var placing: Draft?
   @GestureState private var dragging: TF1DBand?
   @Environment(\.self) private var environment
 
@@ -146,27 +148,24 @@ private struct BandEditor<Commands: View>: View {
   }
 
   private var ribbonHeight: CGFloat {
-    draft == nil && !recipe.bands.isEmpty ? eyeSize : 0
+    // Keep the plot geometry stable when the first band is committed.
+    draft == nil ? eyeSize : 0
   }
 
   var body: some View {
     VStack(spacing: 8) {
       GeometryReader { proxy in
+        let plot = CGSize(width: proxy.size.width, height: max(1, proxy.size.height - ribbonHeight))
         TF1DGraph(transferFunction: TF1DCurves(data: preview ?? committed, yScale: yScale),
                   histogram: histogram, maxSampleCount: max(2, Int(proxy.size.width * 2)),
                   bottomRibbonHeight: ribbonHeight)
           .clipShape(RoundedRectangle(cornerRadius: 6))
           .contentShape(Rectangle())
-          .gesture(DragGesture(minimumDistance: 0).onChanged { event in
-            let x = Float(event.location.x / max(1, proxy.size.width))
-            if draft == nil { draft = Draft(band: .newBand(), solo: true) }
-            draft?.band.center = min(1, max(0, x))
-          })
+          .gesture(placementGesture(in: plot))
           .accessibilityAction(named: title("Explore")) {
-            if draft == nil { draft = Draft(band: .newBand(), solo: true) }
+            if draft == nil { finish(replacing(nextBand)) }
           }
-        if ribbonHeight > 0 {
-          let plot = CGSize(width: proxy.size.width, height: proxy.size.height - ribbonHeight)
+        if ribbonHeight > 0 && !recipe.bands.isEmpty {
           ForEach(recipe.bandsByCenter) { band in
             if band.enabled { bandHandle(band, in: plot) }
           }
@@ -190,7 +189,7 @@ private struct BandEditor<Commands: View>: View {
         commands
       }
     }
-    .onChange(of: draft ?? dragging.map { Draft(band: $0, solo: false) }) { _, value in
+    .onChange(of: draft ?? placing ?? dragging.map { Draft(band: $0, solo: false) }) { _, value in
       guard let value else { stopPreview(); return }
       let mix = value.solo
         ? TF1DMix(original: recipe.original, bands: [soloBand(value.band)])
@@ -235,6 +234,24 @@ private struct BandEditor<Commands: View>: View {
     return band
   }
 
+  private func placementGesture(in plot: CGSize) -> some Gesture {
+    // Keep the random color and ID stable even if GestureState resets before onEnded.
+    return DragGesture(minimumDistance: 0)
+      .updating($placing) { event, state, _ in
+        guard draft == nil, event.startLocation.y < plot.height else { return }
+        state = Draft(band: nextBand.positioned(at: event.location, in: plot, yScale: yScale), solo: true)
+      }
+      .onChanged { event in
+        if let band = draft?.band {
+          draft?.band = band.positioned(at: event.location.x, width: plot.width)
+        }
+      }
+      .onEnded { event in
+        guard draft == nil, event.startLocation.y < plot.height else { return }
+        finish(replacing(nextBand.positioned(at: event.location, in: plot, yScale: yScale)))
+      }
+  }
+
   private func bandDrag(_ band: TF1DBand, width: CGFloat, height: CGFloat) -> some Gesture {
     // SwiftUI can reset GestureState before onEnded, so derive both values from the original band.
     func adjusted(_ movement: CGSize) -> TF1DBand {
@@ -254,9 +271,8 @@ private struct BandEditor<Commands: View>: View {
 
   private func bandHandle(_ band: TF1DBand, in size: CGSize) -> some View {
     let current = displayed(band)
-    let height = max(1, size.height - 16)
     let x = min(max(14, size.width * CGFloat(current.center)), size.width - 14)
-    let y = 8 + height * CGFloat(1 - yScale.height(for: current.opacity))
+    let y = min(max(8, size.height * CGFloat(1 - yScale.height(for: current.opacity))), size.height - 8)
     return Capsule()
       .fill(swatch(band))
       .overlay(Capsule().strokeBorder(.white, lineWidth: 2))
@@ -265,7 +281,7 @@ private struct BandEditor<Commands: View>: View {
       .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
       .frame(width: 40, height: 40)
       .contentShape(Rectangle())
-      .gesture(bandDrag(band, width: max(1, size.width), height: height))
+      .gesture(bandDrag(band, width: max(1, size.width), height: size.height))
       .onTapGesture(count: 2) { draft = Draft(band: band, solo: false) }
       .position(x: x, y: y)
       .zIndex(dragging?.id == band.id ? 1 : 0)
@@ -363,7 +379,6 @@ private struct BandEditor<Commands: View>: View {
 
   private func adjustment(_ value: Binding<Draft>) -> some View {
     let band = value.band
-    let existing = recipe.bands.contains { $0.id == band.wrappedValue.id }
     let style = HStack(spacing: 10) {
       Picker(selection: band.shape) {
         title("Pulse").tag(TF1DBand.Shape.pulse)
@@ -379,20 +394,16 @@ private struct BandEditor<Commands: View>: View {
       }), supportsOpacity: false) { title("Color") }
       .labelsHidden()
       Spacer(minLength: 0)
-      if !recipe.bands.isEmpty {
-        Toggle(isOn: value.solo) { title("Solo") }.toggleStyle(.button)
-      }
+      Toggle(isOn: value.solo) { title("Solo") }.toggleStyle(.button)
     }
     let actions = HStack {
-      if existing {
-        Button(role: .destructive) {
-          var mix = recipe
-          mix.bands.removeAll { $0.id == band.wrappedValue.id }
-          finish(mix)
-        } label: { Image(systemName: "trash") }
-        .help(title("Remove band"))
-        .accessibilityLabel(title("Remove band"))
-      }
+      Button(role: .destructive) {
+        var mix = recipe
+        mix.bands.removeAll { $0.id == band.wrappedValue.id }
+        finish(mix)
+      } label: { Image(systemName: "trash") }
+      .help(title("Remove band"))
+      .accessibilityLabel(title("Remove band"))
       Spacer(minLength: 0)
       Button { draft = nil } label: { title("Cancel") }
       Button { finish(replacing(band.wrappedValue)) } label: { title("Apply") }

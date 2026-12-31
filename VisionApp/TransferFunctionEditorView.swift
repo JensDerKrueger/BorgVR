@@ -81,32 +81,27 @@ struct TransferFunctionEditorView: View {
   }
 
   private var oneDimensionalEditor: some View {
-    VStack(spacing: 20) {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 16) {
-          Text("tf_editor_title").font(.title2).bold().fixedSize()
-          Spacer(minLength: 0)
-          TF1DModePicker(selection: $editorMode).fixedSize()
-        }
-        TF1DModePicker(selection: $editorMode)
-      }
-      .padding(.horizontal)
-
-      if sharedAppModel.componentCount > 1 {
-        Picker(
-          "tf_data_channel",
-          selection: Binding(
-            get: { runtimeAppModel.selectedTransferFunctionChannel },
-            set: { runtimeAppModel.selectedTransferFunctionChannel = $0 }
-          )
-        ) {
-          ForEach(0..<sharedAppModel.componentCount, id: \.self) { channel in
-            Text(String(format: String(localized: "tf_data_channel_format"), channel + 1))
-              .tag(channel)
+    VStack(spacing: 16) {
+      HStack(spacing: 16) {
+        if sharedAppModel.componentCount > 1 {
+          Picker(
+            "tf_data_channel",
+            selection: Binding(
+              get: { runtimeAppModel.selectedTransferFunctionChannel },
+              set: { runtimeAppModel.selectedTransferFunctionChannel = $0 }
+            )
+          ) {
+            ForEach(0..<sharedAppModel.componentCount, id: \.self) { channel in
+              Text(String(format: String(localized: "tf_data_channel_format"), channel + 1))
+                .tag(channel)
+            }
           }
+          .pickerStyle(.segmented)
+        } else {
+          Text("tf_editor_title").font(.title2).bold()
         }
-        .pickerStyle(.segmented)
-        .padding(.horizontal)
+        Spacer(minLength: 0)
+        TF1DModePicker(selection: $editorMode).fixedSize()
       }
 
       let tf = transferFunction
@@ -150,162 +145,7 @@ struct TransferFunctionEditorView: View {
                                               channel: runtimeAppModel.selectedTransferFunctionChannel)
       }
 
-      VStack(spacing: 20) {
-        // Load/Save controls
-        GroupBox(label: Label("tf_editor_group_storage", systemImage: "folder")) {
-          HStack {
-            // Load button
-            Button {
-              showLoadFilePicker = true
-            } label: {
-              Label("tf_editor_button_load", systemImage: "folder.fill")
-            }
-            .sheet(isPresented: $showLoadFilePicker) {
-              FilePickerDialog(
-                sharedAppModel: sharedAppModel,
-                isPresented: $showLoadFilePicker
-              )
-            }
-
-            // Save button
-            Button {
-              saveFilename = ""
-              saveDescription = currentTransferFunctionDescription
-              showSaveDialog = true
-            } label: {
-              Label("tf_editor_button_save", systemImage: "square.and.arrow.down")
-            }
-            .sheet(isPresented: $showSaveDialog) {
-              SaveAsDialog(
-                isPresented: $showSaveDialog,
-                filename: $saveFilename,
-                transferFunctionDescription: $saveDescription,
-                showsDescriptionField: true
-              ) { name in
-                let url = FileManager.default
-                  .urls(for: .documentDirectory, in: .userDomainMask).first!
-                  .appendingPathComponent(name)
-                  .appendingPathExtension("tf1d")
-                do {
-                  try session.performFileAction(outputs: [url]) {
-                    try transferFunction.save(to: url, description: saveDescription)
-                  }
-                  try TransferFunctionCatalog.store(
-                    transferFunction: transferFunction,
-                    description: saveDescription
-                  )
-                  refreshTransferFunctionCatalog()
-                } catch {
-                  saveError       = error
-                  showSaveError   = true
-                }
-              }
-            }
-            .alert(
-              "tf_editor_save_failed_title",
-              isPresented: $showSaveError,
-              presenting: saveError
-            ) { _ in
-              Button("tf_editor_ok_button", role: .cancel) {}
-            } message: { error in
-              Text(error.localizedDescription)
-            }
-
-            Spacer()
-
-            // Auto-load/save toggle
-            Text("tf_editor_autoload_label")
-            Toggle("", isOn: session.settingsBinding($storedAppModel.autoloadTF))
-              .labelsHidden()
-          }
-          HStack {
-            Menu {
-              if transferFunctionCatalog.isEmpty {
-                Text("tf_catalog_empty")
-              } else {
-                ForEach(transferFunctionCatalog) { entry in
-                  Button {
-                    loadCatalogTransferFunction(entry)
-                  } label: {
-                    Label(
-                      entry.displayName,
-                      systemImage: transferFunction.identifier == entry.id ? "checkmark" : "waveform"
-                    )
-                  }
-                }
-              }
-            } label: {
-              Label(currentTransferFunctionMenuTitle, systemImage: currentTransferFunctionMenuIcon)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 300, alignment: .leading)
-            }
-
-            Button {
-              showICloudImporter = true
-            } label: {
-              Label("tf_editor_button_import", systemImage: "square.and.arrow.down.on.square")
-            }
-            .alert(
-              "tf_editor_import_failed_title",
-              isPresented: $showImportError,
-              presenting: importError
-            ) { _ in
-              Button("tf_editor_ok_button", role: .cancel) {}
-            } message: { error in
-              Text(error.localizedDescription)
-            }
-            .fileImporter(
-              isPresented: $showICloudImporter,
-              allowedContentTypes: [.transferFunction, .json],
-              allowsMultipleSelection: true
-            ) { result in
-              do {
-                let urls = try result.get()
-                guard let url = urls.first(where: { $0.pathExtension.lowercased() == "tf1d" }),
-                      urls.allSatisfy({ $0 == url || $0 == TransferFunction1D.mixerURL(beside: url) })
-                else { throw CocoaError(.fileReadCorruptFile) }
-                let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
-                defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
-                try sharedAppModel.loadTransferFunction(
-                  from: url, channel: runtimeAppModel.selectedTransferFunctionChannel
-                )
-                sharedAppModel.synchronize(kind: .full)
-              } catch {
-                importError = error
-                showImportError = true
-              }
-            }
-
-            Button {
-              do {
-                exportDocuments = try TransferFunctionDocument.files(for: transferFunction)
-                showICloudExporter = true
-              } catch {
-                saveError = error
-                showSaveError = true
-              }
-            } label: {
-              Label("tf_editor_button_export", systemImage: "square.and.arrow.up.on.square")
-            }
-            .fileExporter(
-              isPresented: $showICloudExporter,
-              documents: exportDocuments,
-              contentType: .data
-            ) { result in
-              do {
-                let urls = try result.get()
-                try session.performFileAction(outputs: urls) {}
-              } catch {
-                saveError = error
-                showSaveError = true
-              }
-            }
-            Spacer()
-          }
-          .padding(.top)
-        }
-      }
+      storageControls
     }
     .padding()
     .onAppear(perform: refreshTransferFunctionCatalog)
@@ -316,6 +156,163 @@ struct TransferFunctionEditorView: View {
       for: TransferFunctionCatalog.didChangeNotification
     )) { _ in
       refreshTransferFunctionCatalog()
+    }
+  }
+
+  private var storageControls: some View {
+    HStack(spacing: 12) {
+      // Load button
+      Button {
+        showLoadFilePicker = true
+      } label: {
+        Label("tf_editor_button_load", systemImage: "folder.fill")
+          .labelStyle(.iconOnly)
+      }
+      .help(Text("tf_editor_button_load"))
+      .sheet(isPresented: $showLoadFilePicker) {
+        FilePickerDialog(
+          sharedAppModel: sharedAppModel,
+          isPresented: $showLoadFilePicker
+        )
+      }
+
+      // Save button
+      Button {
+        saveFilename = ""
+        saveDescription = currentTransferFunctionDescription
+        showSaveDialog = true
+      } label: {
+        Label("tf_editor_button_save", systemImage: "square.and.arrow.down")
+          .labelStyle(.iconOnly)
+      }
+      .help(Text("tf_editor_button_save"))
+      .sheet(isPresented: $showSaveDialog) {
+        SaveAsDialog(
+          isPresented: $showSaveDialog,
+          filename: $saveFilename,
+          transferFunctionDescription: $saveDescription,
+          showsDescriptionField: true
+        ) { name in
+          let url = FileManager.default
+            .urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent(name)
+            .appendingPathExtension("tf1d")
+          do {
+            try session.performFileAction(outputs: [url]) {
+              try transferFunction.save(to: url, description: saveDescription)
+            }
+            try TransferFunctionCatalog.store(
+              transferFunction: transferFunction,
+              description: saveDescription
+            )
+            refreshTransferFunctionCatalog()
+          } catch {
+            saveError       = error
+            showSaveError   = true
+          }
+        }
+      }
+      .alert(
+        "tf_editor_save_failed_title",
+        isPresented: $showSaveError,
+        presenting: saveError
+      ) { _ in
+        Button("tf_editor_ok_button", role: .cancel) {}
+      } message: { error in
+        Text(error.localizedDescription)
+      }
+
+      Menu {
+        if transferFunctionCatalog.isEmpty {
+          Text("tf_catalog_empty")
+        } else {
+          ForEach(transferFunctionCatalog) { entry in
+            Button {
+              loadCatalogTransferFunction(entry)
+            } label: {
+              Label(
+                entry.displayName,
+                systemImage: transferFunction.identifier == entry.id ? "checkmark" : "waveform"
+              )
+            }
+          }
+        }
+      } label: {
+        Label(currentTransferFunctionMenuTitle, systemImage: currentTransferFunctionMenuIcon)
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .frame(maxWidth: 300, alignment: .leading)
+      }
+
+      Button {
+        showICloudImporter = true
+      } label: {
+        Label("tf_editor_button_import", systemImage: "square.and.arrow.down.on.square")
+          .labelStyle(.iconOnly)
+      }
+      .help(Text("tf_editor_button_import"))
+      .alert(
+        "tf_editor_import_failed_title",
+        isPresented: $showImportError,
+        presenting: importError
+      ) { _ in
+        Button("tf_editor_ok_button", role: .cancel) {}
+      } message: { error in
+        Text(error.localizedDescription)
+      }
+      .fileImporter(
+        isPresented: $showICloudImporter,
+        allowedContentTypes: [.transferFunction, .json],
+        allowsMultipleSelection: true
+      ) { result in
+        do {
+          let urls = try result.get()
+          guard let url = urls.first(where: { $0.pathExtension.lowercased() == "tf1d" }),
+                urls.allSatisfy({ $0 == url || $0 == TransferFunction1D.mixerURL(beside: url) })
+          else { throw CocoaError(.fileReadCorruptFile) }
+          let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
+          defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+          try sharedAppModel.loadTransferFunction(
+            from: url, channel: runtimeAppModel.selectedTransferFunctionChannel
+          )
+          sharedAppModel.synchronize(kind: .full)
+        } catch {
+          importError = error
+          showImportError = true
+        }
+      }
+
+      Button {
+        do {
+          exportDocuments = try TransferFunctionDocument.files(for: transferFunction)
+          showICloudExporter = true
+        } catch {
+          saveError = error
+          showSaveError = true
+        }
+      } label: {
+        Label("tf_editor_button_export", systemImage: "square.and.arrow.up.on.square")
+          .labelStyle(.iconOnly)
+      }
+      .help(Text("tf_editor_button_export"))
+      .fileExporter(
+        isPresented: $showICloudExporter,
+        documents: exportDocuments,
+        contentType: .data
+      ) { result in
+        do {
+          let urls = try result.get()
+          try session.performFileAction(outputs: urls) {}
+        } catch {
+          saveError = error
+          showSaveError = true
+        }
+      }
+
+      Spacer(minLength: 0)
+      Toggle("tf_editor_autoload_label", isOn: session.settingsBinding($storedAppModel.autoloadTF))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 420)
     }
   }
 

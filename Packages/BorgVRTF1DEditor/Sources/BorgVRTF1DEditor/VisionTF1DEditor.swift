@@ -23,7 +23,7 @@ public struct TransferFunction1DEditor<Channels: TF1DChannels>: View {
 
   public var body: some View {
     let transferFunction = TF1DCurves(data: samples, yScale: yScale)
-    VStack(spacing: 20) {
+    HStack(spacing: 24) {
       // Drawing canvas with transfer function preview
       GeometryReader { geometry in
         ZStack {
@@ -68,63 +68,42 @@ public struct TransferFunction1DEditor<Channels: TF1DChannels>: View {
             )
         }
       }
-      .frame(height: 400)
 
-      // Global toggle: enable all channels
-      GroupBox(label: Label("tf_editor_group_global", systemImage: "globe")) {
-        Toggle("tf_editor_toggle_all", isOn: Binding(
-          get: {
-            channels.red &&
-            channels.green &&
-            channels.blue &&
-            channels.opacity
-          },
-          set: { newValue in
-            channels.red     = newValue
-            channels.green   = newValue
-            channels.blue    = newValue
-            channels.opacity = newValue
-          }
-        ))
-        .frame(width: 150)
+      ViewThatFits(in: .vertical) {
+        channelControls.fixedSize(horizontal: false, vertical: true)
+        ScrollView { channelControls }
       }
-
-      // Color-only toggle and individual channel toggles
-      GroupBox(label: Label("tf_editor_group_color", systemImage: "paintpalette")) {
-        Toggle("tf_editor_toggle_only_color", isOn: Binding(
-          get: {
-            channels.red &&
-            channels.green &&
-            channels.blue &&
-            !channels.opacity
-          },
-          set: { newValue in
-            channels.red   = newValue
-            channels.green = newValue
-            channels.blue  = newValue
-            if newValue { channels.opacity = false }
-          }
-        ))
-        .frame(width: 150)
-
-        HStack {
-          Toggle("tf_editor_toggle_red", isOn: $channels.red)
-          .frame(width: 150)
-
-          Toggle("tf_editor_toggle_green", isOn: $channels.green)
-          .frame(width: 150)
-
-          Toggle("tf_editor_toggle_blue", isOn: $channels.blue)
-          .frame(width: 150)
-        }
-      }
-
-      // Opacity toggle
-      GroupBox(label: Label("tf_editor_group_opacity", systemImage: "circle.lefthalf.fill")) {
-        Toggle("tf_editor_toggle_opacity", isOn: $channels.opacity)
-        .frame(width: 150)
-      }
+      .frame(width: 300)
     }
+  }
+
+  private var channelControls: some View {
+    VStack(spacing: 10) {
+      Toggle("tf_editor_toggle_all", isOn: Binding(
+        get: { channels.red && channels.green && channels.blue && channels.opacity },
+        set: { enabled in
+          channels.red = enabled
+          channels.green = enabled
+          channels.blue = enabled
+          channels.opacity = enabled
+        }
+      ))
+      Toggle("tf_editor_toggle_only_color", isOn: Binding(
+        get: { channels.red && channels.green && channels.blue && !channels.opacity },
+        set: { enabled in
+          channels.red = enabled
+          channels.green = enabled
+          channels.blue = enabled
+          if enabled { channels.opacity = false }
+        }
+      ))
+      Divider()
+      Toggle("tf_editor_toggle_red", isOn: $channels.red)
+      Toggle("tf_editor_toggle_green", isOn: $channels.green)
+      Toggle("tf_editor_toggle_blue", isOn: $channels.blue)
+      Toggle("tf_editor_toggle_opacity", isOn: $channels.opacity)
+    }
+    .toggleStyle(.switch)
   }
 }
 #endif

@@ -411,6 +411,22 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func testRibbonPixels() throws {
+    for ribbonHeight: CGFloat in [0, 32] {
+      let graph = TF1DGraph(transferFunction: TF1DCurves(data: [.zero, .zero]),
+                            histogram: .init(), maxSampleCount: 2, bottomRibbonHeight: ribbonHeight)
+      let renderer = ImageRenderer(content: graph.frame(width: 100, height: 100))
+      renderer.scale = 1
+      guard let image = renderer.cgImage else { throw EditorTestFailure(message: "Missing TF plot") }
+      let pixels = NSBitmapImageRep(cgImage: image)
+      for y in [15, ribbonHeight == 0 ? 45 : 85] {
+        guard let a = pixels.colorAt(x: 5, y: y)?.usingColorSpace(.sRGB),
+              let b = pixels.colorAt(x: 15, y: y)?.usingColorSpace(.sRGB),
+              (abs(a.redComponent - b.redComponent) > 0.1) == (y != 15) else {
+          throw EditorTestFailure(message: "Expected checkerboard only inside the TF ribbon")
+        }
+      }
+    }
+
     // At 512 pixels wide each pixel center falls exactly on a sample of this LUT.
     let tf = TransferFunction1D(count: 4097)
     func check(_ samples: [SIMD4<UInt8>], _ label: String) throws {
@@ -474,20 +490,31 @@ private final class EditorTestDelegate: NSObject, NSApplicationDelegate {
 
   private func testHistogramPixels() throws {
     let source = try sampleHistogram()
-    for (channel, peak) in [(0, 64), (1, 192), (2, -1)] {
+    for (channel, peak, scale) in [(0, 64, TF1DYScale.linear), (0, 64, .logarithmic),
+                                  (1, 192, .linear), (2, -1, .logarithmic)] {
       let histogram = TransferFunctionHistogram(source, channel: channel)
-      let canvas = Canvas { context, size in
-        let rect = CGRect(origin: .zero, size: size)
-        context.fill(Path(rect), with: .color(.white))
-        histogram.draw(in: context, rect: rect, color: .black)
-      }.frame(width: 510, height: 100)
-      let renderer = ImageRenderer(content: canvas)
+      let graph = TF1DGraph(transferFunction: TF1DCurves(data: [.zero, .zero], yScale: scale),
+                            histogram: histogram, maxSampleCount: 2, bottomRibbonHeight: 20)
+      let renderer = ImageRenderer(content: graph.frame(width: 510, height: 120))
       renderer.scale = 1
       guard let image = renderer.cgImage else { throw EditorTestFailure(message: "Missing histogram image") }
       let pixels = NSBitmapImageRep(cgImage: image)
+      func hasBar(at bin: Int, y: Int) throws -> Bool {
+        let x = 2 * bin
+        guard let bar = pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+              let background = pixels.colorAt(x: x - 4, y: y)?.usingColorSpace(.sRGB) else {
+          throw EditorTestFailure(message: "Missing histogram pixel")
+        }
+        return background.redComponent - bar.redComponent > 0.1
+      }
+      // log(2)/log(8) puts the smaller peak one third up the 100-point plot in both modes.
+      if channel == 0 {
+        guard try hasBar(at: 128, y: 69), try !hasBar(at: 128, y: 64) else {
+          throw EditorTestFailure(message: "TF scale changed the histogram height")
+        }
+      }
       for bin in [64, 128, 192] {
-        guard let color = pixels.colorAt(x: 2 * bin, y: 50)?.usingColorSpace(.sRGB),
-              (color.redComponent < 0.9) == (bin == peak) else {
+        guard try hasBar(at: bin, y: 46) == (bin == peak) else {
           throw EditorTestFailure(message: "Incorrect histogram position or unexpected background")
         }
       }
