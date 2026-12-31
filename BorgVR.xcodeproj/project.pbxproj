@@ -53,6 +53,9 @@
 		57A000532E70000200000001 /* VolumeAtlas.h in Resources */ = {isa = PBXBuildFile; fileRef = 57A000292E70000200000001 /* VolumeAtlas.h */; };
 		57A000542E70000200000001 /* Helper.h in Resources */ = {isa = PBXBuildFile; fileRef = 57A000232E70000200000001 /* Helper.h */; };
 		57A000552E70000200000001 /* GPUHashtable.h in Resources */ = {isa = PBXBuildFile; fileRef = 57A000222E70000200000001 /* GPUHashtable.h */; };
+		57A000612E70000200000001 /* SubbrickTraversal.h in Resources */ = {isa = PBXBuildFile; fileRef = 57A000602E70000200000001 /* SubbrickTraversal.h */; };
+		57A000622E70000200000001 /* SubbrickTraversal.h in Resources */ = {isa = PBXBuildFile; fileRef = 57A000602E70000200000001 /* SubbrickTraversal.h */; };
+		57A000632E70000200000001 /* SubbrickTraversal.h in Resources */ = {isa = PBXBuildFile; fileRef = 57A000602E70000200000001 /* SubbrickTraversal.h */; };
 		57A001302E70000300000001 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57A001202E70000300000001 /* AppModel.swift */; };
 		57A001312E70000300000001 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57A001212E70000300000001 /* AppSettings.swift */; };
 		57A001322E70000300000001 /* RenderingParameters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57A001222E70000300000001 /* RenderingParameters.swift */; };
@@ -342,6 +345,7 @@
 		57A000292E70000200000001 /* VolumeAtlas.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = VolumeAtlas.h; sourceTree = "<group>"; };
 		57A0002A2E70000200000001 /* VolumeRaycaster.metal */ = {isa = PBXFileReference; explicitFileType = text; path = VolumeRaycaster.metal; sourceTree = "<group>"; };
 		57A0002B2E70000200000001 /* VisionInteractionShaders.metal */ = {isa = PBXFileReference; explicitFileType = text; path = VisionInteractionShaders.metal; sourceTree = "<group>"; };
+		57A000602E70000200000001 /* SubbrickTraversal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SubbrickTraversal.h; sourceTree = "<group>"; };
 		57A001202E70000300000001 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		57A001212E70000300000001 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		57A001222E70000300000001 /* RenderingParameters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderingParameters.swift; sourceTree = "<group>"; };
@@ -900,6 +904,7 @@
 				B1E128272E70000200000001 /* BlueNoise128.raw */,
 				57A0002B2E70000200000001 /* VisionInteractionShaders.metal */,
 				57A000292E70000200000001 /* VolumeAtlas.h */,
+				57A000602E70000200000001 /* SubbrickTraversal.h */,
 				57A0002A2E70000200000001 /* VolumeRaycaster.metal */,
 			);
 			path = Shaders;
@@ -1251,6 +1256,7 @@
 				57A000422E70000200000001 /* ShaderTypes.h in Resources */,
 				B1E128422E70000200000001 /* BlueNoise128.raw in Resources */,
 				57A000432E70000200000001 /* VolumeAtlas.h in Resources */,
+				57A000612E70000200000001 /* SubbrickTraversal.h in Resources */,
 				57A000442E70000200000001 /* Helper.h in Resources */,
 				57A000452E70000200000001 /* GPUHashtable.h in Resources */,
 			);
@@ -1273,6 +1279,7 @@
 				57A000482E70000200000001 /* ShaderTypes.h in Resources */,
 				B1E128482E70000200000001 /* BlueNoise128.raw in Resources */,
 				57A000492E70000200000001 /* VolumeAtlas.h in Resources */,
+				57A000622E70000200000001 /* SubbrickTraversal.h in Resources */,
 				57A0004A2E70000200000001 /* Helper.h in Resources */,
 				57A0004B2E70000200000001 /* GPUHashtable.h in Resources */,
 			);
@@ -1294,6 +1301,7 @@
 				57A000522E70000200000001 /* ShaderTypes.h in Resources */,
 				B1E128522E70000200000001 /* BlueNoise128.raw in Resources */,
 				57A000532E70000200000001 /* VolumeAtlas.h in Resources */,
+				57A000632E70000200000001 /* SubbrickTraversal.h in Resources */,
 				57A000542E70000200000001 /* Helper.h in Resources */,
 				57A000552E70000200000001 /* GPUHashtable.h in Resources */,
 			);

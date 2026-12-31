@@ -346,6 +346,20 @@ struct SettingsView: View {
               settingsIntroSection("settings_description_rendering")
               Section(header: Text("settings_section_rendering_interface").bold()) {
                 Toggle("settings_toggle_disable_foveation", isOn: session.settingsBinding($storedAppModel.disableFoveation))
+                VStack(alignment: .leading, spacing: 8) {
+                  HStack {
+                    Text("settings_render_quality")
+                    Spacer()
+                    Text(storedAppModel.renderQuality, format: .number.precision(.fractionLength(2)))
+                      .monospacedDigit()
+                  }
+                  Slider(value: session.settingsBinding($storedAppModel.renderQuality), in: 0...1, step: 0.01) {
+                    Text("settings_render_quality")
+                  }
+                }
+                .disabled(storedAppModel.disableFoveation)
+                Toggle("settings_peripheral_filter", isOn: session.settingsBinding($storedAppModel.peripheralFilter))
+                  .disabled(storedAppModel.disableFoveation)
                 Toggle("Show dataset bounding box", isOn: Binding(get: { storedAppModel.showDatasetBoundingBox },
                   set: { try? session.perform(.setBoundingBox($0), source: .userInterface) }))
               }

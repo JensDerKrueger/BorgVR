@@ -79,7 +79,14 @@ final class VolumeAtlasUpload {
     encoder.dispatchThreadgroups(MTLSize(width: groups, height: count, depth: 1),
                                 threadsPerThreadgroup: MTLSize(width: threads, height: 1, depth: 1))
     encoder.endEncoding()
+    #if os(visionOS)
+    guard BorgVRVolumeEditGPUAvailability.submit({
+      command.commit()
+      command.waitUntilScheduled()
+    }) else { return false }
+    #else
     command.commit()
+    #endif
     // pageIn also runs outside a frame (initial paging, tests, and edits).
     // Do not publish the page table or reuse staging before this queue finishes.
     command.waitUntilCompleted()

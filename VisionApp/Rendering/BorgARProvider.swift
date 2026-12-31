@@ -149,17 +149,16 @@ final class BorgARProvider {
 
   // MARK: - Rendering access (non-async)
 
-  public func getAnchors(for drawable: LayerRenderer.Drawable) -> BorgAnchorSample {
-    let t = LayerRenderer.Clock.Instant.epoch
-      .duration(to: drawable.frameTiming.presentationTime)
-      .timeInterval
+  var isTrackingRunning: Bool { provider.state == .running }
 
-    let deviceAnchor = provider.queryDeviceAnchor(atTimestamp: t)
-    drawable.deviceAnchor = deviceAnchor
+  func deviceAnchor(at time: LayerRenderer.Clock.Instant) -> DeviceAnchor? {
+    guard isTrackingRunning else { return nil }
+    let t = LayerRenderer.Clock.Instant.epoch.duration(to: time).timeInterval
+    return provider.queryDeviceAnchor(atTimestamp: t)
+  }
 
-    if let deviceAnchor {
-      reconcileWorldAnchor(originFromDevice: deviceAnchor.originFromAnchorTransform)
-    }
+  func getAnchors(for deviceAnchor: DeviceAnchor) -> BorgAnchorSample {
+    reconcileWorldAnchor(originFromDevice: deviceAnchor.originFromAnchorTransform)
 
     let anchorSnapshot = stateQueue.sync {
       (
@@ -169,7 +168,7 @@ final class BorgARProvider {
       )
     }
     return .init(
-      originFromDevice: deviceAnchor?.originFromAnchorTransform,
+      originFromDevice: deviceAnchor.originFromAnchorTransform,
       originFromWorldAnchor: anchorSnapshot.0,
       deviceAnchor: deviceAnchor,
       worldAnchor: anchorSnapshot.1,

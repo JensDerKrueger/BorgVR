@@ -352,7 +352,8 @@ extension BorgVRSession where VisualizationState == SharedAppModel,
             rotationCaptureRequestID: runtimeAppModel.rotationCaptureRequestID,
             showDatasetBoundingBox: storedAppModel.showDatasetBoundingBox,
             foveationSamplingStrength: storedAppModel.foveationSamplingStrength.isFinite
-              ? Float(min(4, max(0, storedAppModel.foveationSamplingStrength))) : 1
+              ? Float(min(4, max(0, storedAppModel.foveationSamplingStrength))) : 1,
+            peripheralFilter: storedAppModel.peripheralFilter
           )
         )
       },

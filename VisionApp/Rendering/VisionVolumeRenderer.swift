@@ -96,9 +96,12 @@ final actor VisionVolumeRenderer {
   var uniformBufferVertex: AlignedBuffer<VertexUniformsArray>
   /// A dynamic buffer for fragment uniforms.
   var uniformBufferFragment: AlignedBuffer<FragmentUniformsArray>
-  typealias TFComparison = (optimized: MTLRenderPipelineState, baseline: MTLRenderPipelineState)
-  let pipelineStateTF: TFComparison
-  let pipelineStateTFL: TFComparison
+  private struct FramePipeline {
+    let state: MTLRenderPipelineState
+    var volumeOnly: MTLRenderPipelineState? = nil
+  }
+  private let pipelineStateTF: FramePipeline
+  private let pipelineStateTFL: FramePipeline
   var pipelineStateTF2D: MTLRenderPipelineState
   var pipelineStateTF2DLit: MTLRenderPipelineState
   private let renderTF2D = RenderTransferFunction2DSet()
@@ -107,6 +110,7 @@ final actor VisionVolumeRenderer {
   /// Render pipeline state for visualizing bricks.
   var pipelineStateBrickVis: MTLRenderPipelineState
   private let pipelineStateBoundingBoxDepth: MTLRenderPipelineState
+  private let pipelinePeripheralFilter: VisionPeripheralFilter?
   private let opaqueGeometryRenderer: VisionOpaqueGeometryRenderer
   /// Depth stencil state for volume rendering.
   var depthState: MTLDepthStencilState
@@ -183,6 +187,7 @@ final actor VisionVolumeRenderer {
   let session: VisionBorgVRSession
   /// Immutable state used by every rendering decision in the current frame.
   var frameSnapshot: BorgVRFrameSnapshot
+  private var waitingForDevicePose = true
   var frameState: BorgVRVisualizationSnapshot
   /// VisionVolumeRenderer-owned TF objects; synchronized only when a snapshot revision changes.
   let renderTransferFunctions: RenderTransferFunctionSet
@@ -217,6 +222,10 @@ final actor VisionVolumeRenderer {
   /// Performance callbacks enqueue requests here; only the renderer actor changes the factor.
   private let performanceAdjustmentMailbox: VisionRendererPerformanceMailbox
   var activeOversampling: Float
+  private var sessionQuality: LayerRenderer.RenderQuality?
+  private var requestedQuality: Float?
+  private var volumeSampleCounter: MTLBuffer?
+  private var qualitySettings = ""
 
   // MARK: Init
 
@@ -400,7 +409,8 @@ final actor VisionVolumeRenderer {
        pipelineStateScreenViewOverlayLabel,
        pipelineStateMarkerComposite,
        pipelineStateMarkerCompositeDepth,
-       pipelineStateBoundingBoxDepth) =
+       pipelineStateBoundingBoxDepth,
+       pipelinePeripheralFilter) =
       try VisionVolumeRenderer.buildRenderPipelinesWithDevice(
         device: device,
         layerRenderer: layerRenderer,
@@ -507,18 +517,19 @@ extension VisionVolumeRenderer {
    - The pipeline state for brick visualization.
    - Throws: An error if the render pipeline state creation fails.
    */
-  static func buildRenderPipelinesWithDevice(device: MTLDevice,
+  private static func buildRenderPipelinesWithDevice(device: MTLDevice,
                                              layerRenderer: LayerRenderer,
                                              rasterSampleCount: Int,
                                              borgVRMetaData: BORGVRMetaData,
                                              atlasTexture: MTLTexture,
                                              hasTable: GPUHashtable) throws ->
-  (TFComparison, TFComparison,
+  (FramePipeline, FramePipeline,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState,
-   MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState) {
+   MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
+   VisionPeripheralFilter?) {
     // Build a render state pipeline object.
     let shaderSource = try RuntimeMetalShaderLoader.loadSource(named: "Shaders")
 
@@ -547,8 +558,7 @@ extension VisionVolumeRenderer {
     let pipelineDescriptorTF = MTLRenderPipelineDescriptor()
     pipelineDescriptorTF.label = "Render Pipeline for 1D TF"
     pipelineDescriptorTF.vertexFunction = vertexFunction
-    pipelineDescriptorTF.fragmentFunction = library.makeFunction(name:
-      borgVRMetaData.channelInterpretation == .independentChannels ? "fragmentShaderTF" : "fragmentShaderColor")
+    let tfName = borgVRMetaData.channelInterpretation == .independentChannels ? "fragmentShaderTF" : "fragmentShaderColor"
     pipelineDescriptorTF.rasterSampleCount = rasterSampleCount
     pipelineDescriptorTF.colorAttachments[0].pixelFormat = layerRenderer.configuration.colorFormat
     pipelineDescriptorTF.colorAttachments[1].pixelFormat = .r32Float
@@ -558,29 +568,30 @@ extension VisionVolumeRenderer {
     let pipelineDescriptorTFL = MTLRenderPipelineDescriptor()
     pipelineDescriptorTFL.label = "Render Pipeline for 1D TF with Lighting"
     pipelineDescriptorTFL.vertexFunction = vertexFunction
-    pipelineDescriptorTFL.fragmentFunction = library.makeFunction(name: "fragmentShaderTFLighting")
     pipelineDescriptorTFL.rasterSampleCount = rasterSampleCount
     pipelineDescriptorTFL.colorAttachments[0].pixelFormat = layerRenderer.configuration.colorFormat
     pipelineDescriptorTFL.colorAttachments[1].pixelFormat = .r32Float
     pipelineDescriptorTFL.depthAttachmentPixelFormat = layerRenderer.configuration.depthFormat
     pipelineDescriptorTFL.maxVertexAmplificationCount = layerRenderer.properties.viewCount
 
-    // Compile out the bounds check entirely so the baseline pays no per-sample test cost.
-    let baselineLibrary: MTLLibrary?
+    // Skip the opaque depth pass when there is no geometry to composite.
+    let volumeOnly: MTLLibrary?
     if borgVRMetaData.channelInterpretation == .independentChannels {
-      preprocessorMacros["VISION_TF_BASELINE"] = NSNumber(value: 1)
+      preprocessorMacros["VOLUME_SHADER_USES_MARKER_TEXTURES"] = NSNumber(value: 0)
       compileOptions.preprocessorMacros = preprocessorMacros
-      baselineLibrary = try device.makeLibrary(source: shaderSource, options: compileOptions)
+      volumeOnly = try device.makeLibrary(source: shaderSource, options: compileOptions)
     } else {
-      baselineLibrary = nil
+      volumeOnly = nil
     }
-    func comparison(_ descriptor: MTLRenderPipelineDescriptor) throws -> TFComparison {
-      let optimized = try device.makeRenderPipelineState(descriptor: descriptor)
-      guard let baselineLibrary else { return (optimized, optimized) }
-      let baseline = descriptor.copy() as! MTLRenderPipelineDescriptor
-      baseline.label = (descriptor.label ?? "1D TF") + " (no Min/Max)"
-      baseline.fragmentFunction = baselineLibrary.makeFunction(name: descriptor.fragmentFunction!.name)
-      return (optimized, try device.makeRenderPipelineState(descriptor: baseline))
+
+    func make1DState(_ descriptor: MTLRenderPipelineDescriptor, _ name: String) throws -> FramePipeline {
+      func pipeline(_ library: MTLLibrary) throws -> MTLRenderPipelineState {
+        let copy = descriptor.copy() as! MTLRenderPipelineDescriptor
+        copy.fragmentFunction = library.makeFunction(name: name)
+        return try device.makeRenderPipelineState(descriptor: copy)
+      }
+      return try FramePipeline(state: pipeline(library),
+                               volumeOnly: volumeOnly.map(pipeline))
     }
 
     func make2DState(_ name: String) throws -> MTLRenderPipelineState {
@@ -628,6 +639,17 @@ extension VisionVolumeRenderer {
     let screenViewLabelFragmentFunction = library.makeFunction(name: "fragmentShaderScreenViewLabel")
     let markerCompositeVertexFunction = library.makeFunction(name: "vertexShaderMarkerComposite")
     let markerCompositeFragmentFunction = library.makeFunction(name: "fragmentShaderMarkerComposite")
+
+    let peripheralFilter: VisionPeripheralFilter?
+    if layerRenderer.configuration.isFoveationEnabled && rasterSampleCount == 1 {
+      let descriptor = pipelineDescriptorTF.copy() as! MTLRenderPipelineDescriptor
+      descriptor.label = "Foveated volume color filter"
+      descriptor.vertexFunction = markerCompositeVertexFunction
+      descriptor.colorAttachments[1].writeMask = []
+      peripheralFilter = try VisionPeripheralFilter(device: device, library: library, descriptor: descriptor)
+    } else {
+      peripheralFilter = nil
+    }
 
     let pipelineDescriptorVolumeMarker = MTLRenderPipelineDescriptor()
     pipelineDescriptorVolumeMarker.label = "Render Pipeline for Volume Markers"
@@ -763,8 +785,8 @@ extension VisionVolumeRenderer {
     pipelineDescriptorMarkerCompositeDepth.colorAttachments[0].isBlendingEnabled = false
 
     return (
-      try comparison(pipelineDescriptorTF),
-      try comparison(pipelineDescriptorTFL),
+      try make1DState(pipelineDescriptorTF, tfName),
+      try make1DState(pipelineDescriptorTFL, "fragmentShaderTFLighting"),
       try make2DState("volumeFragmentShaderTF2D"),
       try make2DState("volumeFragmentShaderTF2DLighting"),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorIso),
@@ -777,12 +799,19 @@ extension VisionVolumeRenderer {
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorScreenViewOverlayLabel),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorMarkerComposite),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorMarkerCompositeDepth),
-      try device.makeRenderPipelineState(descriptor: pipelineDescriptorBoundingBoxDepth)
+      try device.makeRenderPipelineState(descriptor: pipelineDescriptorBoundingBoxDepth),
+      peripheralFilter
     )
   }
 
   func initRenderLoop(speechHandler: VisionSpeechGesture.Handler?) async {
     self.speechHandler = speechHandler
+    if layerRenderer.configuration.isFoveationEnabled {
+      let quality = LayerRenderer.RenderQuality(min(storedAppModel.compositorRenderQuality,
+                                                   layerRenderer.configuration.maxRenderQuality.rawValue))
+      sessionQuality = quality
+      layerRenderer.renderQuality = quality
+    }
     initPerformanceTracking()
     await borgARProvider.startARSession(trackHands: storedAppModel.handDisplay == .mesh || speechHandler != nil) {
       [weak runtimeAppModel, datasetRequestID] active in
@@ -815,6 +844,7 @@ extension VisionVolumeRenderer {
 
   private func applyPendingPerformanceAdjustments() {
     let pending = performanceAdjustmentMailbox.takePending()
+    guard requestedQuality == nil else { return }
 
     for _ in 0..<pending.slowdownSteps {
       guard activeOversampling >= 0.5 else { break }
@@ -833,6 +863,64 @@ extension VisionVolumeRenderer {
         break
       }
     }
+  }
+
+  private func prepareRenderQuality() {
+    let probe = runtimeAppModel.renderQualityProbe
+    let target = probe.withLock { $0.target }
+    guard let target else {
+      if requestedQuality != nil {
+        requestedQuality = nil
+        volumeSampleCounter = nil
+        if let sessionQuality { layerRenderer.renderQuality = sessionQuality }
+      }
+      return
+    }
+    guard target != requestedQuality else { return }
+    guard layerRenderer.configuration.isFoveationEnabled,
+          layerRenderer.configuration.maxRenderQuality.rawValue >= 1 else {
+      probe.withLock { $0.stop("Enable foveation and profiling before opening the immersive space.") }
+      return
+    }
+    if requestedQuality == nil {
+      guard let counter = device.makeBuffer(length: MemoryLayout<UInt64>.stride, options: .storageModeShared) else {
+        probe.withLock { $0.stop("Could not allocate volume sample counter.") }
+        return
+      }
+      counter.label = "Volume sample count"
+      volumeSampleCounter = counter
+      let baseline = layerRenderer.renderQuality
+      let deviceDefault = probe.withLock { $0.deviceDefault }
+      qualitySettings = "Vision Pro · default=\(deviceDefault.map { String($0) } ?? "n/a") start=\(baseline.rawValue) " +
+        "sampling=\(activeOversampling) foveation=\(frameSnapshot.settings.foveationSamplingStrength) MSAA=\(rasterSampleCount)x"
+    }
+    layerRenderer.renderQuality = .init(target)
+    requestedQuality = target
+  }
+
+  private func physicalViewSizes(_ drawable: LayerRenderer.Drawable) -> [VisionRenderQualityProbe.Eye] {
+    let maps = drawable.rasterizationRateMaps
+    var eyes: [VisionRenderQualityProbe.Eye] = []
+    for view in drawable.views {
+      let texture = view.textureMap
+      let layer = Int(texture.sliceIndex)
+      guard maps.indices.contains(Int(texture.textureIndex)),
+            layer < maps[Int(texture.textureIndex)].layerCount else { return [] }
+      let map = maps[Int(texture.textureIndex)]
+      let viewport = texture.viewport
+      let size = map.physicalSize(layer: layer)
+      // Only count the active viewport, not alignment padding or the allocation ceiling.
+      func edge(_ x: Double, _ y: Double) -> MTLCoordinate2D {
+        map.physicalCoordinates(screenCoordinates: .init(x: Float(x), y: Float(y)), layer: layer)
+      }
+      let a = edge(viewport.originX, viewport.originY)
+      let b = edge(viewport.originX + viewport.width, viewport.originY + viewport.height)
+      let width = min(size.width, Int(b.x.rounded())) - max(0, Int(a.x.rounded()))
+      let height = min(size.height, Int(b.y.rounded())) - max(0, Int(a.y.rounded()))
+      guard width > 0, height > 0 else { return [] }
+      eyes.append(.init(width: width, height: height))
+    }
+    return eyes
   }
 }
 
@@ -910,9 +998,9 @@ extension VisionVolumeRenderer {
 
    - Parameters:
    - drawable: The drawable from the current frame.
-   - deviceAnchor: The device anchor containing the transform of the Vision Pro.
+   - anchors: Device and world anchors for the presentation time.
    */
-  private func updateRenderState(drawable: LayerRenderer.Drawable) {
+  private func updateRenderState(drawable: LayerRenderer.Drawable, anchors: BorgAnchorSample) {
     if frameSnapshot.settings.purgeAtlas, !atlasPurgeHandled {
       volumeAtlas.purge()
       screenshotPagingComplete = false
@@ -924,7 +1012,6 @@ extension VisionVolumeRenderer {
       atlasPurgeHandled = false
     }
 
-    let anchors = borgARProvider.getAnchors(for: drawable)
     let originFromDevice = anchors.originFromDevice ?? matrix_identity_float4x4
     let originFromWorldAnchor = anchors.originFromWorldAnchor ?? matrix_identity_float4x4
 
@@ -1790,14 +1877,30 @@ extension VisionVolumeRenderer {
     return SIMD4<Float>(rgb, 1)
   }
 
+  private func volumePipelineForFrame() -> FramePipeline {
+    if frameState.brickVisualization { return FramePipeline(state: pipelineStateBrickVis) }
+    guard borgData.getMetadata().channelInterpretation == .independentChannels else { return pipelineStateTF }
+    switch frameState.renderMode {
+      case .isoValue: return FramePipeline(state: pipelineStateIso)
+      case .transferFunction2D: return FramePipeline(state: pipelineStateTF2D)
+      case .transferFunction2DLighting: return FramePipeline(state: pipelineStateTF2DLit)
+      case .transferFunction1D: return pipelineStateTF
+      case .transferFunction1DLighting: return pipelineStateTFL
+    }
+  }
+
   /**
    Renders a single frame. This function manages frame lifecycle, timing, command buffer setup,
    resource binding, and final drawing and presentation.
    */
-  func renderFrame() -> Bool {
-    guard !Task.isCancelled, layerRenderer.state == .running else { return true }
-    guard let frame = layerRenderer.queryNextFrame() else { return true }
-    guard let timing = frame.predictTiming() else { return true }
+  func renderFrame(foregroundSession: UInt64) -> VisionRenderLoopLifecycle.FrameResult {
+    guard !Task.isCancelled, layerRenderer.state == .running else { return .next }
+    prepareRenderQuality()
+    guard let frame = layerRenderer.queryNextFrame() else {
+      Thread.sleep(forTimeInterval: 0.001)
+      return .next
+    }
+    guard let timing = frame.predictTiming() else { return .next }
 
     frame.startUpdate()
     updateDynamicBufferState()
@@ -1823,28 +1926,37 @@ extension VisionVolumeRenderer {
 
     // Closing an immersive space can happen while waiting for the predicted
     // input time. Do not submit that now-obsolete frame to the GPU.
-    guard !Task.isCancelled, layerRenderer.state == .running else { return true }
-
-    frame.startSubmission()
-
-    // A suspended frame is abandoned, not ended: endSubmission requires its
-    // drawable to have reached encodePresent, so it must not run from defer.
-    guard let drawable = frame.queryDrawables().first else { return true }
-    guard !Task.isCancelled, layerRenderer.state == .running else { return true }
+    guard !Task.isCancelled, layerRenderer.state == .running,
+          BorgVRVolumeEditGPUAvailability.foregroundSession == foregroundSession else { return .next }
+    // Don't acquire a drawable until ARKit can supply a pose after wake.
+    guard let predictedAnchor = borgARProvider.deviceAnchor(at: timing.presentationTime) else {
+      waitingForDevicePose = true
+      return .next
+    }
+    waitingForDevicePose = false
 
     let desc = MTLCommandBufferDescriptor()
     desc.errorOptions = .encoderExecutionStatus
     guard let commandBuffer = commandQueue.makeCommandBuffer(descriptor: desc) else {
       logger?.error("Failed to create render command buffer.")
-      return false
+      return .failed
     }
     commandBuffer.label = "BorgVR Command Buffer"
 
-    self.updateRenderState(drawable: drawable)
+    frame.startSubmission()
+    // An empty array cancels the frame; endSubmission is invalid in that case.
+    guard let drawable = frame.queryDrawables().first else { return .next }
+    guard !Task.isCancelled, layerRenderer.state == .running, drawable.state == .rendering else { return .next }
+    let presentation = drawable.frameTiming.presentationTime
+    let anchor = presentation == timing.presentationTime ? predictedAnchor :
+      (borgARProvider.deviceAnchor(at: presentation) ?? predictedAnchor)
+    drawable.deviceAnchor = anchor
+    self.updateRenderState(drawable: drawable, anchors: borgARProvider.getAnchors(for: anchor))
     let trackingTime = LayerRenderer.Clock.Instant.epoch
       .duration(to: drawable.frameTiming.trackableAnchorTime).timeInterval
     self.updateSpatialAccessoryInteractions(at: trackingTime)
     volumeAtlas.prepareFrame(commandBuffer: commandBuffer)
+    let pipeline = volumePipelineForFrame()
     do {
       try volumeAtlas.prepareSubbrickSkipping(commandBuffer: commandBuffer,
         transferFunctions: renderTransferFunctions.activeTransferFunctions,
@@ -1885,12 +1997,26 @@ extension VisionVolumeRenderer {
       ),
       commandBuffer: commandBuffer,
       drawable: drawable,
-      rasterizationRateMap: rasterizationRateMap
+      rasterizationRateMap: rasterizationRateMap,
+      skipEmptyPass: pipeline.volumeOnly != nil
     )
 
-    shareSpatialPreviews(opaqueGeometryTargets.localHandMeshes, at: trackingTime)
+    shareSpatialPreviews(opaqueGeometryTargets?.localHandMeshes ?? [], at: trackingTime)
     let renderPassDescriptor = MTLRenderPassDescriptor()
+    if let volumeSampleCounter {
+      volumeSampleCounter.contents().storeBytes(of: UInt64(0), as: UInt64.self)
+      renderPassDescriptor.visibilityResultBuffer = volumeSampleCounter
+    }
     let interactionDepthTexture = frameResources.interactionDepthTexture(drawable: drawable)
+    let filterSource: MTLTexture?
+    if pipelinePeripheralFilter != nil, let rasterizationRateMap,
+       rasterizationRateMap.layerCount >= drawable.views.count,
+       drawable.colorTextures[0].arrayLength >= drawable.views.count,
+       frameSnapshot.settings.peripheralFilter {
+      filterSource = frameResources.filterSource(for: drawable.colorTextures[0])
+    } else {
+      filterSource = nil
+    }
 
     if rasterSampleCount > 1 {
       let renderTargets = frameResources.memorylessRenderTargets(
@@ -1908,7 +2034,7 @@ extension VisionVolumeRenderer {
       renderPassDescriptor.depthAttachment.storeAction = .multisampleResolve
       renderPassDescriptor.depthAttachment.depthResolveFilter = .max
     } else {
-      renderPassDescriptor.colorAttachments[0].texture = drawable.colorTextures[0]
+      renderPassDescriptor.colorAttachments[0].texture = filterSource ?? drawable.colorTextures[0]
       renderPassDescriptor.colorAttachments[1].texture = interactionDepthTexture
       renderPassDescriptor.depthAttachment.texture = drawable.depthTextures[0]
       renderPassDescriptor.colorAttachments[0].storeAction = .store
@@ -1927,34 +2053,17 @@ extension VisionVolumeRenderer {
       renderPassDescriptor.renderTargetArrayLength = drawable.views.count
     }
 
-    guard let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) else {
+    guard var renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) else {
       logger?.error("Failed to create render command encoder.")
-      return false
+      return .failed
     }
 
     renderEncoder.label = "BorgVR Render Encoder"
+    renderEncoder.pushDebugGroup("Raycast volume")
     renderEncoder.setCullMode(.front)
     renderEncoder.setFrontFacing(.counterClockwise)
 
-    if frameState.brickVisualization {
-      renderEncoder.setRenderPipelineState(pipelineStateBrickVis)
-    } else if borgData.getMetadata().channelInterpretation != .independentChannels {
-      renderEncoder.setRenderPipelineState(pipelineStateTF.optimized)
-    } else {
-      switch frameState.renderMode {
-        case .isoValue:
-          renderEncoder.setRenderPipelineState(pipelineStateIso)
-        case .transferFunction1D, .transferFunction1DLighting:
-          let pair = frameState.renderMode == .transferFunction1D ? pipelineStateTF : pipelineStateTFL
-          let optimized = runtimeAppModel.useTFBounds.withLock { $0 }
-          renderEncoder.setRenderPipelineState(optimized ? pair.optimized : pair.baseline)
-        case .transferFunction2D:
-          renderEncoder.setRenderPipelineState(pipelineStateTF2D)
-        case .transferFunction2DLighting:
-          renderEncoder.setRenderPipelineState(pipelineStateTF2DLit)
-      }
-    }
-
+    renderEncoder.setRenderPipelineState(opaqueGeometryTargets == nil ? (pipeline.volumeOnly ?? pipeline.state) : pipeline.state)
     renderEncoder.setDepthStencilState(depthState)
 
     uniformBufferVertex.bindVertex(to: renderEncoder, index: VertexBufferIndex.uniforms.rawValue)
@@ -1963,15 +2072,18 @@ extension VisionVolumeRenderer {
 
     let viewports = drawable.views.map { $0.textureMap.viewport }
     let tracked = drawable.deviceAnchor?.isTracked == true
-    renderEncoder.setViewports(viewports)
+    func configureViews(_ renderEncoder: MTLRenderCommandEncoder) {
+      renderEncoder.setViewports(viewports)
 
-    if drawable.views.count > 1 {
-      var viewMappings = (0..<drawable.views.count).map {
-        MTLVertexAmplificationViewMapping(viewportArrayIndexOffset: UInt32($0),
-                                          renderTargetArrayIndexOffset: UInt32($0))
+      if drawable.views.count > 1 {
+        var viewMappings = (0..<drawable.views.count).map {
+          MTLVertexAmplificationViewMapping(viewportArrayIndexOffset: UInt32($0),
+                                            renderTargetArrayIndexOffset: UInt32($0))
+        }
+        renderEncoder.setVertexAmplificationCount(viewports.count, viewMappings: &viewMappings)
       }
-      renderEncoder.setVertexAmplificationCount(viewports.count, viewMappings: &viewMappings)
     }
+    configureViews(renderEncoder)
 
     renderEncoder.setVertexBuffer(cubeBuffer, offset: 0, index: VertexBufferIndex.meshPositions.rawValue)
 
@@ -1996,28 +2108,50 @@ extension VisionVolumeRenderer {
       index: TextureIndex.blueNoise.rawValue
     )
     renderEncoder.setFragmentTexture(
-      opaqueGeometryTargets.depth,
+      opaqueGeometryTargets?.depth,
       index: TextureIndex.markerDepth.rawValue
     )
 
     let volumeWasDrawn = volumeAtlas.isContentReady && vertexCount > 0
     if volumeWasDrawn {
+      if volumeSampleCounter != nil { renderEncoder.setVisibilityResultMode(.counting, offset: 0) }
       renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: self.vertexCount)
+      if volumeSampleCounter != nil { renderEncoder.setVisibilityResultMode(.disabled, offset: 0) }
     }
 
     renderEncoder.popDebugGroup()
 
-    opaqueGeometryRenderer.composite(
-      renderEncoder,
-      colorTexture: opaqueGeometryTargets.color,
-      depthTexture: opaqueGeometryTargets.depth
-    )
-    opaqueGeometryRenderer.drawMeasurementLabelsOnScreen(
-      frame: opaqueGeometryTargets.frame,
-      opaqueGeometryTargets.measurementLabels,
-      renderEncoder: renderEncoder,
-      drawable: drawable
-    )
+    if let filterSource, let pipelinePeripheralFilter {
+      renderEncoder.endEncoding()
+      renderPassDescriptor.visibilityResultBuffer = nil
+      // Keep both depth attachments intact. Only the resolved volume color is replaced.
+      renderPassDescriptor.colorAttachments[0].texture = drawable.colorTextures[0]
+      renderPassDescriptor.colorAttachments[1].loadAction = .load
+      renderPassDescriptor.depthAttachment.loadAction = .load
+      guard let parameters = frameResources.rasterizationRateMapBuffer,
+            let filtered = pipelinePeripheralFilter.encode(
+              command: commandBuffer, pass: renderPassDescriptor, source: filterSource,
+              viewports: viewports, parameters: parameters, configureViews: configureViews
+            ) else {
+        logger?.error("Failed to create peripheral filter encoder.")
+        return .failed
+      }
+      renderEncoder = filtered
+    }
+
+    if let opaqueGeometryTargets {
+      opaqueGeometryRenderer.composite(
+        renderEncoder,
+        colorTexture: opaqueGeometryTargets.color,
+        depthTexture: opaqueGeometryTargets.depth
+      )
+      opaqueGeometryRenderer.drawMeasurementLabelsOnScreen(
+        frame: opaqueGeometryTargets.frame,
+        opaqueGeometryTargets.measurementLabels,
+        renderEncoder: renderEncoder,
+        drawable: drawable
+      )
+    }
 
     // Temporary test: overwrite final compositor depth with the same bounding-box
     // back faces used by the raycaster. Color and interaction depth are write-masked.
@@ -2037,7 +2171,7 @@ extension VisionVolumeRenderer {
     // The immersive space can be suspended while this frame is being encoded.
     // Dropping an uncommitted command buffer is safe; submitting it after GPU
     // access has been revoked terminates the process on visionOS.
-    guard !Task.isCancelled, layerRenderer.state == .running else { return true }
+    guard !Task.isCancelled, layerRenderer.state == .running else { return .next }
 
     let screenshotBridge = runtimeAppModel.mcpRenderBridge
     let previewCapture = runtimeAppModel.renderPreviewCapture
@@ -2058,10 +2192,20 @@ extension VisionVolumeRenderer {
       }
     }
 
-    drawable.encodePresent(commandBuffer: commandBuffer)
-
-    commandBuffer.commit()
-    frame.endSubmission()
+    // Serialize the last permission check with scenePhase changes. Don't hold
+    // the lock for GPU execution, only until Metal has scheduled the work.
+    let qualityEyes = volumeSampleCounter != nil ? physicalViewSizes(drawable) : []
+    guard !Task.isCancelled, layerRenderer.state == .running, drawable.state == .rendering,
+          BorgVRVolumeEditGPUAvailability.submit(session: foregroundSession, {
+            drawable.encodePresent(commandBuffer: commandBuffer)
+            commandBuffer.commit()
+            frame.endSubmission()
+            commandBuffer.waitUntilScheduled()
+          }) else {
+      screenshotPagingComplete = false
+      previewCapture.complete(preview, succeeded: false, pagingComplete: false)
+      return .next
+    }
     commandBuffer.waitUntilCompleted()
 
     if let error = commandBuffer.error as NSError? {
@@ -2075,13 +2219,13 @@ extension VisionVolumeRenderer {
       if submissionWasNotPermitted || Task.isCancelled || layerRenderer.state != .running {
         logger?.info("Render submission stopped because the immersive scene was suspended.")
         immersiveInteraction.updateVolumeInteractionDepthSnapshot(nil)
-        return true
+        return submissionWasNotPermitted ? .permissionDenied : .next
       }
       logger?.error("Render command failed: \(error.localizedDescription)")
       if let info = error.userInfo[MTLCommandBufferEncoderInfoErrorKey] {
         logger?.error("Encoder info: \(String(describing: info))")
       }
-      return false
+      return .failed
     }
 
     if commandBuffer.status == .completed, volumeWasDrawn, !reportedFirstVolumeFrame,
@@ -2095,9 +2239,28 @@ extension VisionVolumeRenderer {
       }
     }
 
+    guard !Task.isCancelled, layerRenderer.state == .running,
+          BorgVRVolumeEditGPUAvailability.foregroundSession == foregroundSession,
+          borgARProvider.isTrackingRunning else {
+      previewCapture.complete(preview, succeeded: false, pagingComplete: false)
+      screenshotPagingComplete = false
+      return .next
+    }
     timer.recordCompletedFrame(commandBuffer)
 
     let missingBrickCount = readBackHashTable(commandBuffer: commandBuffer)
+    if let volumeSampleCounter, let requestedQuality {
+      let samples = volumeSampleCounter.contents().load(as: UInt64.self)
+      let quality = layerRenderer.renderQuality.rawValue
+      let gpuMS = (commandBuffer.gpuEndTime - commandBuffer.gpuStartTime) * 1000
+      let valid = tracked && volumeWasDrawn && commandBuffer.status == .completed && missingBrickCount == 0
+      let settings = qualitySettings
+      runtimeAppModel.renderQualityProbe.withLock { probe in
+        guard probe.target == requestedQuality else { return }
+        probe.record(time: CACurrentMediaTime(), quality: quality, eyes: qualityEyes,
+                     volumeSamples: samples, gpuMS: gpuMS, valid: valid, settings: settings)
+      }
+    }
     measureRayReuse(viewports, valid: tracked && volumeWasDrawn && commandBuffer.status == .completed,
                     missing: missingBrickCount > 0)
     screenshotPagingComplete = commandBuffer.status == .completed && volumeWasDrawn && missingBrickCount == 0
@@ -2141,7 +2304,7 @@ extension VisionVolumeRenderer {
 
     updatePerformanceCounters()
 
-    return true
+    return .next
   }
 
   // MARK: Actual Loop
@@ -2150,11 +2313,35 @@ extension VisionVolumeRenderer {
    The main render loop. Handles immersive space state transitions and repeatedly calls `renderFrame()`.
    */
   func renderLoop() async {
-    defer { cancelSpeechGesture() }
-    VisionRenderLoopLifecycle(layerRenderer: layerRenderer).run(
-      renderFrame: { autoreleasepool { self.renderFrame() } },
+    defer {
+      cancelSpeechGesture()
+      runtimeAppModel.renderQualityProbe.withLock {
+        if $0.target != nil { $0.stop("Render quality: renderer stopped.") }
+      }
+    }
+    VisionRenderLoopLifecycle.run(
+      layerState: { self.layerRenderer.state },
+      waitForLayer: { self.layerRenderer.waitUntilRunning() },
+      foregroundSession: { BorgVRVolumeEditGPUAvailability.foregroundSession },
+      trackingRunning: {
+        guard self.borgARProvider.isTrackingRunning else { return false }
+        // On wake the provider can be running before the first pose is available.
+        // Probe only during recovery, never on the steady-state rendering path.
+        return !self.waitingForDevicePose || self.borgARProvider.deviceAnchor(at: LayerRenderer.Clock().now) != nil
+      },
+      renderFrame: { session in autoreleasepool { self.renderFrame(foregroundSession: session) } },
       stateChanged: { state in
-        if state != .running { self.cancelSpeechGesture() }
+        if state != .running {
+          self.runtimeAppModel.renderQualityProbe.withLock {
+            if $0.target != nil { $0.stop("Render quality: renderer paused.") }
+          }
+          self.cancelSpeechGesture()
+          self.waitingForDevicePose = true
+          self.screenshotPagingComplete = false
+          self.immersiveInteraction.updateVolumeInteractionDepthSnapshot(nil)
+        } else {
+          self.timer.reset()
+        }
         Task { @MainActor in
           switch state {
             case .invalidated:

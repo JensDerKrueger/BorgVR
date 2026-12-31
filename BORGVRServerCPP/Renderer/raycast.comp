@@ -64,6 +64,16 @@ float jitter(vec3 seed) {
 }
 
 vec3 gradient(vec3 p, vec3 delta, uint c) {
+  // Keep the clamped path at page and volume edges and for packed/ISO decoding.
+  vec3 voxel=p*levelSize;
+  vec3 local=voxel-firstVoxel+float(view.border);
+  if (!iso && (view.flags&64u)==0u && all(greaterThanEqual(min(voxel,local),vec3(1.5))) &&
+      all(greaterThanEqual(min(levelSize-voxel,vec3(view.side)-local),vec3(1.5)))) {
+    vec3 uv=(pageOrigin+local)/vec3(textureSize(volume,0));
+    return vec3((textureLodOffset(volume,uv,0.0,ivec3(1,0,0))-textureLodOffset(volume,uv,0.0,ivec3(-1,0,0)))[c],
+                (textureLodOffset(volume,uv,0.0,ivec3(0,1,0))-textureLodOffset(volume,uv,0.0,ivec3(0,-1,0)))[c],
+                (textureLodOffset(volume,uv,0.0,ivec3(0,0,1))-textureLodOffset(volume,uv,0.0,ivec3(0,0,-1)))[c]);
+  }
   return vec3((sampleAt(p + vec3(delta.x,0,0)) - sampleAt(p - vec3(delta.x,0,0)))[c],
               (sampleAt(p + vec3(0,delta.y,0)) - sampleAt(p - vec3(0,delta.y,0)))[c],
               (sampleAt(p + vec3(0,0,delta.z)) - sampleAt(p - vec3(0,0,delta.z)))[c]);
@@ -76,7 +86,10 @@ vec3 lit(vec3 color, vec3 gradient, vec3 direction) {
   vec3 n=length(g)>0.0 ? normalize(rotate(g,view.rotation)) : vec3(0);
   vec3 light=normalize(triple(4u));
   float diffuse=abs(dot(n,light));
-  float specular=pow(max(dot(reflect(-light,n),direction),0.0),8.0);
+  float specular=max(dot(reflect(-light,n),direction),0.0);
+  specular*=specular;
+  specular*=specular;
+  specular*=specular;
   return clamp(color*(triple(7u)+diffuse*triple(10u))+specular*triple(13u),0.0,1.0);
 }
 
@@ -117,28 +130,59 @@ vec4 brickColor(bool empty,bool missing) {
   return empty?vec4(0,.1,0,.1):(missing?vec4(0,0,.1,.1):vec4(.1,0,0,.1));
 }
 
-// Count each crossed subbrick once, independently of the volume sample lattice.
-vec4 inspectCells(vec3 from,vec3 delta,uint inner,uint divisions,uint mask,bool missing) {
+// 4^3 cells, stored in two words after the page classification.
+struct CellWalk {
+  ivec3 cell, direction;
+  vec3 start, delta;
+  uvec2 bits;
+};
+CellWalk startCells(vec3 from, vec3 delta, uint inner, uint mask) {
   bvec3 moving=greaterThan(abs(delta),vec3(1e-7));
-  vec3 direction=mix(vec3(1),delta,moving);
+  // Match floor(plane * inner / 4) even for non-uniform cell widths.
+  ivec3 cell=ivec3(greaterThanEqual(from,vec3(inner/4u)))+
+             ivec3(greaterThanEqual(from,vec3(inner/2u)))+
+             ivec3(greaterThanEqual(from,vec3(3u*inner/4u)));
+  return CellWalk(cell,ivec3(sign(delta))*ivec3(moving),from,mix(vec3(1),delta,moving),
+                  uvec2(words[mask+1u],words[mask+2u]));
+}
+
+// Round before crossing tied axes. Zero-length cells are ignored by the caller.
+float advanceCell(inout CellWalk walk, uint inner, float limit, float phase,
+                  bool sampled, out bool visible) {
+  ivec3 c=walk.cell;
+  uint bit=uint(c.x+4*(c.y+4*c.z));
+  visible=(walk.bits[bit>>5]&(1u<<(bit&31u)))!=0u;
+  ivec3 plane=c+ivec3(greaterThan(walk.direction,ivec3(0)));
+  ivec3 valid=ivec3(notEqual(walk.direction,ivec3(0))) *
+              ivec3(greaterThan(plane,ivec3(0))) * ivec3(lessThan(plane,ivec3(4)));
+  vec3 cuts=(vec3(uvec3(plane)*inner/4u)-walk.start)/walk.delta*limit;
+  if (sampled) cuts=ceil(cuts-phase);
+  cuts=mix(vec3(limit),cuts,bvec3(valid));
+  float end=min(limit,min(cuts.x,min(cuts.y,cuts.z)));
+  walk.cell+=walk.direction*valid*ivec3(equal(cuts,vec3(end)));
+  return end;
+}
+
+vec4 inspectCells(vec3 from,vec3 delta,uint inner,uint mask,bool missing) {
+  CellWalk walk=startCells(from,delta,inner,mask);
   vec4 result=vec4(0);
   float t=0;
-  for (uint i=0u;i<3u*divisions && t<1.0;++i) {
-    uvec3 cell=uvec3(0);
-    vec3 end=vec3(1);
-    for (uint plane=1u;plane<divisions;++plane) {
-      float edge=float(plane*inner/divisions);
-      vec3 cut=(edge-from)/direction;
-      bvec3 crossed=lessThanEqual(cut,vec3(t));
-      bvec3 above=notEqual(crossed,lessThan(delta,vec3(0)));
-      cell+=uvec3(mix(greaterThanEqual(from,vec3(edge)),above,moving));
-      end=min(end,mix(vec3(1),mix(cut,vec3(1),crossed),moving));
-    }
-    uint bit=cell.x+divisions*(cell.y+divisions*cell.z);
-    result+=brickColor((words[mask+1u+bit/32u]&(1u<<(bit%32u)))==0u,missing);
-    t=min(end.x,min(end.y,end.z));
+  while (t<1.0) {
+    bool visible;
+    float end=advanceCell(walk,inner,1.0,0.0,false,visible);
+    if (end>t) result+=brickColor(!visible,missing);
+    t=max(t,end);
   }
   return result;
+}
+
+vec3 brickExitDistances(vec3 first, uint inner, vec3 entry, vec3 ray, bvec3 parallel) {
+  vec3 boundary=first+mix(vec3(0),vec3(float(inner)),greaterThan(ray,vec3(0)));
+  return mix((boundary/levelSize-entry)/mix(ray,vec3(1),parallel),vec3(1e20),parallel);
+}
+
+float segmentExit(vec3 distance) {
+  return min(1.0,min(distance.x,min(distance.y,distance.z)));
 }
 
 // A page miss suspends the ray, including its linear, premultiplied color.
@@ -211,6 +255,10 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
   float lodFactor = setting(22u);
   uint fixedLOD = words[view.settings+25u], maxLOD = words[view.settings+26u];
   uint previousLOD = DONE;
+  uvec3 brick, grid;
+  uint levelBase;
+  bvec3 parallel = lessThan(abs(ray), vec3(1e-8));
+  ivec3 directionStep = ivec3(sign(ray));
   const bool oneD=renderMode==0u || renderMode==1u;
   vec4 tfMin,tfMax,bias;
   if (oneD) for (uint c=0u;c<channels;++c) {
@@ -219,19 +267,24 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     bias[c]=setting(c);
   }
   // t is independent of brick dimensions, so paging can resume across LOD changes.
-  while (t < 0.9999) {
+  while (t < 1.0) {
     if (marker.a==1.0 && mix(start,end,t)>=stop) break;
     float dist = view.perspective==0.0 ? depth : (depth+mix(start,end,t))*length(direction);
     uint lod = fixedLOD==DONE ? min(maxLOD, uint(log2(max(1.0, lodFactor*dist)))) : fixedLOD;
+    vec3 p = entry + t * ray;
+    // Only re-locate at entry, after paging, or when the LOD changes.
     if (lod!=previousLOD) {
       atomicOr(words[view.settings+27u],1u<<lod);
       previousLOD=lod;
+      locate(p,ray,inner,lod,levelSize,brick);
+      grid=(uvec3(levelSize)+inner-1u)/inner;
+      levelBase=words[view.settings+44u+4u*lod];
     }
-    vec3 p = entry + t * ray;
-    uvec3 brick;
-    uint id=locate(p,ray,inner,lod,levelSize,brick);
+    uint id=levelBase+brick.x+grid.x*(brick.y+grid.y*brick.z);
     uint page = words[id];
     bool missing=page==0u;
+    uvec3 requestedBrick=brick;
+    vec3 requestedSize=levelSize;
     if (diagnostic) {
       // Resolve an existing coarser page without requesting or evicting any brick.
       while (page==0u && lod<maxLOD) {
@@ -261,12 +314,27 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
       return vec4(0);
     }
     firstVoxel = vec3(brick * inner);
-    vec3 boundary = firstVoxel + mix(vec3(0), vec3(float(inner)), greaterThan(ray, vec3(0)));
-    bvec3 parallel = lessThan(abs(ray), vec3(1e-8));
-    vec3 distance = mix((boundary/levelSize - entry) / mix(ray, vec3(1), parallel), vec3(1e20), parallel);
-    float exitT = min(1.0, min(distance.x, min(distance.y, distance.z)));
-    // A roundoff at a grid plane must never stall the traversal.
-    if (exitT<=t) exitT=min(1.0,t+1e-6);
+    vec3 distance=brickExitDistances(firstVoxel,inner,entry,ray,parallel);
+    float exitT=segmentExit(distance);
+    if (diagnostic && lod!=previousLOD && exitT<=t) {
+      // Rounding placed the coarser parent behind the ray. Advance on the
+      // requested grid instead of nudging t and reselecting the same parent.
+      brick=requestedBrick;
+      levelSize=requestedSize;
+      lod=previousLOD;
+      page=missing?0u:1u;
+      firstVoxel=vec3(brick*inner);
+      distance=brickExitDistances(firstVoxel,inner,entry,ray,parallel);
+      exitT=segmentExit(distance);
+    }
+    if (lod!=previousLOD) {
+      previousLOD=DONE;
+    } else {
+      ivec3 next=ivec3(brick)+directionStep*ivec3(equal(distance,vec3(exitT)));
+      if (any(lessThan(next,ivec3(0))) || any(greaterThanEqual(next,ivec3(grid)))) exitT=1.0;
+      brick=uvec3(next);
+      if (exitT<=t) continue;
+    }
     if (page <= 1u) {
       if (diagnostic) acc+=brickColor(page==1u,missing);
       t=exitT;
@@ -274,12 +342,11 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     }
 
     uint slot = page - 2u;
-    uint divisions=words[view.settings+30u];
-    uint mask=words[view.settings+29u]+slot*(1u+(divisions*divisions*divisions+31u)/32u);
+    uint mask=words[view.settings+29u]+slot*3u;
     uint visibility=(view.flags&32u)!=0u ? words[mask] : 2u;
     if (diagnostic) {
       if (visibility==1u)
-        acc+=inspectCells(p*levelSize-firstVoxel,(exitT-t)*ray*levelSize,inner,divisions,mask,missing);
+        acc+=inspectCells(p*levelSize-firstVoxel,(exitT-t)*ray*levelSize,inner,mask,missing);
       else acc+=brickColor(visibility==0u,missing);
       t=exitT;
       continue;
@@ -289,26 +356,17 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     float segmentLength = length((exitT-t)*ray*levelSize/pool);
     int steps = clamp(int(ceil(segmentLength/stepSize)),1,brickSampleLimit);
     float opacityScale = exp2(float(lod))*segmentLength/(float(steps)*stepSize*oversampling);
-    // The sample lattice stays fixed. Split adaptive spans at cell boundaries
-    // only on mixed pages, never on a fully visible brick.
-    vec3 from=p*levelSize-firstVoxel, delta=(exitT-t)*ray*levelSize;
+    // Keep adaptive spans inside one cell. Crossing a tied or zero-length
+    // interval still advances the integer DDA before the next iteration.
+    CellWalk walk;
+    if (visibility==1u) walk=startCells(p*levelSize-firstVoxel,(exitT-t)*ray*levelSize,inner,mask);
     int segmentEnd=visibility==2u ? steps : 0;
     for (int i=0; i<steps;) {
       if (i>=segmentEnd) {
-        bvec3 moving=greaterThan(abs(delta),vec3(1e-7));
-        ivec3 cellIndex=ivec3(0), ends=ivec3(steps);
-        for (uint plane=1u;plane<divisions;++plane) {
-          float edge=float(plane*inner/divisions);
-          vec3 cut=ceil((edge-from)/mix(vec3(1),delta,moving)*float(steps)-phase);
-          bvec3 crossed=lessThanEqual(cut,vec3(float(i)));
-          bvec3 above=notEqual(crossed,lessThan(delta,vec3(0)));
-          cellIndex+=ivec3(mix(greaterThanEqual(from,vec3(edge)),above,moving));
-          ivec3 limit=mix(ivec3(steps),ivec3(clamp(cut,0.0,float(steps))),moving);
-          ends=min(ends,mix(limit,ivec3(steps),crossed));
-        }
-        segmentEnd=min(ends.x,min(ends.y,ends.z));
-        uint bit=uint(cellIndex.x)+divisions*(uint(cellIndex.y)+divisions*uint(cellIndex.z));
-        if ((words[mask+1u+bit/32u]&(1u<<(bit%32u)))==0u) { i=segmentEnd; continue; }
+        bool visible;
+        segmentEnd=int(advanceCell(walk,inner,float(steps),phase,true,visible));
+        if (segmentEnd<=i) continue;
+        if (!visible) { i=segmentEnd; continue; }
       }
       int span=!iso && adaptive ? min(segmentEnd-i,acc.a>=0.85?4:(acc.a>=0.5?2:1)) : 1;
       float sampleT = mix(t,exitT,(float(i)+phase*float(span))/float(steps));

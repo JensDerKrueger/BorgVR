@@ -1,10 +1,7 @@
 import { colorInterpretation } from "./astc.js?v=20261102";
 
 export function subbrickDivisions(brickSize, overlap) {
-  if (brickSize <= 16 || overlap <= 0) return 1;
-  let divisions = brickSize <= 32 ? 2 : brickSize <= 64 ? 4 : 8;
-  while (divisions > Math.max(1, brickSize - 2 * overlap)) divisions /= 2;
-  return divisions;
+  return brickSize > 16 && overlap > 0 && brickSize - 2 * overlap >= 4 ? 4 : 1;
 }
 
 export function subbrickVisibility(transferFunctions, biases, renderMode, isoValue, alphaEpsilon = 0, isRGBA = false) {

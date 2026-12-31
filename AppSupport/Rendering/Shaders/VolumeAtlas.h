@@ -13,6 +13,11 @@ uint getBrickIndex(uint4 brickCoords, device const LevelData *levelArray) {
          brickCoords.z * level.bricksXTimesBricksY;
 }
 
+// Use the same grid-space tolerance at entry, after a checkpoint and at ties.
+bool3 onBrickPlane(float3 scaled, float3 plane) {
+  return abs(scaled - plane) <= max(float3(1e-5f), FLT_EPSILON * abs(scaled));
+}
+
 uint4 computeBrickCoords(float3 normEntryCoords,
                          device const LevelData *levelArray,
                          uint LOD,
@@ -23,24 +28,11 @@ uint4 computeBrickCoords(float3 normEntryCoords,
   uint3 maxCoords = max(uint3(ceil(level.fractionalBrickLayout)), uint3(1)) -
                     uint3(1);
   float3 nearestBoundary = round(scaledCoords);
-  float3 boundaryDistance = abs(scaledCoords - nearestBoundary);
 
-  // Snap lookup coordinates that are numerically on a brick boundary. Positive
-  // rays naturally belong to the brick after the boundary; negative rays need
-  // a tiny lookup-only bias to select the brick before it. Sampling still uses
-  // the original, unbiased normEntryCoords.
-  if (boundaryDistance.x <= 1e-5) {
-    scaledCoords.x = direction.x < 0.0 ? nearestBoundary.x - 1e-5 :
-                                        nearestBoundary.x;
-  }
-  if (boundaryDistance.y <= 1e-5) {
-    scaledCoords.y = direction.y < 0.0 ? nearestBoundary.y - 1e-5 :
-                                        nearestBoundary.y;
-  }
-  if (boundaryDistance.z <= 1e-5) {
-    scaledCoords.z = direction.z < 0.0 ? nearestBoundary.z - 1e-5 :
-                                        nearestBoundary.z;
-  }
+  // Only seed on ray entry, resume or a change of grid. At large indices
+  // a fixed bias can be smaller than one ULP, so choose the cell explicitly.
+  scaledCoords = select(scaledCoords, nearestBoundary - float3(direction < 0),
+                        onBrickPlane(scaledCoords, nearestBoundary));
 
   return uint4(min(uint3(max(scaledCoords, float3(0))), maxCoords), LOD);
 }
@@ -61,30 +53,41 @@ float3 inverseBrickRayDirection(float3 direction) {
   return select(1.0 / select(direction, float3(1.0), parallel), float3(0), parallel);
 }
 
-float brickAxisExit(float point, float dir, float inverseDir, float brickMin, float brickMax,
-                    float cubeMin, float cubeMax) {
-  const float eps = 1e-8;
-  if (abs(dir) < eps) {
-    return INFINITY;
+// Grid traversal is in integer cells. Reconstruct the outgoing planes from
+// their indices instead of accumulating floating-point crossing times.
+struct BrickDDA {
+  uint4 next = uint4(0, 0, 0, LEVEL_COUNT);
+  bool finished = false;
+
+  uint4 lookup(float3 position, device const LevelData *levels, uint lod, float3 direction) const {
+    if (next.w == lod) return next;
+    return computeBrickCoords(position, levels, lod, direction);
   }
 
-  float boundary = dir > 0.0 ? min(brickMax, cubeMax) : max(brickMin, cubeMin);
-  return max((boundary - point) * inverseDir, 0.0);
-}
+  float advance(uint4 cell, float3 layout, BrickCorners corners, float3 position,
+                float3 direction, float3 inverseDirection, float3 bounds[2]) {
+    bool3 negative = direction < 0;
+    float3 plane = select(corners.values[1], corners.values[0], negative);
+    float3 boundary = select(min(plane, bounds[1]), max(plane, bounds[0]), negative);
+    float3 crossings = select(max((boundary - position) * inverseDirection, 0.0f),
+                              float3(INFINITY), inverseDirection == 0);
+    float delta = min(crossings.x, min(crossings.y, crossings.z));
+    // Match the lookup tolerance at nearly simultaneous edge / corner hits.
+    // Only the actual first crossing can terminate a ray on a clipped face.
+    float3 face = float3(cell.xyz) + float3(!negative);
+    bool3 interior = (face > 0) & (face < layout);
+    bool3 hit = crossings == delta;
+    finished = any(hit & (!interior | (plane != boundary)));
 
-float brickExitParameter(float3 pointInBrick, float3 dir, float3 inverseDir,
-                         float3 cubeBounds[2], BrickCorners corners) {
-  float3 tIntersect = float3(
-    brickAxisExit(pointInBrick.x, dir.x, inverseDir.x, corners.values[0].x, corners.values[1].x,
-                  cubeBounds[0].x, cubeBounds[1].x),
-    brickAxisExit(pointInBrick.y, dir.y, inverseDir.y, corners.values[0].y, corners.values[1].y,
-                  cubeBounds[0].y, cubeBounds[1].y),
-    brickAxisExit(pointInBrick.z, dir.z, inverseDir.z, corners.values[0].z, corners.values[1].z,
-                  cubeBounds[0].z, cubeBounds[1].z)
-  );
-
-  return min(min(tIntersect.x, tIntersect.y), tIntersect.z);
-}
+    float3 exit = saturate(position + delta * direction) * layout;
+    float3 nearest = round(exit);
+    bool3 tied = (nearest == face) & onBrickPlane(exit, nearest) & interior;
+    bool3 crossed = hit | (tied & (inverseDirection != 0));
+    int3 step = select(int3(1), int3(-1), negative);
+    next = uint4(uint3(int3(cell.xyz) + select(int3(0), step, crossed & interior)), cell.w);
+    return delta;
+  }
+};
 
 uint3 infoToCoords(uint brickInfo) {
   uint brickID = brickInfo-BI_FLAG_COUNT;
@@ -116,6 +119,7 @@ PoolBrickInformation normCoordsToPoolCoords(float3 normEntryCoords,
 struct BrickInformation {
   uint LOD;
   uint brickIndex;
+  uint4 resolvedCoords;
 #if VOLUME_SUBBRICK_SKIPPING
   uint pageIndex;
 #endif
@@ -126,7 +130,7 @@ struct BrickInformation {
   PoolBrickInformation poolBrickInfo;
 };
 
-BrickInformation getBrick(float3 normEntryCoords, uint iLOD,
+BrickInformation getBrick(thread BrickDDA &traversal, float3 normEntryCoords, uint iLOD,
                           float3 direction,
                           float3 inverseDirection,
                           float3 cubeBounds[2],
@@ -141,8 +145,7 @@ BrickInformation getBrick(float3 normEntryCoords, uint iLOD,
 
   normEntryCoords = clamp(normEntryCoords,float3(0),float3(1));
 
-  uint4 brickCoords = computeBrickCoords(normEntryCoords, levelArray,
-                                         info.LOD, direction);
+  uint4 brickCoords = traversal.lookup(normEntryCoords, levelArray, info.LOD, direction);
   uint  brickIndex  = getBrickIndex(brickCoords, levelArray);
   uint  brickInfo   = brickMeta[brickIndex];
 
@@ -159,8 +162,7 @@ BrickInformation getBrick(float3 normEntryCoords, uint iLOD,
     while (brickInfo == BI_MISSING && info.LOD + 1 < LEVEL_COUNT) {
       lastBrickIndex = brickIndex;
       info.LOD++;
-      brickCoords = computeBrickCoords(normEntryCoords, levelArray,
-                                       info.LOD, direction);
+      brickCoords = traversal.lookup(normEntryCoords, levelArray, info.LOD, direction);
       brickIndex  = getBrickIndex(brickCoords, levelArray);
       brickInfo   = brickMeta[brickIndex];
     }
@@ -178,8 +180,7 @@ BrickInformation getBrick(float3 normEntryCoords, uint iLOD,
     // when we find an empty brick check if the lower resolutions are also empty
     // this allows us to potentially skip a larger region
     for (uint lowResLOD = info.LOD+1; lowResLOD<LEVEL_COUNT;++lowResLOD) {
-      uint4 lowResBrickCoords = computeBrickCoords(normEntryCoords, levelArray,
-                                                   lowResLOD, direction);
+      uint4 lowResBrickCoords = traversal.lookup(normEntryCoords, levelArray, lowResLOD, direction);
       uint lowResBrickIndex  = getBrickIndex(lowResBrickCoords, levelArray);
       uint lowResBrickInfo = brickMeta[lowResBrickIndex];
       if (lowResBrickInfo == BI_CHILD_EMPTY) {
@@ -193,8 +194,9 @@ BrickInformation getBrick(float3 normEntryCoords, uint iLOD,
   }
 
   BrickCorners corners = getBrickCorners(brickCoords, levelArray);
-  info.rayExitDelta = brickExitParameter(normEntryCoords, direction, inverseDirection,
-                                        cubeBounds, corners);
+  info.resolvedCoords = brickCoords;
+  info.rayExitDelta = traversal.advance(brickCoords, levelArray[info.LOD].fractionalBrickLayout,
+                                        corners, normEntryCoords, direction, inverseDirection, cubeBounds);
   info.normExitCoords = normEntryCoords + info.rayExitDelta * direction;
   if (info.empty) return info;
 
@@ -215,85 +217,6 @@ uint computeLOD(float dist) {
   return min(uint(LEVEL_COUNT-1),
              uint(log2(LOD_FACTOR*(dist)/LEVEL_ZERO_WORLD_SPACE_ERROR)));
 }
-
-#if VOLUME_SUBBRICK_SKIPPING
-#ifndef VOLUME_SUBBRICK_DIVISIONS
-#define VOLUME_SUBBRICK_DIVISIONS 2
-#endif
-#define SUBBRICK_CELL_COUNT (VOLUME_SUBBRICK_DIVISIONS * VOLUME_SUBBRICK_DIVISIONS * VOLUME_SUBBRICK_DIVISIONS)
-#define SUBBRICK_MASK_STRIDE (1 + (SUBBRICK_CELL_COUNT + 31) / 32)
-
-bool subbrickCellVisible(device const uint *masks, uint page, uint cell) {
-  return (masks[page * SUBBRICK_MASK_STRIDE + 1 + cell / 32] & (1u << (cell & 31))) != 0;
-}
-
-int3 subbrickParallelCell(float3 local) {
-  float overlap = float((BRICK_SIZE - BRICK_INNER_SIZE) / 2);
-  uint3 voxel = uint3(max(local - overlap, float3(0)));
-  return int3(min(((voxel + 1) * VOLUME_SUBBRICK_DIVISIONS - 1) / BRICK_INNER_SIZE,
-                  uint3(VOLUME_SUBBRICK_DIVISIONS - 1)));
-}
-
-struct SubbrickSampleTraversal {
-  int3 cuts[VOLUME_SUBBRICK_DIVISIONS > 1 ? VOLUME_SUBBRICK_DIVISIONS - 1 : 1];
-  int3 initialCell;
-  int3 direction;
-};
-
-SubbrickSampleTraversal prepareSubbrickTraversal(PoolBrickInformation pool, uint pageIndex,
-                                                 int steps, float phase) {
-  float3 start = pool.poolEntryCoords * POOL_SIZE - float3(infoToCoords(pageIndex + BI_FLAG_COUNT) * BRICK_SIZE);
-  float3 delta = (pool.poolExitCoords - pool.poolEntryCoords) * POOL_SIZE;
-  bool3 changing = abs(delta) > 1e-7;
-  SubbrickSampleTraversal result;
-  result.initialCell = select(subbrickParallelCell(start),
-    select(int3(0), int3(VOLUME_SUBBRICK_DIVISIONS - 1), delta < 0), changing);
-  result.direction = select(int3(0), select(int3(1), int3(-1), delta < 0), changing);
-  #pragma unroll
-  for (int plane = 1; plane < VOLUME_SUBBRICK_DIVISIONS; ++plane) {
-    float boundary = float((BRICK_SIZE - BRICK_INNER_SIZE) / 2 +
-                            plane * BRICK_INNER_SIZE / VOLUME_SUBBRICK_DIVISIONS);
-    float3 cut = ceil((boundary - start) / select(float3(1), delta, changing) * float(steps) - phase);
-    result.cuts[plane - 1] = select(int3(steps), int3(clamp(cut, float3(0), float3(steps))), changing);
-  }
-  return result;
-}
-
-// Return a span of the original sample indices, never a new sampling phase.
-int subbrickSampleEnd(SubbrickSampleTraversal traversal, int index, int steps,
-                      thread uint &cell) {
-  int3 coordinate = traversal.initialCell, ends = int3(steps);
-  #pragma unroll
-  for (int plane = 0; plane < VOLUME_SUBBRICK_DIVISIONS - 1; ++plane) {
-    bool3 crossed = int3(index) >= traversal.cuts[plane];
-    coordinate += int3(crossed) * traversal.direction;
-    ends = min(ends, select(traversal.cuts[plane], int3(steps), crossed));
-  }
-  cell = uint(coordinate.x + VOLUME_SUBBRICK_DIVISIONS *
-              (coordinate.y + VOLUME_SUBBRICK_DIVISIONS * coordinate.z));
-  return min(ends.x, min(ends.y, ends.z));
-}
-
-// Continuous traversal for the diagnostic view, including empty/missing bricks.
-float subbrickRayEnd(float3 start, float3 delta, float t, thread uint &cell) {
-  bool3 changing = abs(delta) > 1e-7;
-  int3 coordinate = select(subbrickParallelCell(start),
-    select(int3(0), int3(VOLUME_SUBBRICK_DIVISIONS - 1), delta < 0), changing);
-  int3 step = select(int3(0), select(int3(1), int3(-1), delta < 0), changing);
-  float3 end = float3(1);
-  for (int plane = 1; plane < VOLUME_SUBBRICK_DIVISIONS; ++plane) {
-    float boundary = float((BRICK_SIZE - BRICK_INNER_SIZE) / 2 +
-                            plane * BRICK_INNER_SIZE / VOLUME_SUBBRICK_DIVISIONS);
-    float3 cut = (boundary - start) / select(float3(1), delta, changing);
-    bool3 crossed = cut <= t;
-    coordinate += int3(crossed) * step;
-    end = min(end, select(float3(1), cut, changing & !crossed));
-  }
-  cell = uint(coordinate.x + VOLUME_SUBBRICK_DIVISIONS *
-              (coordinate.y + VOLUME_SUBBRICK_DIVISIONS * coordinate.z));
-  return min(end.x, min(end.y, end.z));
-}
-#endif
 
 float3 getSampleDelta() {
   return 1.0/POOL_SIZE;

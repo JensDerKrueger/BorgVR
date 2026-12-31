@@ -164,7 +164,8 @@ async function main() {
       renderer.device.addEventListener("uncapturederror", event => errors.push(event.error.message));
       const device = renderer.device;
       const sizes = [16, 32, 64, 128];
-      check(sizes.map(n => subbrickDivisions(n, 2)).join() === "1,2,4,8", "Wrong automatic subdivision");
+      check(subbrickDivisions(17, 7) === 1, "Oversized overlap must disable subbrick skipping");
+      check(sizes.map(n => subbrickDivisions(n, 2)).join() === "1,4,4,4", "Wrong automatic subdivision");
       const reports = [];
       for (const [width, channels, size] of [[1, 1, 32], [1, 4, 32], [2, 2, 32], [2, 4, 32], [4, 1, 32], [1, 1, 64], [1, 1, 128]]) {
         const overlap = 2;

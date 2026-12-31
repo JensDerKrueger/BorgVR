@@ -192,6 +192,7 @@ struct BorgVRRenderSettingsSnapshot: Sendable {
   var showDatasetBoundingBox: Bool = false
   var background: BorgVRMCPBackgroundState? = nil
   var foveationSamplingStrength: Float = 1
+  var peripheralFilter: Bool = false
 
   static let `default` = BorgVRRenderSettingsSnapshot(
     sampleJitter: true,

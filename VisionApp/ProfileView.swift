@@ -112,8 +112,7 @@ struct ProfileView: View {
   @State private var preRotationCountdown: Int? = nil
   @State private var preRotationTimer: Timer?
 
-  @State private var workingSetCountdown: Int? = nil
-  @State private var workingSetTimer: Timer?
+  @State private var workingSetTask: Task<Void, Never>?
 
   @State private var startupCountdown: Int = 5
   @State private var measureCountdown: Int = 10
@@ -121,6 +120,9 @@ struct ProfileView: View {
   @State private var reuseSeconds = 0
   @State private var measuringReuse = false
   @State private var reuseReport = ""
+  @State private var qualityTask: Task<Void, Never>?
+  @State private var qualityProgress = ""
+  @State private var qualityReport = ""
 
   var body: some View {
     VStack(spacing: 20) {
@@ -241,7 +243,7 @@ struct ProfileView: View {
               .font(.headline)
               .padding()
           }
-          .disabled(preRotationCountdown != nil)
+          .disabled(preRotationCountdown != nil || qualityTask != nil)
 
         }
         .padding()
@@ -254,7 +256,7 @@ struct ProfileView: View {
             Button(action: measureReuse) {
               Label("profile_camera_stability", systemImage: "viewfinder")
             }
-            .disabled(startupCountdown < 0 || measureCountdown < 1)
+            .disabled(startupCountdown < 0 || measureCountdown < 1 || qualityTask != nil)
             if !reuseReport.isEmpty {
               ShareLink(item: reuseReport)
             }
@@ -265,6 +267,22 @@ struct ProfileView: View {
           }
         }
         .onDisappear { reuseTask?.cancel() }
+
+        HStack {
+          if qualityTask == nil {
+            Button(action: measureRenderQuality) {
+              Label("profile_render_quality", systemImage: "square.grid.3x3")
+            }
+            .disabled(startupCountdown < 0 || measureCountdown < 1 || reuseTask != nil ||
+                      preRotationCountdown != nil || workingSetTask != nil)
+            if !qualityReport.isEmpty { ShareLink(item: qualityReport) }
+          } else {
+            Text("profile_render_quality")
+            Text(verbatim: qualityProgress).monospacedDigit()
+            Button("open_cancel_button") { qualityTask?.cancel() }
+          }
+        }
+        .onDisappear { qualityTask?.cancel() }
       }
       .padding()
 
@@ -275,6 +293,7 @@ struct ProfileView: View {
             try? session.perform(.action(.purgeAtlas), source: .userInterface)
           }
           .buttonStyle(.borderedProminent)
+          .disabled(qualityTask != nil)
           .padding()
 
           Button("profile_button_measure_working_set") {
@@ -282,10 +301,10 @@ struct ProfileView: View {
           }
           .buttonStyle(.borderedProminent)
           .padding()
-          .disabled(workingSetCountdown != nil)
+          .disabled(workingSetTask != nil || qualityTask != nil || startupCountdown < 0 || measureCountdown < 1)
         }
         .onDisappear {
-          workingSetTimer?.invalidate()
+          workingSetTask?.cancel()
         }
         Spacer()
       }
@@ -365,36 +384,61 @@ struct ProfileView: View {
   }
 
   private func countDownWorkingSetSize() {
-    workingSetCountdown = startupCountdown
-    workingSetTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-      guard let current = workingSetCountdown else { return }
-
-      if current > 1 {
-        AudioServicesPlaySystemSound(1104)
-        workingSetCountdown = current - 1
-      } else {
+    let phases = [startupCountdown, measureCountdown]
+    workingSetTask = Task { @MainActor in
+      defer { workingSetTask = nil }
+      for duration in phases {
+        for remaining in stride(from: duration, to: 0, by: -1) {
+          do { try await Task.sleep(for: .seconds(1)) }
+          catch { return }
+          if remaining > 1 { AudioServicesPlaySystemSound(1104) }
+        }
+        guard !Task.isCancelled else { return }
         AudioServicesPlaySystemSound(1322)
-        workingSetCountdown = nil
-        workingSetTimer?.invalidate()
         try? session.perform(.action(.purgeAtlas), source: .userInterface)
-        measureWorkingSetSize()
       }
     }
   }
 
-  private func measureWorkingSetSize() {
-    workingSetCountdown = measureCountdown
-    workingSetTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-      guard let current = workingSetCountdown else { return }
-
-      if current > 1 {
-        AudioServicesPlaySystemSound(1104)
-        workingSetCountdown = current - 1
-      } else {
+  private func measureRenderQuality() {
+    let delay = startupCountdown
+    let duration = measureCountdown
+    let probe = runtimeAppModel.renderQualityProbe
+    qualityReport = ""
+    qualityProgress = ""
+    qualityTask = Task { @MainActor in
+      defer {
+        probe.withLock { $0.stop() }
+        qualityTask = nil
+      }
+      do {
+        for seconds in stride(from: delay, to: 0, by: -1) {
+          qualityProgress = "\(seconds) s"
+          try await Task.sleep(for: .seconds(1))
+        }
+        try Task.checkCancellation()
         AudioServicesPlaySystemSound(1322)
-        workingSetCountdown = nil
-        workingSetTimer?.invalidate()
-        try? session.perform(.action(.purgeAtlas), source: .userInterface)
+        probe.withLock { $0.begin(seconds: duration) }
+        let timeout = ContinuousClock.now + .seconds((duration + 12) * VisionRenderQualityProbe.levels.count)
+        while true {
+          try await Task.sleep(for: .milliseconds(200))
+          let (progress, result) = probe.withLock { ($0.progress, $0.report) }
+          qualityProgress = progress
+          if let result {
+            qualityReport = "Vision Pro · \(duration) s/Q\n" + result
+            runtimeAppModel.logger.info(qualityReport)
+            AudioServicesPlaySystemSound(1322)
+            return
+          }
+          if ContinuousClock.now >= timeout {
+            runtimeAppModel.logger.error("Render quality: no response from renderer.")
+            return
+          }
+        }
+      } catch is CancellationError {
+        return
+      } catch {
+        runtimeAppModel.logger.error(error.localizedDescription)
       }
     }
   }

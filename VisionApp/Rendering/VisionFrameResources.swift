@@ -105,6 +105,24 @@ final class VisionFrameResources {
     return texture
   }
 
+  private var volumeColor: MTLTexture?
+
+  func filterSource(for output: MTLTexture) -> MTLTexture? {
+    if let volumeColor, volumeColor.width == output.width, volumeColor.height == output.height,
+       volumeColor.arrayLength == output.arrayLength, volumeColor.pixelFormat == output.pixelFormat {
+      return volumeColor
+    }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: output.pixelFormat, width: output.width, height: output.height, mipmapped: false)
+    descriptor.textureType = .type2DArray
+    descriptor.arrayLength = output.arrayLength
+    descriptor.storageMode = .private
+    descriptor.usage = [.renderTarget, .shaderRead]
+    volumeColor = device.makeTexture(descriptor: descriptor)
+    volumeColor?.label = "Unfiltered volume color"
+    return volumeColor
+  }
+
   func bindRasterizationRateMap(
     _ rateMap: MTLRasterizationRateMap?,
     to renderEncoder: MTLRenderCommandEncoder

@@ -416,11 +416,9 @@ final class ScreenVolumeRendererCore {
     if renderedVolume {
       renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
     }
-    opaqueGeometryRenderer.composite(
-      colorTexture: markerTargets.color,
-      depthTexture: markerTargets.depth,
-      to: renderEncoder
-    )
+    if let color = markerTargets.color, let depth = markerTargets.depth {
+      opaqueGeometryRenderer.composite(colorTexture: color, depthTexture: depth, to: renderEncoder)
+    }
     renderEncoder.endEncoding()
     updateMeasurementScreenLabels(
       matrices: markerMatrices,

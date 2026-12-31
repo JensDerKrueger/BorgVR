@@ -90,6 +90,8 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
     "autoloadMeasurements": false,
     "autoloadRenderState": false,
     "disableFoveation": false,
+    "peripheralFilter": true,
+    "renderQuality": 0.0,
     "foveationSamplingStrength": 1.0,
     "requestLowResLOD": true,
     "stopOnMiss": false,
@@ -275,6 +277,11 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   var autoloadRenderState: Bool = StoredAppModel.bool("autoloadRenderState")
   /// Whether to disable the built-in foveation feature
   @AppStorage("disableFoveation") var disableFoveation: Bool = StoredAppModel.bool("disableFoveation")
+  @AppStorage("peripheralFilter") var peripheralFilter: Bool = StoredAppModel.bool("peripheralFilter")
+  @AppStorage("renderQuality") var renderQuality: Double = StoredAppModel.double("renderQuality")
+  var compositorRenderQuality: Float {
+    renderQuality.isFinite ? Float(min(1, max(0, renderQuality))) : 0
+  }
   /// Strength of the rate map's sampling-distance adjustment, independent of system foveation.
   @AppStorage("foveationSamplingStrength")
   var foveationSamplingStrength: Double = StoredAppModel.double("foveationSamplingStrength")
@@ -523,6 +530,8 @@ final class StoredAppModel: ObservableObject, InterfaceVisibilitySettings {
   func resetRenderingDefaults() {
     showDatasetBoundingBox = Self.values["showDatasetBoundingBox"] as? Bool ?? false
     disableFoveation = Self.values["disableFoveation"] as? Bool ?? false
+    peripheralFilter = Self.values["peripheralFilter"] as? Bool ?? true
+    renderQuality = Self.values["renderQuality"] as? Double ?? 0
     foveationSamplingStrength = Self.values["foveationSamplingStrength"] as? Double ?? 1.0
     oversampling = Self.values["oversampling"] as? Double ?? 1.0
     oversamplingMode = Self.values["oversamplingMode"] as? String ?? OversamplingMode.dynamicMode.rawValue

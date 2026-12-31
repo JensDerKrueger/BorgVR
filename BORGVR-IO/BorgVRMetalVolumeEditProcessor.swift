@@ -1,7 +1,8 @@
 import Foundation
 import Metal
 
-/// UI lifecycle controls permission; background rebuilding always retains a CPU path.
+/// Shared by volume edits and the visionOS renderer. Each foreground session
+/// has a distinct ID so a late GPU error cannot suspend a newly resumed scene.
 enum BorgVRVolumeEditGPUAvailability {
   private static let lock = NSLock()
   #if os(iOS) || os(visionOS)
@@ -9,10 +10,21 @@ enum BorgVRVolumeEditGPUAvailability {
   #else
   nonisolated(unsafe) private static var active = true
   #endif
-  static func setApplicationActive(_ value: Bool) { lock.withLock { active = value } }
+  nonisolated(unsafe) private static var generation: UInt64 = 0
+  static func setApplicationActive(_ value: Bool) {
+    lock.withLock {
+      if value && !active { generation &+= 1 }
+      active = value
+    }
+  }
+  static var foregroundSession: UInt64? { lock.withLock { active ? generation : nil } }
   static var isApplicationActive: Bool { lock.withLock { active } }
-  static func submit(_ body: () -> Void) -> Bool {
-    lock.withLock { guard active else { return false }; body(); return true }
+  static func submit(session: UInt64? = nil, _ body: () -> Void) -> Bool {
+    lock.withLock {
+      guard active, session == nil || generation == session else { return false }
+      body()
+      return true
+    }
   }
 }
 

@@ -26,11 +26,14 @@ inline float decodePackedUInt16(float2 bytes) {
   return dot(bytes, float2(1.0, 256.0)) / 257.0;
 }
 
+// Metal requires constant texel offsets. Keep the same filtered center for both atlases.
+template<int X = 0, int Y = 0, int Z = 0>
 inline float4 sampleVolumeComponents(texture3d<float, access::sample> volume,
                                      texture3d<float, access::sample> secondaryVolume,
                                      sampler volumeSampler,
                                      float3 coordinates) {
-  float4 primary = volume.sample(volumeSampler, coordinates);
+  constexpr int3 offset = int3(X, Y, Z);
+  float4 primary = volume.sample(volumeSampler, coordinates, offset);
 #if VOLUME_SCALAR_UINT32_PACKED
   return float4(
     dot(primary, float4(1.0, 256.0, 65536.0, 16777216.0)) / 16843009.0,
@@ -50,7 +53,7 @@ inline float4 sampleVolumeComponents(texture3d<float, access::sample> volume,
     0.0
   );
 #if VOLUME_COMPONENT_COUNT >= 3
-  float4 secondary = secondaryVolume.sample(volumeSampler, coordinates);
+  float4 secondary = secondaryVolume.sample(volumeSampler, coordinates, offset);
   result.z = decodePackedUInt16(secondary.rg);
 #if VOLUME_COMPONENT_COUNT >= 4
   result.w = decodePackedUInt16(secondary.ba);
@@ -70,11 +73,12 @@ inline float4 sampleVolumeComponents(texture3d<float, access::sample> volume,
 #endif
 }
 
+template<int X = 0, int Y = 0, int Z = 0>
 inline float sampleVolumeScalar(texture3d<float, access::sample> volume,
                                 texture3d<float, access::sample> secondaryVolume,
                                 sampler volumeSampler,
                                 float3 coordinates) {
-  float4 components = sampleVolumeComponents(
+  float4 components = sampleVolumeComponents<X, Y, Z>(
     volume,
     secondaryVolume,
     volumeSampler,
@@ -218,31 +222,31 @@ inline float3 computeEntryPoint(float3 P, float3 Q, FragmentUniforms params) {
 }
 
 /**
- Computes Blinn-Phong lighting for a point on the isosurface.
+ Computes two-sided Phong lighting with unit view and light directions.
 
  - Parameters:
- - position: The point position in view space.
+ - viewDir: Unit direction from the sample to the camera.
  - normal: The surface normal at the point.
  - color: The base color of the material.
  - Returns: The shaded color after ambient, diffuse, and specular contributions.
  */
-inline half3 lighting(half3 position,
+inline half3 lighting(half3 viewDir,
                       half3 normal,
                       half3 color,
-                      half3 lightDirection,
+                      half3 lightDir,
                       half3 ambientLight,
                       half3 diffuseLight,
                       half3 specularLight) {
-  const half  shininess     = 8.0;
-
-  half3 viewDir    = normalize(-position);
-  half3 lightDir   = normalize(lightDirection);
   half3 reflection = reflect(-lightDir, normal);
 
   // Two-sided diffuse
-  half diffuse  = fmax(abs(dot(normal, lightDir)), 0);
+  half diffuse = abs(dot(normal, lightDir));
   // One-sided specular
-  half specular = pow(fmax(dot(viewDir, reflection), 0), shininess);
+  // Fixed Phong exponent of eight.
+  half specular = max(dot(viewDir, reflection), 0.0h);
+  specular *= specular;
+  specular *= specular;
+  specular *= specular;
 
   half3 shaded =
   color * ambientLight +
@@ -256,24 +260,22 @@ inline half3 lighting(half3 position,
 
  - Parameters:
  - vCenter: The texture coordinate in [0,1]³.
- - sampleDelta: The delta in texture coordinates per axis.
  - volume: The 3D volume texture to sample.
  - s: The sampler state.
  - Returns: The gradient vector (dI/dx, dI/dy, dI/dz).
  */
 float3 computeGradient(
                        float3 vCenter,
-                       float3 sampleDelta,
                        texture3d<float, access::sample> volume [[texture(0)]],
                        texture3d<float, access::sample> secondaryVolume,
                        sampler s
                        ) {
-  float fVolumValXp = sampleVolumeScalar(volume, secondaryVolume, s, vCenter + float3(+sampleDelta.x, 0, 0));
-  float fVolumValXm = sampleVolumeScalar(volume, secondaryVolume, s, vCenter + float3(-sampleDelta.x, 0, 0));
-  float fVolumValYp = sampleVolumeScalar(volume, secondaryVolume, s, vCenter + float3(0, +sampleDelta.y, 0));
-  float fVolumValYm = sampleVolumeScalar(volume, secondaryVolume, s, vCenter + float3(0, -sampleDelta.y, 0));
-  float fVolumValZp = sampleVolumeScalar(volume, secondaryVolume, s, vCenter + float3(0, 0, +sampleDelta.z));
-  float fVolumValZm = sampleVolumeScalar(volume, secondaryVolume, s, vCenter + float3(0, 0, -sampleDelta.z));
+  float fVolumValXp = sampleVolumeScalar<1, 0, 0>(volume, secondaryVolume, s, vCenter);
+  float fVolumValXm = sampleVolumeScalar<-1, 0, 0>(volume, secondaryVolume, s, vCenter);
+  float fVolumValYp = sampleVolumeScalar<0, 1, 0>(volume, secondaryVolume, s, vCenter);
+  float fVolumValYm = sampleVolumeScalar<0, -1, 0>(volume, secondaryVolume, s, vCenter);
+  float fVolumValZp = sampleVolumeScalar<0, 0, 1>(volume, secondaryVolume, s, vCenter);
+  float fVolumValZm = sampleVolumeScalar<0, 0, -1>(volume, secondaryVolume, s, vCenter);
 
   return float3(
                 fVolumValXp - fVolumValXm,
@@ -290,28 +292,15 @@ struct ComponentGradients {
 
 inline ComponentGradients computeComponentGradients(
                                      float3 center,
-                                     float3 sampleDelta,
                                      texture3d<float, access::sample> volume,
                                      texture3d<float, access::sample> secondaryVolume,
                                      sampler volumeSampler) {
-  float4 xp = sampleVolumeComponents(
-    volume, secondaryVolume, volumeSampler, center + float3(sampleDelta.x, 0, 0)
-  );
-  float4 xm = sampleVolumeComponents(
-    volume, secondaryVolume, volumeSampler, center - float3(sampleDelta.x, 0, 0)
-  );
-  float4 yp = sampleVolumeComponents(
-    volume, secondaryVolume, volumeSampler, center + float3(0, sampleDelta.y, 0)
-  );
-  float4 ym = sampleVolumeComponents(
-    volume, secondaryVolume, volumeSampler, center - float3(0, sampleDelta.y, 0)
-  );
-  float4 zp = sampleVolumeComponents(
-    volume, secondaryVolume, volumeSampler, center + float3(0, 0, sampleDelta.z)
-  );
-  float4 zm = sampleVolumeComponents(
-    volume, secondaryVolume, volumeSampler, center - float3(0, 0, sampleDelta.z)
-  );
+  float4 xp = sampleVolumeComponents<1, 0, 0>(volume, secondaryVolume, volumeSampler, center);
+  float4 xm = sampleVolumeComponents<-1, 0, 0>(volume, secondaryVolume, volumeSampler, center);
+  float4 yp = sampleVolumeComponents<0, 1, 0>(volume, secondaryVolume, volumeSampler, center);
+  float4 ym = sampleVolumeComponents<0, -1, 0>(volume, secondaryVolume, volumeSampler, center);
+  float4 zp = sampleVolumeComponents<0, 0, 1>(volume, secondaryVolume, volumeSampler, center);
+  float4 zm = sampleVolumeComponents<0, 0, -1>(volume, secondaryVolume, volumeSampler, center);
   return ComponentGradients{(xp - xm) * 0.5, (yp - ym) * 0.5, (zp - zm) * 0.5};
 }
 
@@ -348,14 +337,8 @@ inline float3 safeNormalize(float3 v) {
   return (len > 0.0) ? (v / len) : float3(0);
 }
 
-inline float3 componentNormal(ComponentGradients gradients,
-                              int component,
-                              float3 domainScale) {
-  return safeNormalize(float3(
-    gradients.x[component],
-    gradients.y[component],
-    gradients.z[component]
-  ) * domainScale);
+inline float3 componentGradient(ComponentGradients gradients, int component) {
+  return float3(gradients.x[component], gradients.y[component], gradients.z[component]);
 }
 
 /**
@@ -363,7 +346,6 @@ inline float3 componentNormal(ComponentGradients gradients,
 
  - Parameters:
  - vCenter: The texture coordinate in [0,1]³.
- - volSize: The volume dimensions in voxels.
  - DomainScale: The physical scaling applied to the gradient.
  - volume: The 3D volume texture.
  - s: The sampler state.
@@ -371,13 +353,12 @@ inline float3 componentNormal(ComponentGradients gradients,
  */
 float3 computeNormal(
                      float3 vCenter,
-                     float3 volSize,
                      float3 DomainScale,
                      texture3d<float, access::sample> volume [[texture(0)]],
                      texture3d<float, access::sample> secondaryVolume,
                      sampler s
                      ) {
-  float3 vGradient = computeGradient(vCenter, 1/volSize, volume, secondaryVolume, s);
+  float3 vGradient = computeGradient(vCenter, volume, secondaryVolume, s);
   float3 vNormal   = vGradient * DomainScale;
   return safeNormalize(vNormal);
 }

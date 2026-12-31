@@ -477,7 +477,7 @@ final class VisionOpaqueGeometryRenderer {
   private func drawOpaqueGeometry(
     frame: Frame,
     hands: VisionHandMeshRenderer.Batch,
-    _ renderEncoder: MTLRenderCommandEncoder,
+    beginPass: () -> MTLRenderCommandEncoder,
     drawable: LayerRenderer.Drawable
   ) -> [ScreenViewLabelDescriptor] {
     let screenViews = screenViewVisualization(frame: frame, )
@@ -509,7 +509,7 @@ final class VisionOpaqueGeometryRenderer {
         || (frame.snapshot.visualization.measurementsVisible && !measurementSnapshot.isEmpty)
         || frame.snapshot.settings.showDatasetBoundingBox
         || !screenViewMarkers.isEmpty || !screenViews.labels.isEmpty
-        || !previewMeshInstances.isEmpty
+        || !previewMeshInstances.isEmpty || !toolWidgetMarkers.isEmpty
         || !hands.isEmpty
         || !remotePreviews.participants.isEmpty
         || (!suppressLocalToolWidgets && frame.eyedropper != nil)
@@ -520,6 +520,7 @@ final class VisionOpaqueGeometryRenderer {
       return []
     }
 
+    let renderEncoder = beginPass()
     let noise = frame.snapshot.visualization.measurementsVisible && !measurementSnapshot.isEmpty
       ? blueNoise.texture(device: device) : nil
     renderEncoder.setFragmentTexture(noise ?? sceneMeshWhiteTexture, index: TextureIndex.blueNoise.rawValue)
@@ -1274,49 +1275,59 @@ final class VisionOpaqueGeometryRenderer {
   func render(
     frame: Frame, commandBuffer: MTLCommandBuffer,
     drawable: LayerRenderer.Drawable,
-    rasterizationRateMap: MTLRasterizationRateMap?
-  ) -> Output {
-    let targets = markerRenderTargets(drawable: drawable)
-    let renderPassDescriptor = MTLRenderPassDescriptor()
-    renderPassDescriptor.colorAttachments[0].texture = targets.color
-    renderPassDescriptor.colorAttachments[0].loadAction = .clear
-    renderPassDescriptor.colorAttachments[0].storeAction = .store
-    renderPassDescriptor.colorAttachments[0].clearColor = MTLClearColor(
-      red: 0, green: 0, blue: 0, alpha: 0)
-    renderPassDescriptor.depthAttachment.texture = targets.depth
-    renderPassDescriptor.depthAttachment.loadAction = .clear
-    renderPassDescriptor.depthAttachment.storeAction = .store
-    renderPassDescriptor.depthAttachment.clearDepth = 0.0
-    renderPassDescriptor.rasterizationRateMap = rasterizationRateMap
-    if layerRenderer.configuration.layout == .layered {
-      renderPassDescriptor.renderTargetArrayLength = drawable.views.count
-    }
-
-    guard
-      let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor)
-    else {
-      fatalError("Failed to create marker prepass encoder")
-    }
-    renderEncoder.label = "BorgVR Opaque Geometry Prepass"
-    renderEncoder.pushDebugGroup("Opaque Geometry Prepass")
-
-    let viewports = drawable.views.map { $0.textureMap.viewport }
-    renderEncoder.setViewports(viewports)
-
-    if drawable.views.count > 1 {
-      var viewMappings = (0..<drawable.views.count).map {
-        MTLVertexAmplificationViewMapping(
-          viewportArrayIndexOffset: UInt32($0),
-          renderTargetArrayIndexOffset: UInt32($0))
-      }
-      renderEncoder.setVertexAmplificationCount(viewports.count, viewMappings: &viewMappings)
-    }
-
+    rasterizationRateMap: MTLRasterizationRateMap?,
+    skipEmptyPass: Bool
+  ) -> Output? {
     let hands = handRenderer.prepare(
       frame.hands, modelMatrix: frame.modelMatrix, extent: frame.boundingBoxExtent,
       mixedImmersion: mixedImmersion)
-    let measurementLabels = drawOpaqueGeometry(frame: frame, hands: hands, renderEncoder, drawable: drawable)
+    // Only the volume-only pipeline can omit the cleared depth texture.
+    var pass: (color: MTLTexture, depth: MTLTexture, encoder: MTLRenderCommandEncoder)?
+    func beginPass() -> MTLRenderCommandEncoder {
+      let targets = markerRenderTargets(drawable: drawable)
+      let renderPassDescriptor = MTLRenderPassDescriptor()
+      renderPassDescriptor.colorAttachments[0].texture = targets.color
+      renderPassDescriptor.colorAttachments[0].loadAction = .clear
+      renderPassDescriptor.colorAttachments[0].storeAction = .store
+      renderPassDescriptor.colorAttachments[0].clearColor = MTLClearColor(
+        red: 0, green: 0, blue: 0, alpha: 0)
+      renderPassDescriptor.depthAttachment.texture = targets.depth
+      renderPassDescriptor.depthAttachment.loadAction = .clear
+      renderPassDescriptor.depthAttachment.storeAction = .store
+      renderPassDescriptor.depthAttachment.clearDepth = 0.0
+      renderPassDescriptor.rasterizationRateMap = rasterizationRateMap
+      if layerRenderer.configuration.layout == .layered {
+        renderPassDescriptor.renderTargetArrayLength = drawable.views.count
+      }
 
+      guard
+        let renderEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor)
+      else {
+        fatalError("Failed to create marker prepass encoder")
+      }
+      renderEncoder.label = "BorgVR Opaque Geometry Prepass"
+      renderEncoder.pushDebugGroup("Opaque Geometry Prepass")
+
+      let viewports = drawable.views.map { $0.textureMap.viewport }
+      renderEncoder.setViewports(viewports)
+
+      if drawable.views.count > 1 {
+        var viewMappings = (0..<drawable.views.count).map {
+          MTLVertexAmplificationViewMapping(
+            viewportArrayIndexOffset: UInt32($0),
+            renderTargetArrayIndexOffset: UInt32($0))
+        }
+        renderEncoder.setVertexAmplificationCount(viewports.count, viewMappings: &viewMappings)
+      }
+      pass = (targets.color, targets.depth, renderEncoder)
+      return renderEncoder
+    }
+
+    let measurementLabels = drawOpaqueGeometry(
+      frame: frame, hands: hands, beginPass: beginPass, drawable: drawable)
+    if pass == nil && !skipEmptyPass { _ = beginPass() }
+    guard let targets = pass else { return nil }
+    let renderEncoder = targets.encoder
     renderEncoder.popDebugGroup()
     renderEncoder.endEncoding()
 

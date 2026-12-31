@@ -33,7 +33,6 @@ typedef NSInteger EnumBackingType;
 #define VOLUME_SIZE float3(1,1,1)           ///< Size of the volume in normalized texture space.
 #define HASHTABLE_SIZE 128                  ///< Number of entries in the GPU hash table.
 #define MAX_PROBING_ATTEMPTS 10             ///< Maximum linear probing attempts in the hash table before giving up
-#define MAX_ITERATIONS 100                  ///< Maximum number of bricks traversed by the raycaster
 #define REQUEST_LOWRES_LOD 1                ///< Whether to request a low resolution LOD along with the high res
 #define STOP_ON_MISS 0                      ///< Whether the raycaster should terminate if a brick is missing
 #endif

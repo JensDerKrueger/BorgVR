@@ -310,6 +310,7 @@ private enum VolumeAtlasEditTests {
     try runColorVolumeRenderingTests(device: device, queue: queue)
     try runASTCEncodingTests(device: device, queue: queue)
     try runASTCEditAtlasTests(device: device, queue: queue)
+    try foregroundSubmission()
     try rendererAlphaEpsilon(device: device)
     try linearTransferFunctionBounds(device: device)
     let dataset = EditableAtlasFixture()
@@ -557,6 +558,22 @@ private enum VolumeAtlasEditTests {
       }
     }
     print("Renderer TF normalization and empty-space skipping passed (1-4 channels, 8/16/32-bit, unchanged TF revisions)")
+  }
+
+  static func foregroundSubmission() throws {
+    let active = BorgVRVolumeEditGPUAvailability.isApplicationActive
+    defer { BorgVRVolumeEditGPUAvailability.setApplicationActive(active) }
+    BorgVRVolumeEditGPUAvailability.setApplicationActive(true)
+    let old = BorgVRVolumeEditGPUAvailability.foregroundSession
+    BorgVRVolumeEditGPUAvailability.setApplicationActive(false)
+    var submissions = 0
+    try expect(!BorgVRVolumeEditGPUAvailability.submit { submissions += 1 }, "Background GPU submission")
+    BorgVRVolumeEditGPUAvailability.setApplicationActive(true)
+    try expect(!BorgVRVolumeEditGPUAvailability.submit(session: old) { submissions += 1 },
+               "Submitted a stale frame after resuming")
+    let current = BorgVRVolumeEditGPUAvailability.foregroundSession
+    try expect(BorgVRVolumeEditGPUAvailability.submit(session: current) { submissions += 1 } && submissions == 1,
+               "Failed to resume GPU submissions")
   }
 
   static func rendererAlphaEpsilon(device: MTLDevice) throws {

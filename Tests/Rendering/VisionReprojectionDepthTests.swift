@@ -179,16 +179,135 @@ private enum VisionReprojectionDepthTests {
     print("Vision ray reuse measurement passed")
   }
 
+  private static func testPeripheralFilter(device: MTLDevice, queue: MTLCommandQueue, source: String) throws {
+    let library = try device.makeLibrary(source: source, options: nil)
+    guard device.supportsRasterizationRateMap(layerCount: 2) else {
+      print("Stereo rasterization rate map unavailable; peripheral shader compiled only")
+      return
+    }
+    let size = MTLSize(width: 1024, height: 256, depth: 1)
+    func makeMap(shift: Int, outerRate: Float = 0.5) -> MTLRasterizationRateMap {
+      let descriptor = MTLRasterizationRateMapDescriptor(screenSize: size)
+      for eye in 0..<2 {
+        let start = 2 + (eye == 0 ? shift : -shift)
+        let rates: [Float] = (0..<8).map { (start..<(start + 4)).contains($0) ? 1 : outerRate }
+        descriptor.setLayer(MTLRasterizationRateLayerDescriptor(horizontal: rates, vertical: [1]), at: eye)
+      }
+      return device.makeRasterizationRateMap(descriptor: descriptor)!
+    }
+    // Keep room for every rate map, as in a drawable allocated at the quality ceiling.
+    let width = size.width, height = size.height
+    let texture = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
+      width: width, height: height, mipmapped: false)
+    texture.textureType = .type2DArray
+    texture.arrayLength = 2
+    texture.usage = [.renderTarget, .shaderRead]
+    texture.storageMode = .shared
+    let input = device.makeTexture(descriptor: texture)!, output = device.makeTexture(descriptor: texture)!
+    let region = MTLRegionMake2D(0, 0, width, height)
+    let edgeX = 32, edgeY = height / 2
+    for eye in 0..<2 {
+      let pixels = (0..<(width * height)).map { i -> SIMD4<UInt8> in
+        let x = i % width, y = i / width
+        guard y >= edgeY else { return .zero }
+        let level: UInt8 = x >= edgeX ? 255 : 0
+        return eye == 0 ? SIMD4(level, 0, 0, 255) : SIMD4(0, 0, level, 255)
+      }
+      input.replace(region: region, mipmapLevel: 0, slice: eye, withBytes: pixels,
+                    bytesPerRow: width * 4, bytesPerImage: width * height * 4)
+    }
+    let descriptor = MTLRenderPipelineDescriptor()
+    descriptor.vertexFunction = library.makeFunction(name: "vertexShaderMarkerComposite")
+    descriptor.colorAttachments[0].pixelFormat = input.pixelFormat
+    descriptor.maxVertexAmplificationCount = 2
+    let filter = try VisionPeripheralFilter(device: device, library: library, descriptor: descriptor)
+    let maps = [makeMap(shift: 0), makeMap(shift: -2), makeMap(shift: 2), makeMap(shift: 0, outerRate: 0.75)]
+    // Independent full seven-tap reference for the two perpendicular edges.
+    let weights: [Float] = [1, 6, 15, 20, 15, 6, 1]
+    func step(_ distance: Int) -> Float {
+      weights.prefix(max(0, 4 + distance)).reduce(0, +) / 64
+    }
+    func linear(_ byte: UInt8) -> Float {
+      let s = Float(byte) / 255
+      return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
+    }
+    let length = maps.map { $0.parameterDataSizeAndAlign.size }.max()!
+    let parameters = device.makeBuffer(length: length, options: .storageModeShared)!
+    func check(_ map: MTLRasterizationRateMap, frame: Int) throws {
+      map.copyParameterData(buffer: parameters, offset: 0)
+      let pass = MTLRenderPassDescriptor()
+      pass.colorAttachments[0].texture = output
+      pass.colorAttachments[0].storeAction = .store
+      pass.renderTargetArrayLength = 2
+      pass.rasterizationRateMap = map
+      let command = queue.makeCommandBuffer()!
+      let viewport = MTLViewport(originX: 0, originY: 0, width: Double(size.width),
+                                 height: Double(size.height), znear: 0, zfar: 1)
+      let viewports = [viewport, viewport]
+      let encoder = filter.encode(command: command, pass: pass, source: input,
+                                  viewports: viewports, parameters: parameters) { encoder in
+        encoder.setViewports(viewports)
+        var mappings = [MTLVertexAmplificationViewMapping(viewportArrayIndexOffset: 0, renderTargetArrayIndexOffset: 0),
+                        MTLVertexAmplificationViewMapping(viewportArrayIndexOffset: 1, renderTargetArrayIndexOffset: 1)]
+        encoder.setVertexAmplificationCount(2, viewMappings: &mappings)
+      }
+      try require(encoder != nil, "Failed to encode peripheral filter")
+      encoder?.endEncoding()
+      command.commit()
+      command.waitUntilCompleted()
+      if let error = command.error { throw error }
+      for eye in 0..<2 {
+        var pixels = [SIMD4<UInt8>](repeating: .zero, count: width * height)
+        output.getBytes(&pixels, bytesPerRow: width * 4, bytesPerImage: width * height * 4,
+                        from: region, mipmapLevel: 0, slice: eye)
+        func screenX(_ pixel: Int) -> Float {
+          let point = MTLCoordinate2D(x: Float(pixel) + 0.5, y: Float(edgeY) + 0.5)
+          return map.screenCoordinates(physicalCoordinates: point, layer: eye).x
+        }
+        let right = map.physicalCoordinates(screenCoordinates: MTLCoordinate2D(x: Float(size.width), y: 64),
+                                            layer: eye)
+        let end = Int(right.x)
+        try require(end <= width, "Rate map exceeds test texture")
+        for x in [0, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, end / 2, end - 18, end - 2] {
+          let span = screenX(x + 1) - screenX(x)
+          let t = min(1, max(0, (span - 1) / 0.5))
+          let strength = t * t * (3 - 2 * t)
+          for dy in -5...5 {
+            let p = pixels[(edgeY + dy) * width + x]
+            let context = "frame \(frame), eye \(eye), x \(x), dy \(dy), strength \(strength), pixel \(p)"
+            let alpha: Float = dy >= 0 ? 1 : 0
+            let color: Float = x >= edgeX ? alpha : 0
+            let expectedAlpha = alpha + strength * (step(dy) - alpha)
+            let expectedColor = color + strength * (step(x - edgeX) * step(dy) - color)
+            try require(abs(Float(p.w) / 255 - expectedAlpha) < 0.006 &&
+                        abs(linear(p[eye * 2]) - expectedColor) < 0.01 &&
+                        p.y == 0 && p[2 - 2 * eye] == 0, "Gaussian RGBA: " + context)
+            if strength == 0 {
+              try require(p.w == UInt8(alpha * 255) && p[eye * 2] == UInt8(color * 255),
+                          "Changed unfiltered center: " + context)
+            }
+          }
+        }
+      }
+    }
+    for (frame, map) in maps.enumerated() {
+      try check(map, frame: frame)
+    }
+    print("Stereo 7x7 Gaussian: RGBA edges, unfiltered center and shifted maps passed")
+  }
+
   static func main() throws {
     try testRayReuseMeasurement()
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
       throw DepthTestFailure(message: "Metal device is required for reprojection depth tests")
     }
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let visionSource = try source(root.appendingPathComponent("VisionApp/Shaders.metal"))
+    try testPeripheralFilter(device: device, queue: queue, source: visionSource)
     let options = MTLCompileOptions()
     options.preprocessorMacros = ["VOLUME_SHADER_USES_RATE_MAP": NSNumber(value: 0)]
     if #available(macOS 15.0, *) { options.mathMode = .fast }
-    let shaderSource = try source(root.appendingPathComponent("VisionApp/Shaders.metal")) + """
+    let shaderSource = visionSource + """
       fragment VolumeFragmentOutput testVolumeDepth(
         ushort ampId [[amplification_id]],
         constant float4 *values [[buffer(0)]]) {
@@ -203,17 +322,22 @@ private enum VisionReprojectionDepthTests {
     let library = try device.makeLibrary(source: shaderSource, options: options)
     try VisionHandMeshTests.run(device: device, queue: queue, library: library)
     try testMarkerDepth(device: device, queue: queue, library: library)
-    for channels in [2, 4] {
+    // Runtime compilation covers geometry, volume-only and non-subdivided paths.
+    for (channels, divisions, variant) in [(2, 4, "geometry"), (2, 4, "volumeOnly"), (4, 1, "standard")] {
       let multichannelOptions = MTLCompileOptions()
-      multichannelOptions.preprocessorMacros = [
+      var macros = [
         "VOLUME_SHADER_USES_RATE_MAP": NSNumber(value: 0),
         "VOLUME_COMPONENT_COUNT": NSNumber(value: channels),
-        "VOLUME_BYTES_PER_COMPONENT": NSNumber(value: 2)
+        "VOLUME_BYTES_PER_COMPONENT": NSNumber(value: 2),
+        "VOLUME_SUBBRICK_SKIPPING": NSNumber(value: divisions > 1 ? 1 : 0),
+        "VOLUME_SUBBRICK_DIVISIONS": NSNumber(value: divisions)
       ]
+      if variant == "volumeOnly" { macros["VOLUME_SHADER_USES_MARKER_TEXTURES"] = NSNumber(value: 0) }
+      multichannelOptions.preprocessorMacros = macros
       if #available(macOS 15.0, *) { multichannelOptions.mathMode = .fast }
       let multichannelLibrary = try device.makeLibrary(source: shaderSource, options: multichannelOptions)
       try testMarkerDepth(device: device, queue: queue, library: multichannelLibrary)
-      print("Shared TF/TF-lighting/ISO shaders compiled (\(channels) x 16-bit components)")
+      print("Shared TF/TF-lighting/ISO shaders compiled (\(channels) x 16-bit components, \(divisions)^3, \(variant))")
     }
     let plainSource = try source(root.appendingPathComponent(
       "AppSupport/Rendering/Shaders/VolumeRaycaster.metal")) + depthComparisonShader

@@ -277,7 +277,14 @@ final class ScreenOpaqueGeometryRenderer {
     volumeScale: simd_float4x4,
     datasetMaximumExtentMeters: Float,
     eyePosition: SIMD3<Float>
-  ) -> (color: MTLTexture, depth: MTLTexture)? {
+  ) -> (color: MTLTexture?, depth: MTLTexture?)? {
+    // A missing pass is distinct from an allocation or encoder failure.
+    if !showsBoundingBox && remoteSpatialPreviews.participants.isEmpty &&
+        (!showsObjects || (markers.isEmpty && sceneMeshInstances.isEmpty)) &&
+        (!showsMeasurements || measurements.isEmpty) {
+      tubeMeshCache.retainOnly(markerIDs: [])
+      return (nil, nil)
+    }
     guard drawableSize.width >= 1,
           drawableSize.height >= 1,
           let markerPipeline,
@@ -626,7 +633,7 @@ final class ScreenOpaqueGeometryRenderer {
     return targets
   }
 
-  func bindDepth(_ texture: MTLTexture, to encoder: MTLRenderCommandEncoder) {
+  func bindDepth(_ texture: MTLTexture?, to encoder: MTLRenderCommandEncoder) {
     encoder.setFragmentTexture(blueNoise.texture(device: encoder.device) ?? whiteTexture,
                                index: TextureIndex.blueNoise.rawValue)
     encoder.setFragmentTexture(texture, index: TextureIndex.markerDepth.rawValue)

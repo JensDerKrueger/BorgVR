@@ -401,6 +401,7 @@
 "profile_toggle_log_performance" = "Journaliser les performances";
 "profile_button_capture_rotation" = "Capturer la rotation";
 "profile_camera_stability" = "Mesurer la stabilité de la caméra";
+"profile_render_quality" = "Mesurer la qualité de rendu (5 niveaux)";
 "profile_button_clear_atlas" = "Effacer l’atlas";
 "profile_button_measure_working_set" = "Mesurer la taille du working set";
 "profile_button_save" = "Enregistrer";
@@ -728,6 +729,8 @@
 "voice_dataset_physical_size_sentence" = "Ses dimensions physiques sont de %@.";
 
 "render_title" = "Menu principal de BorgVR";
+"settings_render_quality" = "Qualité de rendu";
+"settings_peripheral_filter" = "Filtre périphérique";
 "render_picker_title" = "Mode de rendu";
 "renderMode_transferFunction1DLighting" = "Fonction de transfert avec éclairage";
 "renderMode_transferFunction1D" = "Fonction de transfert";

@@ -11,6 +11,7 @@
 // Xcode resolves the same includes when this file is included by the visionOS shader.
 #import "ShaderTypes.h"
 #include "VolumeAtlas.h"
+#include "SubbrickTraversal.h"
 #include "Helper.h"
 
 using namespace metal;
@@ -162,6 +163,17 @@ inline float foveatedOversampling(float baseOversampling, float rateScale, float
   return baseOversampling * pow(reference / baseOversampling, clamp(strength, 0.0, 4.0));
 }
 
+#if VOLUME_SHADER_USES_RATE_MAP
+inline float rasterPixelSpan(float2 physicalPosition, uint layerIndex,
+                             constant rasterization_rate_map_data& rateMapData) {
+  rasterization_rate_map_decoder rateMap(rateMapData);
+  float2 screenPosition = rateMap.map_physical_to_screen_coordinates(physicalPosition, layerIndex);
+  float2 screenPositionX = rateMap.map_physical_to_screen_coordinates(physicalPosition + float2(1.0, 0.0), layerIndex);
+  float2 screenPositionY = rateMap.map_physical_to_screen_coordinates(physicalPosition + float2(0.0, 1.0), layerIndex);
+  return max(length(screenPositionX - screenPosition), length(screenPositionY - screenPosition));
+}
+#endif
+
 inline float effectiveOversampling(float baseOversampling,
                                    float foveationSamplingStrength,
                                    float4 fragmentPosition,
@@ -172,13 +184,7 @@ inline float effectiveOversampling(float baseOversampling,
                                    ) {
 #if VOLUME_SHADER_USES_RATE_MAP
   if (foveationSamplingStrength <= 0.0) return baseOversampling;
-  rasterization_rate_map_decoder rateMap(rateMapData);
-  float2 physicalPosition = fragmentPosition.xy;
-  float2 screenPosition = rateMap.map_physical_to_screen_coordinates(physicalPosition, layerIndex);
-  float2 screenPositionX = rateMap.map_physical_to_screen_coordinates(physicalPosition + float2(1.0, 0.0), layerIndex);
-  float2 screenPositionY = rateMap.map_physical_to_screen_coordinates(physicalPosition + float2(0.0, 1.0), layerIndex);
-  float screenPixelsPerPhysicalPixel = max(length(screenPositionX - screenPosition),
-                                           length(screenPositionY - screenPosition));
+  float screenPixelsPerPhysicalPixel = rasterPixelSpan(fragmentPosition.xy, layerIndex, rateMapData);
   float rateScale = sqrt(1.0 / max(screenPixelsPerPhysicalPixel, 1.0));
   return foveatedOversampling(baseOversampling, rateScale, foveationSamplingStrength);
 #else
@@ -223,15 +229,11 @@ inline bool usesParallelProjection(FragmentUniforms uniforms) {
 }
 
 inline bool outsideTransferSupport(float4 values, FragmentUniforms uniforms) {
-#ifdef VISION_TF_BASELINE
-  return false;
-#else
   float4 uv = values * uniforms.transferBias;
   for (int c = 0; c < VOLUME_COMPONENT_COUNT; ++c) {
     if (uv[c] >= uniforms.transferMinimum[c] && uv[c] <= uniforms.transferMaximum[c]) return false;
   }
   return true;
-#endif
 }
 
 inline float distanceFromCameraInNormalizedVolumeSpace(FragmentUniforms uniforms,
@@ -260,6 +262,9 @@ inline float3 volumeRayEntryPoint(FragmentUniforms uniforms, float3 exitPoint) {
 inline float markerDepthAtFragment(float4 fragmentPosition,
                                    uint layerIndex,
                                    VOLUME_SHADER_MARKER_TEXTURE markerDepthTexture) {
+#if VOLUME_SHADER_USES_SCREEN_PROJECTION
+  if (is_null_texture(markerDepthTexture)) return 0.0;
+#endif
   uint2 pixel = uint2(fragmentPosition.xy);
   if (pixel.x >= markerDepthTexture.get_width() ||
       pixel.y >= markerDepthTexture.get_height()) {
@@ -492,23 +497,20 @@ inline VolumeFragmentOutput raycastTransferFunction(
   float3 positionAtOpaqueGeometry = float3(0);
   float strongestContribution = 0;
   float t           = 0;
-  uint  brickCount  = 0;
+  BrickDDA traversal;
 
   VolumeFragmentOutput cached;
   if (progress.begin(currentPos, t, cached)) return cached;
   progress.restore(t, accColor, interactionOpacity, interactionPosition, strongestContribution);
 
   // March until exit or full opacity
-  while (t < 0.9999) {
+  while (t < 0.9999 && !traversal.finished) {
     float currentDepth = mix(entryDepth, exitDepth, t);
     uint  iLOD         = computeLOD(currentDepth);
 
     BrickInformation brickResult = getBrick(
-                                            currentPos, iLOD, direction, inverseDirection,
-                                            uniforms.cubeBounds,
-                                            brickMeta, levelData,
-                                            hashBuffer, false
-                                            );
+      traversal, currentPos, iLOD, direction, inverseDirection, uniforms.cubeBounds,
+      brickMeta, levelData, hashBuffer, false);
 
 #if VOLUME_RAY_CONTINUATION
     if (brickResult.substitute) progress.suspend(currentPos, t, accColor, interactionPosition, strongestContribution);
@@ -531,29 +533,9 @@ inline VolumeFragmentOutput raycastTransferFunction(
       float actualStepScale = segmentLength / max(float(iSteps) * stepSize, 1e-6);
       float ocFactor = float(1 << iLOD) * actualStepScale / oversampling;
 
-      #if VOLUME_SUBBRICK_SKIPPING
-      uint visibility = subbrickEnabled ? subbrickMasks[brickResult.pageIndex * SUBBRICK_MASK_STRIDE] : 2u;
-      SubbrickSampleTraversal subbricks;
-      if (visibility == 1u) {
-        subbricks = prepareSubbrickTraversal(brickResult.poolBrickInfo,
-          brickResult.pageIndex, iSteps, samplePhase);
-      }
-      #endif
-      int segmentStart = 0;
-      #if VOLUME_SUBBRICK_SKIPPING
-      if (visibility == 0u) segmentStart = iSteps;
-      #endif
-      while (segmentStart < iSteps) {
-        int segmentEnd = iSteps;
-        #if VOLUME_SUBBRICK_SKIPPING
-        if (visibility == 1u) {
-          uint cell;
-          segmentEnd = subbrickSampleEnd(subbricks, segmentStart, iSteps, cell);
-          if (!subbrickCellVisible(subbrickMasks, brickResult.pageIndex, cell)) {
-            segmentStart = segmentEnd; continue;
-          }
-        }
-        #endif
+      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      int segmentStart, segmentEnd;
+      while (spans.next(segmentStart, segmentEnd)) {
         for (int i = segmentStart; i < segmentEnd;) {
           int span = AdaptiveSampling ? opacitySamplingSpan(interactionOpacity, segmentEnd - i) : 1;
           float sampleOcFactor = ocFactor * float(span);
@@ -619,20 +601,11 @@ inline VolumeFragmentOutput raycastTransferFunction(
           }
           i += span;
         }
-        segmentStart = segmentEnd;
       }
     }
     // Advance to the next brick
     currentPos = brickResult.normExitCoords;
     t = brickExitT;
-
-    // Safety cap to prevent infinite loops
-    brickCount++;
-    if (brickCount == MAX_ITERATIONS) {
-      return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
-                                 uniforms, strongestContribution > 0, interactionPosition,
-                                 positionAtOpaqueGeometry));
-    }
   }
 
   return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
@@ -738,6 +711,11 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
   // If ray is too short, return transparent
   if (rayLength < 1e-6) return volumeFragmentOutput(half4(0));
 
+  // Light and eye directions are constant along a straight ray.
+  half3 viewDir = usesParallelProjection(uniforms) ? half3(0, 0, 1)
+    : half3(safeNormalize((uniforms.modelView * float4(-direction, 0)).xyz));
+  half3 lightDir = normalize(half3(uniforms.lightDirection.xyz));
+
   float3 inverseDirection = inverseBrickRayDirection(direction);
   float4 markerDepthTest = prepareMarkerDepthTest(uniforms, entryPoint, exitPoint, markerDepth);
 
@@ -759,23 +737,20 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
   float3 positionAtOpaqueGeometry = float3(0);
   float strongestContribution = 0;
   float t           = 0;
-  uint  brickCount  = 0;
+  BrickDDA traversal;
 
   VolumeFragmentOutput cached;
   if (progress.begin(currentPos, t, cached)) return cached;
   progress.restore(t, accColor, interactionOpacity, interactionPosition, strongestContribution);
 
   // March until exit or full opacity
-  while (t < 0.9999) {
+  while (t < 0.9999 && !traversal.finished) {
     float currentDepth = mix(entryDepth, exitDepth, t);
     uint  iLOD         = computeLOD(currentDepth);
 
     BrickInformation brickResult = getBrick(
-                                            currentPos, iLOD, direction, inverseDirection,
-                                            uniforms.cubeBounds,
-                                            brickMeta, levelData,
-                                            hashBuffer, false
-                                            );
+      traversal, currentPos, iLOD, direction, inverseDirection, uniforms.cubeBounds,
+      brickMeta, levelData, hashBuffer, false);
 
 #if VOLUME_RAY_CONTINUATION
     if (brickResult.substitute) progress.suspend(currentPos, t, accColor, interactionPosition, strongestContribution);
@@ -798,29 +773,9 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
       float actualStepScale = segmentLength / max(float(iSteps) * stepSize, 1e-6);
       float ocFactor = float(1 << iLOD) * actualStepScale / oversampling;
 
-      #if VOLUME_SUBBRICK_SKIPPING
-      uint visibility = subbrickEnabled ? subbrickMasks[brickResult.pageIndex * SUBBRICK_MASK_STRIDE] : 2u;
-      SubbrickSampleTraversal subbricks;
-      if (visibility == 1u) {
-        subbricks = prepareSubbrickTraversal(brickResult.poolBrickInfo,
-          brickResult.pageIndex, iSteps, samplePhase);
-      }
-      #endif
-      int segmentStart = 0;
-      #if VOLUME_SUBBRICK_SKIPPING
-      if (visibility == 0u) segmentStart = iSteps;
-      #endif
-      while (segmentStart < iSteps) {
-        int segmentEnd = iSteps;
-        #if VOLUME_SUBBRICK_SKIPPING
-        if (visibility == 1u) {
-          uint cell;
-          segmentEnd = subbrickSampleEnd(subbricks, segmentStart, iSteps, cell);
-          if (!subbrickCellVisible(subbrickMasks, brickResult.pageIndex, cell)) {
-            segmentStart = segmentEnd; continue;
-          }
-        }
-        #endif
+      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      int segmentStart, segmentEnd;
+      while (spans.next(segmentStart, segmentEnd)) {
         for (int i = segmentStart; i < segmentEnd;) {
           int span = AdaptiveSampling ? opacitySamplingSpan(interactionOpacity, segmentEnd - i) : 1;
           float sampleOcFactor = ocFactor * float(span);
@@ -848,7 +803,7 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
           TransferFunctionSamples transferSamples;
           if constexpr (TwoDimensions) {
             componentGradients = computeComponentGradients(
-              poolCoords, 1.0 / float3(POOL_SIZE), volumeAtlas, secondaryVolumeAtlas, s
+              poolCoords, volumeAtlas, secondaryVolumeAtlas, s
             );
             transferSamples = sampleTransferFunctions2D(
               volumeValues, componentGradients, uniforms.transferBias,
@@ -869,14 +824,12 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
             needsLighting = needsLighting || transferSamples.values[channel].a > 0.0f;
           }
 
-          half3 posInView = half3(0.0);
           if (Lit && needsLighting) {
             if constexpr (!TwoDimensions) {
               componentGradients = computeComponentGradients(
-                poolCoords, 1.0 / float3(POOL_SIZE), volumeAtlas, secondaryVolumeAtlas, s
+                poolCoords, volumeAtlas, secondaryVolumeAtlas, s
               );
             }
-            posInView = half3((uniforms.modelView * float4((sampleNormCoords - 0.5),1)).xyz);
           }
 
           for (int channel = 0; channel < VOLUME_COMPONENT_COUNT; ++channel) {
@@ -891,23 +844,17 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
             interactionOpacity += contribution;
 
             if constexpr (Lit) {
-              float3 normal = componentNormal(
-                componentGradients,
-                channel,
-                float3(1, 1, 1)
-              );
+              // Normalize only after transforming the gradient, including for anisotropic volumes.
+              float3 normal = componentGradient(componentGradients, channel);
               half3 normalInView = half3(safeNormalize(
                 (uniforms.modelViewIT * float4(normal, 0)).xyz
               ));
               current.rgb = float3(lighting(
-                                              usesParallelProjection(uniforms) ? half3(0, 0, -1) : posInView,
-                                              normalInView,
-                                              half3(current.rgb),
-                                              half3(uniforms.lightDirection.xyz),
-                                              half3(uniforms.ambientLightColor.xyz),
-                                              half3(uniforms.diffuseLightColor.xyz),
-                                              half3(uniforms.specularLightColor.xyz)
-                                              ));
+                viewDir, normalInView, half3(current.rgb), lightDir,
+                half3(uniforms.ambientLightColor.xyz),
+                half3(uniforms.diffuseLightColor.xyz),
+                half3(uniforms.specularLightColor.xyz)
+              ));
             }
 
             if (!stoppedAtOpaqueGeometry) {
@@ -923,21 +870,12 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
           }
           i += span;
         }
-        segmentStart = segmentEnd;
       }
     }
 
     // Advance to the next brick
     currentPos = brickResult.normExitCoords;
     t = brickExitT;
-
-    // Safety cap to prevent infinite loops
-    brickCount++;
-    if (brickCount == MAX_ITERATIONS) {
-      return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
-                                 uniforms, strongestContribution > 0, interactionPosition,
-                                 positionAtOpaqueGeometry));
-    }
   }
 
   return progress.finish(visibleVolumeOutput(stoppedAtOpaqueGeometry, colorAtOpaqueGeometry, accColor,
@@ -1041,20 +979,17 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
   float3 currentPos = entryPoint;
   bool stoppedAtOpaqueGeometry = false;
   float t           = 0;
-  uint  brickCount  = 0;
+  BrickDDA traversal;
   VolumeFragmentOutput cached;
   if (progress.begin(currentPos, t, cached)) return cached;
 
-  while (t < 0.9999) {
+  while (t < 0.9999 && !traversal.finished) {
     float currentDepth = mix(entryDepth, exitDepth, t);
     uint  iLOD         = computeLOD(currentDepth);
 
     BrickInformation brickResult = getBrick(
-                                            currentPos, iLOD, direction, inverseDirection,
-                                            uniforms.cubeBounds,
-                                            brickMeta, levelData,
-                                            hashBuffer, false
-                                            );
+      traversal, currentPos, iLOD, direction, inverseDirection, uniforms.cubeBounds,
+      brickMeta, levelData, hashBuffer, false);
 #if VOLUME_RAY_CONTINUATION
     if (brickResult.substitute) progress.suspend(currentPos, t);
 #endif
@@ -1069,29 +1004,9 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                    - brickResult.poolBrickInfo.poolEntryCoords) / stepSize
                             ));
       iSteps = min(brickSampleLimit(oversampling), iSteps);
-      #if VOLUME_SUBBRICK_SKIPPING
-      uint visibility = subbrickEnabled ? subbrickMasks[brickResult.pageIndex * SUBBRICK_MASK_STRIDE] : 2u;
-      SubbrickSampleTraversal subbricks;
-      if (visibility == 1u) {
-        subbricks = prepareSubbrickTraversal(brickResult.poolBrickInfo,
-          brickResult.pageIndex, iSteps, samplePhase);
-      }
-      #endif
-      int segmentStart = 0;
-      #if VOLUME_SUBBRICK_SKIPPING
-      if (visibility == 0u) segmentStart = iSteps;
-      #endif
-      while (segmentStart < iSteps) {
-        int segmentEnd = iSteps;
-        #if VOLUME_SUBBRICK_SKIPPING
-        if (visibility == 1u) {
-          uint cell;
-          segmentEnd = subbrickSampleEnd(subbricks, segmentStart, iSteps, cell);
-          if (!subbrickCellVisible(subbrickMasks, brickResult.pageIndex, cell)) {
-            segmentStart = segmentEnd; continue;
-          }
-        }
-        #endif
+      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      int segmentStart, segmentEnd;
+      while (spans.next(segmentStart, segmentEnd)) {
         for (int i = segmentStart; i < segmentEnd; ++i) {
           float sampleT = (float(i) + samplePhase) / float(iSteps);
           float3 sampleNormCoords = mix(
@@ -1119,7 +1034,7 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                           s
                                           );
             float3 normal = computeNormal(
-                                          poolCoords, POOL_SIZE,
+                                          poolCoords,
                                           float3(1,1,1),
                                           volumeAtlas,
                                           secondaryVolumeAtlas,
@@ -1128,10 +1043,10 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
             half3 posInView    = half3((uniforms.modelView * float4((sampleNormCoords - 0.5),1)).xyz);
             half3 normalInView = half3(normalize((uniforms.modelViewIT * float4(normal,0)).xyz));
             half3 color = lighting(
-                                   usesParallelProjection(uniforms) ? half3(0, 0, -1) : posInView,
+                                   usesParallelProjection(uniforms) ? half3(0, 0, 1) : normalize(-posInView),
                                    normalInView,
                                    half3(0.5,0.5,0.5),
-                                   half3(uniforms.lightDirection.xyz),
+                                   normalize(half3(uniforms.lightDirection.xyz)),
                                    half3(uniforms.ambientLightColor.xyz),
                                    half3(uniforms.diffuseLightColor.xyz),
                                    half3(uniforms.specularLightColor.xyz)
@@ -1143,16 +1058,11 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
             ));
           }
         }
-        segmentStart = segmentEnd;
       }
     }
 
     currentPos = brickResult.normExitCoords;
     t = brickExitT;
-
-    // Safety cap to prevent infinite loops
-    brickCount++;
-    if (brickCount == MAX_ITERATIONS) return progress.finish(volumeFragmentOutput(half4(0)));
   }
 
   return progress.finish(volumeFragmentOutput(half4(0)));
@@ -1200,44 +1110,36 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_BRICK_VIS_NAME(
   float3 currentPos = entryPoint;
   half4 accColor    = half4(0);
   float t           = 0;
-  uint  brickCount  = 0;
+  BrickDDA traversal;
 
-  while (t < 0.9999) {
+  while (t < 0.9999 && !traversal.finished) {
     float currentDepth = mix(entryDepth, exitDepth, t);
     uint  iLOD         = computeLOD(currentDepth);
 
     BrickInformation brickResult = getBrick(
-                                            currentPos, iLOD, direction, inverseDirection,
-                                            uniforms.cubeBounds,
-                                            brickMeta, levelData,
-                                            hashBuffer, true, true
-                                            );
+      traversal, currentPos, iLOD, direction, inverseDirection, uniforms.cubeBounds,
+      brickMeta, levelData, hashBuffer, true, true);
 
-    uint4 coords = computeBrickCoords(currentPos, levelData, brickResult.LOD, direction);
+    uint4 coords = brickResult.resolvedCoords;
     uint resolvedState = brickMeta[getBrickIndex(coords, levelData)];
     bool empty = brickResult.empty && resolvedState != BI_MISSING;
     #if VOLUME_SUBBRICK_SKIPPING
-    bool subdivide = false;
-    if (subbrickEnabled && !brickResult.empty) {
-      uint visibility = subbrickMasks[brickResult.pageIndex * SUBBRICK_MASK_STRIDE];
-      empty = visibility == 0u;
-      subdivide = visibility == 1u;
-    }
-    if (subdivide) {
+    device const uint *page = subbrickEnabled && !brickResult.empty
+      ? subbrickMasks + brickResult.pageIndex * SUBBRICK_MASK_STRIDE : nullptr;
+    if (page) empty = page[0] == 0u;
+    if (page && page[0] == 1u) {
       BrickCorners corners = getBrickCorners(coords, levelData);
       float3 scale = levelData[brickResult.LOD].fractionalBrickLayout * float(BRICK_INNER_SIZE);
       float overlap = float((BRICK_SIZE - BRICK_INNER_SIZE) / 2);
       float3 localStart = (currentPos - corners.values[0]) * scale + overlap;
       float3 localDelta = (brickResult.normExitCoords - currentPos) * scale;
+      SubbrickDDA grid;
+      grid.reset(localStart, localDelta);
       float cellT = 0;
-      for (uint step = 0; step < 3 * VOLUME_SUBBRICK_DIVISIONS && cellT < 1; ++step) {
-        uint cell;
-        float end = subbrickRayEnd(localStart, localDelta, cellT, cell);
-        bool cellEmpty = !subbrickCellVisible(subbrickMasks, brickResult.pageIndex, cell);
-        accColor += brickVisualizationColor(cellEmpty, brickResult.substitute,
+      uint cell;
+      while (grid.nextCell(cellT, cell)) {
+        accColor += brickVisualizationColor(!subbrickCellVisible(page, cell), brickResult.substitute,
                                            uniforms.brickVisualizationMask);
-        if (end <= cellT) break;
-        cellT = end;
       }
     } else
     #endif
@@ -1248,10 +1150,6 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_BRICK_VIS_NAME(
 
     currentPos = brickResult.normExitCoords;
     t += brickResult.rayExitDelta;
-
-    // Safety cap to prevent infinite loops
-    brickCount++;
-    if (brickCount == MAX_ITERATIONS) return volumeFragmentOutput(accColor);
   }
 
   return volumeFragmentOutput(accColor);

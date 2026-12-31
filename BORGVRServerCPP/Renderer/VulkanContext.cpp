@@ -492,14 +492,10 @@ struct VulkanContext::Native::Texture {
     owners.assign(columns*rows*layers, UINT32_MAX);
     resident.resize(source.maxima.size());
     if (vk.discrete) dirtyPages.resize((resident.size()+pageChunk-1)/pageChunk);
-    if (source.border && side>16 && (!source.color || source.channels>=3)) {
-      divisions=side<=32?2:side<=64?4:8;
-      while (divisions>side-2*source.border) divisions/=2;
-      if (divisions>1) {
-        components=source.color?1:source.channels;
-        auto cells=divisions*divisions*divisions;
-        maskStride=1+(cells+31)/32;
-      }
+    if (source.border && side>16 && side-2*source.border>=4 && (!source.color || source.channels>=3)) {
+      divisions=4;
+      components=source.color?1:source.channels;
+      maskStride=3; // Classification and 64 occupancy bits, see raycast.comp.
     }
     batch = uint32_t(std::min(owners.size(), std::max<size_t>(1, (32u << 20)/pitch)));
     const auto stagingBytes=pitch*batch*(owners.size()<source.maxima.size() || batch<owners.size()?2:1);
@@ -934,7 +930,6 @@ struct VulkanContext::Native::Frame {
     // Word 27 accumulates the LODs actually traversed, including empty bricks.
     std::memcpy(config+28,&camera->oversampling,4);
     config[29]=maskOffset;
-    config[30]=atlas.divisions;
     config[31]=meshOffset;
     config[32]=cursors;
     auto* levels=config+levelOffset;

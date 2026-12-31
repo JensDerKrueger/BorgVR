@@ -25,10 +25,7 @@ final class VolumeAtlasSubbrickCache {
   private var pending: (command: MTLCommandBuffer, pages: [Int: UInt64], visibility: Visibility)?
 
   static func divisions(brickSize: Int, overlap: Int) -> Int {
-    guard brickSize > 16, overlap > 0 else { return 1 }
-    var value = brickSize <= 32 ? 2 : (brickSize <= 64 ? 4 : 8)
-    while value > max(1, brickSize - 2 * overlap) { value /= 2 }
-    return value
+    brickSize > 16 && overlap > 0 && brickSize - 2 * overlap >= 4 ? 4 : 1
   }
 
   init(device: MTLDevice, metadata: BORGVRMetaData, capacity: Int, divisions: Int) throws {

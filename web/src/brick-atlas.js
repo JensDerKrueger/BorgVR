@@ -3,7 +3,7 @@ import {
   ASTC_SLICED_3D_FEATURE, astcBlockSize, astcBrickLayout, colorInterpretation,
   decodeASTCBrick, prepareASTCBrickUpload
 } from "./astc.js?v=20261213-native-astc";
-import { SubbrickCache, subbrickDivisions } from "./subbrick-cache.js?v=20261214-tf2d";
+import { SubbrickCache, subbrickDivisions } from "./subbrick-cache.js?v=dda4";
 
 export const BI_MISSING = 0;
 const BI_CHILD_EMPTY = 1;

@@ -2,10 +2,13 @@ import BorgVRAssistant
 import SwiftUI
 import CompositorServices
 import GroupActivities
+import os
 
 struct ContentStageConfiguration: CompositorLayerConfiguration {
 
   var disableFoveation : Bool
+  let renderQuality: Float
+  let qualityProbe: OSAllocatedUnfairLock<VisionRenderQualityProbe>?
 
   func makeConfiguration(capabilities: LayerRenderer.Capabilities, configuration: inout LayerRenderer.Configuration) {
     configuration.depthFormat = .depth32Float
@@ -13,6 +16,11 @@ struct ContentStageConfiguration: CompositorLayerConfiguration {
 
     let foveationEnabled = capabilities.supportsFoveation && !disableFoveation
     configuration.isFoveationEnabled = foveationEnabled
+    // The drawable allocation ceiling cannot be raised after opening the space.
+    if foveationEnabled {
+      qualityProbe?.withLock { $0.deviceDefault = capabilities.defaultRenderQuality.rawValue }
+      configuration.maxRenderQuality = .init(qualityProbe == nil ? renderQuality : 1)
+    }
 
     let options: LayerRenderer.Capabilities.SupportedLayoutsOptions = foveationEnabled ? [.foveationEnabled] : []
     let supportedLayouts = capabilities.supportedLayouts(options: options)
@@ -397,17 +405,22 @@ struct VisionApp: App {
     .windowResizability(.contentSize)
 
     ImmersiveSpace(id: runtimeAppModel.immersiveSpaceID) {
-      CompositorLayer(configuration: ContentStageConfiguration(disableFoveation: storedAppModel.disableFoveation)) {
+      CompositorLayer(configuration: ContentStageConfiguration(
+        disableFoveation: storedAppModel.disableFoveation,
+        renderQuality: storedAppModel.compositorRenderQuality,
+        qualityProbe: storedAppModel.showProfiling ? runtimeAppModel.renderQualityProbe : nil
+      )) {
         @MainActor layerRenderer in
-        let handleSpeech: VisionSpeechGesture.Handler = { [weak voiceAgent] event in
+        let agent = voiceAgent
+        let handleSpeech: VisionSpeechGesture.Handler = { [weak agent] event in
           switch event {
-          case .begin: _ = voiceAgent?.beginPushToTalk()
-          case .send: voiceAgent?.endPushToTalk(cancelled: false)
-          case .cancel: voiceAgent?.endPushToTalk(cancelled: true)
+          case .begin: _ = agent?.beginPushToTalk()
+          case .send: agent?.endPushToTalk(cancelled: false)
+          case .cancel: agent?.endPushToTalk(cancelled: true)
           }
         }
         VisionVolumeRendererBootstrap.run(layerRenderer: layerRenderer, session: session,
-          speechGesture: voiceAgent.isAvailable ? handleSpeech : nil)
+          speechGesture: agent.isAvailable ? handleSpeech : nil)
       }
       .upperLimbVisibility(storedAppModel.handDisplay.usesSystemHands(
         trackingActive: runtimeAppModel.handTrackingActive) ? .visible : .hidden)

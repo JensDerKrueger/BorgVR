@@ -173,12 +173,8 @@ class RuntimeAppModel {
 
   /// Periodically write performance to log
   var logPerformance: Bool = false
-  // Temporary local A/B test. The render actor reads this once per 1D draw.
-  let useTFBounds = OSAllocatedUnfairLock(initialState: true)
-  var tfBoundsEnabled = true {
-    didSet { useTFBounds.withLock { [tfBoundsEnabled] in $0 = tfBoundsEnabled } }
-  }
   let rayReuseMeasurement = OSAllocatedUnfairLock<VisionRayReuseMeasurement<VisionVolumeRenderer.ReuseScene>?>(initialState: nil)
+  let renderQualityProbe = OSAllocatedUnfairLock(initialState: VisionRenderQualityProbe())
 
   /// Monotonic request ID for rotating the dataset by 360 degrees and recording performance.
   var rotationCaptureRequestID: UInt64 = 0

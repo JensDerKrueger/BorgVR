@@ -159,10 +159,12 @@ must not submit further work to the same session.
   sample position and any accumulated linear color and opacity. Check the
   console for passes, empty pages, uploads, evictions and transferred bytes.
 - `setsubbrickskipping true|false` (default true) tests min/max ranges
-  with a one-voxel interpolation halo. Bricks with overlap and side >16
-  use 2, 4 or 8 divisions per axis, depending on size. The GPU classifies
-  new slots and refreshes resident masks when the active ranges change. Mixed pages split
-  adaptive spans at cell boundaries. ISO requires every independent channel
+  with a one-voxel interpolation halo. Bricks with overlap, side >16 and
+  at least four interior voxels per axis use a 4x4x4 grid. The GPU classifies
+  new slots and refreshes resident masks when the active ranges change. The
+  integer DDA advances all tied axes at once, without an iteration cap or
+  epsilon steps. Adaptive spans end at cell boundaries on mixed pages.
+  ISO requires every independent channel
   to reach the isovalue; TFs use the union of active scalar ranges.
 - `setoversampling 2` (0.25..16), `setsamplejitter false|hash|blue` (legacy `true` selects hash) and
   `setscreenspaceerror 0.25` (positive) set fixed offline sampling parameters.

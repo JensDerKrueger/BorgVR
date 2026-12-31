@@ -31,10 +31,12 @@ enum VolumeSubbrickTests {
     try require(MemoryLayout<FragmentUniforms>.offset(of: \.opacityAdaptiveSampling) == 12 &&
       MemoryLayout<FragmentUniforms>.offset(of: \.transferBias) == 16,
       "Adaptive flag must use the existing uniform padding")
-    for (size, expected) in [(8,1), (16,1), (31,2), (32,2), (64,4), (128,8)] {
+    for (size, expected) in [(8,1), (16,1), (31,4), (32,4), (64,4), (128,4)] {
       try require(VolumeAtlasSubbrickCache.divisions(brickSize: size, overlap: 2) == expected,
         "Wrong fixed subdivision for brick size \(size)")
     }
+    try require(VolumeAtlasSubbrickCache.divisions(brickSize: 17, overlap: 7) == 1,
+                "A three-voxel interior cannot be split into four cells")
     try require(VolumeAtlasSubbrickCache.divisions(brickSize: 64, overlap: 0) == 1,
       "Atlas pages without a filtering halo must not use subbrick skipping")
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
@@ -308,11 +310,78 @@ enum VolumeSubbrickTests {
         out.exitPoint = float3((positions[index] + 1) * 0.5, 1);
         return out;
       }
+      // Check every returned span against all plane crossings, independently of
+      // opacity. Include diagonal ties, reverse traversal and undersampled cells.
+      bool checkSubbrickSpans(uint index) {
+        float overlap = float((BRICK_SIZE - BRICK_INNER_SIZE) / 2);
+        float3 lo = float3(overlap), hi = lo + BRICK_INNER_SIZE;
+        bool3 reverse = (uint3(index) & uint3(1, 2, 4)) != 0;
+        PoolBrickInformation span;
+        float3 from = select(lo, hi, reverse), to = select(hi, lo, reverse);
+        if (index & 8) from = (from + to) * 0.5;
+        if (index & 16) to.y = from.y;
+        if (index & 32) to.z = mix(lo.z, hi.z, 0.37f);
+        span.poolEntryCoords = from / POOL_SIZE;
+        span.poolExitCoords = to / POOL_SIZE;
+        int steps = 1 + int((index >> 6) & 7) * 3;
+        float phase = (index & 512) ? 0.0f : 0.5f;
+        SubbrickDDA traversal;
+        traversal.resetForSamples(span, 0, steps, phase);
+        float3 start = span.poolEntryCoords * POOL_SIZE;
+        float3 delta = (span.poolExitCoords - span.poolEntryCoords) * POOL_SIZE;
+        bool3 moving = abs(delta) > 1e-7;
+        for (int i = 0; i < steps;) {
+          int3 expected = int3(0);
+          int3 next = int3(steps);
+          for (int plane = 1; plane < VOLUME_SUBBRICK_DIVISIONS; ++plane) {
+            float boundary = overlap + float(plane * BRICK_INNER_SIZE / VOLUME_SUBBRICK_DIVISIONS);
+            float3 cut = ceil((boundary - start) / select(float3(1), delta, moving) * float(steps) - phase);
+            bool3 crossed = cut <= float(i);
+            expected += int3(select(start >= boundary, crossed != (delta < 0), moving));
+            next = min(next, select(int3(steps), int3(cut), moving & !crossed));
+          }
+          uint cell;
+          int end = traversal.sampleEnd(i, cell);
+          uint expectedCell = uint(expected.x + VOLUME_SUBBRICK_DIVISIONS *
+            (expected.y + VOLUME_SUBBRICK_DIVISIONS * expected.z));
+          if (end <= i || end != min(next.x, min(next.y, next.z)) || cell != expectedCell) return false;
+          i = end;
+        }
+        return true;
+      }
+      // One sample per voxel across the first row. Enumerate every row mask in
+      // both directions, including gaps and cells of unequal widths.
+      bool checkJoinedRuns(uint index, device const uint *rows) {
+        uint bits = (index >> 1) & ((1u << VOLUME_SUBBRICK_DIVISIONS) - 1);
+        bool reverse = (index & 1) != 0;
+        BrickInformation brick = {};
+        float3 lo = OVERLAP_STEP;
+        float3 hi = lo + float3(BRICK_INNER_SIZE, 0, 0) / POOL_SIZE;
+        brick.poolBrickInfo.poolEntryCoords = reverse ? hi : lo;
+        brick.poolBrickInfo.poolExitCoords = reverse ? lo : hi;
+        BrickSampleSpans runs(brick, BRICK_INNER_SIZE, 0.5f, rows + 2 * bits, 1);
+        int begin, end, previous = -1;
+        uint actual = 0, expected = 0;
+        while (runs.next(begin, end)) {
+          if (begin <= previous || end <= begin || end > BRICK_INNER_SIZE) return false;
+          for (int i = begin; i < end; ++i) actual |= 1u << i;
+          previous = end;
+        }
+        for (int x = 0; x < VOLUME_SUBBRICK_DIVISIONS; ++x) {
+          if (!(bits & (1u << x))) continue;
+          int first = x * BRICK_INNER_SIZE / VOLUME_SUBBRICK_DIVISIONS;
+          int last = (x + 1) * BRICK_INNER_SIZE / VOLUME_SUBBRICK_DIVISIONS;
+          for (int i = first; i < last; ++i)
+            expected |= 1u << (reverse ? BRICK_INNER_SIZE - 1 - i : i);
+        }
+        return actual == expected;
+      }
       kernel void compareSubbrickRays(texture3d<float> atlas [[texture(0)]],
         texture1d<half> tf [[texture(1)]], device FragmentUniformsArray *arrays [[buffer(0)]],
         device LevelData *levels [[buffer(1)]], device uint *metadata [[buffer(2)]],
         device atomic_uint *requests [[buffer(3)]], device const uint *masks [[buffer(4)]],
-        device float4 *results [[buffer(5)]], uint index [[thread_position_in_grid]]) {
+        device float4 *results [[buffer(5)]], device const uint *rows [[buffer(6)]],
+        uint index [[thread_position_in_grid]]) {
         FragmentUniforms u = {};
         u.cubeBounds[0] = (index & 128) ? float3(0.1, 0.2, 0.15) : float3(0);
         u.cubeBounds[1] = (index & 128) ? float3(0.9, 0.85, 0.95) : float3(1);
@@ -347,27 +416,30 @@ enum VolumeSubbrickTests {
         PoolBrickInformation span;
         span.poolEntryCoords = OVERLAP_STEP;
         span.poolExitCoords = OVERLAP_STEP + float3(BRICK_INNER_SIZE, 0, 0) / POOL_SIZE;
-        auto traversal = prepareSubbrickTraversal(span, 0, 65, 0.37);
+        SubbrickDDA traversal;
+        traversal.resetForSamples(span, 0, 65, 0.37f);
         int visited = 0, i = 0;
         for (uint segment = 0; segment < 3 * VOLUME_SUBBRICK_DIVISIONS && i < 65; ++segment) {
           uint cell;
-          int end = subbrickSampleEnd(traversal, i, 65, cell);
+          int end = traversal.sampleEnd(i, cell);
           if (cell == 0) visited += end - i;
           i = end;
         }
-        results[index * 2 + 1].y = float(i != 65);
+        results[index * 2 + 1].y = float(i != 65 || !checkSubbrickSpans(index) || !checkJoinedRuns(index, rows));
         results[index * 2 + 1].w = float(visited);
         float overlap = float((BRICK_SIZE - BRICK_INNER_SIZE) / 2);
         float3 localStart = float3(overlap), delta = float3(BRICK_INNER_SIZE, 0, 0);
         if (index & 1) { localStart += delta; delta = -delta; }
+        traversal.reset(localStart, delta);
         float t = 0;
-        uint cells = 0;
-        for (; cells < 3 * VOLUME_SUBBRICK_DIVISIONS && t < 1; ++cells) {
-          uint cell;
-          float end = subbrickRayEnd(localStart, delta, t, cell);
+        uint cells = 0, cell;
+        while (traversal.nextCell(t, cell)) {
           uint expectedCell = (index & 1) ? VOLUME_SUBBRICK_DIVISIONS - 1 - cells : cells;
-          if (end <= t || cell != expectedCell) results[index * 2 + 1].z = 1;
-          t = end;
+          ++cells;
+          if (cell != expectedCell || cells > VOLUME_SUBBRICK_DIVISIONS) {
+            results[index * 2 + 1].z = 1;
+            break;
+          }
         }
         if (cells != VOLUME_SUBBRICK_DIVISIONS || t != 1) results[index * 2 + 1].z = 1;
       }
@@ -382,7 +454,7 @@ enum VolumeSubbrickTests {
       "POOL_SIZE":"float3(\(brickSize * 3),\(brickSize),\(brickSize))", "POOL_CAPACITY":"uint3(3,1,1)",
       "VOLUME_SIZE":"float3(\(brickSize - 4))", "VOLUME_SCALE":"float3(1)",
       "LEVEL_ZERO_WORLD_SPACE_ERROR":"1", "LOD_FACTOR":"1", "HASHTABLE_SIZE":"64",
-      "MAX_PROBING_ATTEMPTS":"64", "MAX_ITERATIONS":"8", "REQUEST_LOWRES_LOD":"1", "STOP_ON_MISS":"0",
+      "MAX_PROBING_ATTEMPTS":"64", "REQUEST_LOWRES_LOD":"1", "STOP_ON_MISS":"0",
       "VOLUME_COMPONENT_COUNT":"2", "VOLUME_BYTES_PER_COMPONENT":"2"].mapValues { $0 as NSString }
     let library = try device.makeLibrary(source: shader, options: options)
     try verifyFoveationSampling(device: device, queue: queue, library: library)
@@ -409,6 +481,9 @@ enum VolumeSubbrickTests {
     for (i,b) in buffers.enumerated() { encoder.setBuffer(b, offset: 0, index: i) }
     encoder.setBuffer(cache.masks, offset: 0, index: 4)
     encoder.setBuffer(result, offset: 0, index: 5)
+    // Only the first mask word is addressed by the X-axis test rays.
+    let rows = (0..<(1 << cache.divisions)).map { SIMD2<UInt32>(1, UInt32($0)) }
+    encoder.setBytes(rows, length: rows.count * MemoryLayout<SIMD2<UInt32>>.stride, index: 6)
     encoder.dispatchThreads(MTLSize(width: count, height: 1, depth: 1),
       threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1))
     encoder.endEncoding(); command.commit(); command.waitUntilCompleted()

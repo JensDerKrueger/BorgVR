@@ -45,6 +45,38 @@ private enum VolumeTraversalTests {
       float4 entry, exit, boundsMin, boundsMax;
       uint4 options;
     };
+    // Each level here is an independent one-dimensional grid. A ray either
+    // starts on an interior plane (one step) or traverses the entire grid.
+    kernel void verifyGridProgress(
+      device const LevelData *levels [[buffer(0)]],
+      device const uint4 *cases [[buffer(1)]],
+      device uint *results [[buffer(2)]],
+      uint index [[thread_position_in_grid]]) {
+      uint4 c = cases[index];
+      device const LevelData *grid = levels + c.x;
+      bool negative = c.y != 0;
+      float3 layout = grid->fractionalBrickLayout;
+      float start = c.z ? float(c.z) / layout.x : float(negative);
+      uint first = c.z ? c.z - uint(negative) : (negative ? grid->bricksX - 1 : 0);
+      float3 position = float3(start, 0.5f, 0.5f);
+      float3 direction = float3(negative ? -1.0f : 1.0f, 0, 0);
+      float3 bounds[2] = {float3(0), float3(1)};
+      BrickDDA traversal;
+      results[index] = 0;
+      for (uint step = 0; step < c.w; ++step) {
+        uint4 cell = traversal.lookup(position, grid, 0, direction);
+        if (cell.x != (negative ? first - step : first + step)) return;
+        float delta = traversal.advance(cell, layout, getBrickCorners(cell, grid), position,
+                                        direction, inverseBrickRayDirection(direction), bounds);
+        float3 next = position + delta * direction;
+        if (!(delta > 0) || next.x == position.x || !isfinite(next.x)) return;
+        if (!c.z && traversal.finished != (step + 1 == c.w)) return;
+        position = next;
+      }
+      if (!c.z && abs(position.x - float(!negative)) > 1e-6f) return;
+      results[index] = 1;
+    }
+
     kernel void compareBrickVisualization(
       device const LevelData *levels [[buffer(0)]],
       device const uint *metadata [[buffer(1)]],
@@ -59,9 +91,10 @@ private enum VolumeTraversalTests {
       float3 bounds[2] = {float3(0), float3(1)};
       float3 position = entry;
       float t = 0;
+      BrickDDA traversal;
       uint4 counts = uint4(0);
-      for (uint step = 0; step < MAX_ITERATIONS && t < 0.9999; ++step) {
-        auto brick = getBrick(position, 0, direction, inverseDirection, bounds,
+      for (uint step = 0; step < TEST_TRAVERSAL_LIMIT && t < 0.9999 && !traversal.finished; ++step) {
+        auto brick = getBrick(traversal, position, 0, direction, inverseDirection, bounds,
           metadata + min(index, 2u) * brickCount, levels, requests, true, index == 3);
         if (brick.substitute) ++counts.z;
         else if (brick.empty) ++counts.y;
@@ -92,10 +125,11 @@ private enum VolumeTraversalTests {
       device const uint *bricks = metadata + c.options.x * brickCount;
       device atomic_uint *expectedRequests = requests + index * 2 * HASHTABLE_SIZE;
       device atomic_uint *actualRequests = expectedRequests + HASHTABLE_SIZE;
+      BrickDDA traversal;
       uint step = 0, failure = 0;
-      for (; step < MAX_ITERATIONS; ++step) {
+      for (; step < TEST_TRAVERSAL_LIMIT; ++step) {
         bool expectedActive = expectedT < 0.9999;
-        bool actualActive = actualT < 0.9999;
+        bool actualActive = actualT < 0.9999 && !traversal.finished;
         if (expectedActive != actualActive) { failure = 1; break; }
         if (!expectedActive) break;
         uint expectedLOD = c.options.y == 0 ? 0 :
@@ -106,7 +140,7 @@ private enum VolumeTraversalTests {
           expectedPosition, expectedLOD, direction, bounds, bricks, levels,
           expectedRequests, c.options.z != 0);
         auto actual = getBrick(
-          actualPosition, actualLOD, direction, inverseDirection, bounds, bricks, levels,
+          traversal, actualPosition, actualLOD, direction, inverseDirection, bounds, bricks, levels,
           actualRequests, c.options.z != 0);
         if (expected.brickIndex != actual.brickIndex || expected.LOD != actual.LOD ||
             expected.empty != actual.empty || expected.substitute != actual.substitute) {
@@ -136,7 +170,7 @@ private enum VolumeTraversalTests {
         expectedT = nextExpectedT;
         actualT = nextActualT;
       }
-      if (step == MAX_ITERATIONS && actualT < 0.9999) failure = 5;
+      if (step == TEST_TRAVERSAL_LIMIT && actualT < 0.9999) failure = 5;
       for (uint slot = 0; slot < HASHTABLE_SIZE; ++slot) {
         uint requested = atomic_load_explicit(expectedRequests + slot, memory_order_relaxed);
         if (requested == 0xffffffffu) continue;
@@ -229,6 +263,46 @@ private enum VolumeTraversalTests {
       "Brick visualization must not request missing bricks")
   }
 
+  private static func verifyGridProgress(device: MTLDevice, queue: MTLCommandQueue,
+                                         library: MTLLibrary) throws {
+    var grids: [TraversalLevel] = []
+    // Grid index, negative direction, starting plane (0 = whole ray), steps.
+    var cases: [SIMD4<UInt32>] = []
+    for count: UInt32 in 2...1024 {
+      for length in [Float(count), Float(28 * count - 12) / 28] {
+        let grid = UInt32(grids.count)
+        grids.append(TraversalLevel(bricksX: count, bricksXTimesBricksY: count,
+          prevBricks: 0, fractionalBrickLayout: SIMD3(length, 1, 1)))
+        for sign: UInt32 in 0...1 {
+          cases.append(SIMD4(grid, sign, 0, count))
+          if length == Float(count), count >= 16, count.nonzeroBitCount == 1 {
+            for plane in 1..<count { cases.append(SIMD4(grid, sign, plane, 1)) }
+          }
+        }
+      }
+    }
+    let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "verifyGridProgress")!)
+    let inputs = [device.makeBuffer(bytes: grids, length: grids.count * MemoryLayout<TraversalLevel>.stride)!,
+                  device.makeBuffer(bytes: cases, length: cases.count * MemoryLayout<SIMD4<UInt32>>.stride)!]
+    let output = device.makeBuffer(length: cases.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)!
+    let command = queue.makeCommandBuffer()!
+    let encoder = command.makeComputeCommandEncoder()!
+    encoder.setComputePipelineState(pipeline)
+    for (index, input) in inputs.enumerated() { encoder.setBuffer(input, offset: 0, index: index) }
+    encoder.setBuffer(output, offset: 0, index: 2)
+    encoder.dispatchThreads(MTLSize(width: cases.count, height: 1, depth: 1),
+      threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1))
+    encoder.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    if let error = command.error { throw error }
+    let results = output.contents().bindMemory(to: UInt32.self, capacity: cases.count)
+    for i in cases.indices where results[i] != 1 {
+      throw TraversalFailure(message: "Grid progress failed for \(cases[i]), layout \(grids[Int(cases[i].x)])")
+    }
+    print("Brick DDA passed: \(cases.count) grid progress cases")
+  }
+
   static func main() throws {
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
       throw TraversalFailure(message: "Metal device is required for traversal tests")
@@ -236,6 +310,7 @@ private enum VolumeTraversalTests {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let shader = try source(root.appendingPathComponent("AppSupport/Rendering/Shaders/VolumeAtlas.h")) +
       source(root.appendingPathComponent("Tests/Support/VolumeAtlasTraversalReference.h")) + comparisonShader
+    var checkedProgress = false
     var seed: UInt64 = 42
     func random() -> Float {
       seed = seed &* 6364136223846793005 &+ 1
@@ -336,12 +411,17 @@ private enum VolumeTraversalTests {
           "POOL_CAPACITY": NSString(string: "uint3(7,5,3)"),
           "OVERLAP_STEP": NSString(string: "float3(\(Float(overlap)/poolSize.x),\(Float(overlap)/poolSize.y),\(Float(overlap)/poolSize.z))"),
           "HASHTABLE_SIZE": NSNumber(value: 64), "MAX_PROBING_ATTEMPTS": NSNumber(value: 64),
-          "MAX_ITERATIONS": NSNumber(value: counts[0].x + counts[0].y + counts[0].z + levels.count),
+          // Test-only watchdog: fail a stalled ray instead of hanging the GPU.
+          "TEST_TRAVERSAL_LIMIT": NSNumber(value: counts[0].x + counts[0].y + counts[0].z + levels.count),
           "REQUEST_LOWRES_LOD": NSNumber(value: 1), "LOD_FACTOR": NSNumber(value: 1),
           "LEVEL_ZERO_WORLD_SPACE_ERROR": NSNumber(value: 1),
           "VOLUME_SIZE": NSString(string: "float3(1)")
         ]
         let library = try device.makeLibrary(source: shader, options: options)
+        if !checkedProgress {
+          try verifyGridProgress(device: device, queue: queue, library: library)
+          checkedProgress = true
+        }
         if counts[0].x >= 3 && counts[0].y >= 2 && counts[0].z >= 2 {
           try brickVisualization(device: device, queue: queue, library: library,
             levels: levels, counts: counts, brickCount: brickCount)

@@ -401,6 +401,7 @@
 "profile_toggle_log_performance" = "Log Performance";
 "profile_button_capture_rotation" = "Capture Rotation";
 "profile_camera_stability" = "Measure camera stability";
+"profile_render_quality" = "Measure render quality (5 levels)";
 "profile_button_clear_atlas" = "Clear Atlas";
 "profile_button_measure_working_set" = "Measure Working Set Size";
 "profile_button_save" = "Save";
@@ -728,6 +729,8 @@
 "voice_dataset_physical_size_sentence" = "Its physical size is %@.";
 
 "render_title" = "BorgVR Main Menu";
+"settings_render_quality" = "Render quality";
+"settings_peripheral_filter" = "Peripheral filter";
 "render_picker_title" = "Render Mode";
 "renderMode_transferFunction1DLighting" = "Transfer Function with Lighting";
 "renderMode_transferFunction1D" = "Transfer Function";

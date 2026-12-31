@@ -1,17 +1,28 @@
 import CompositorServices
+import Foundation
 
 /// Runs on the dedicated compositor executor, never on the main thread.
-struct VisionRenderLoopLifecycle {
-  let layerRenderer: LayerRenderer
+enum VisionRenderLoopLifecycle {
+  enum FrameResult { case next, permissionDenied, failed }
 
-  func run(
-    renderFrame: () -> Bool,
+  static func run(
+    layerState: () -> LayerRenderer.State,
+    waitForLayer: () -> Void,
+    foregroundSession: () -> UInt64?,
+    trackingRunning: () -> Bool,
+    renderFrame: (UInt64) -> FrameResult,
     stateChanged: (LayerRenderer.State) -> Void,
     frameFailed: () -> Void
   ) {
     var previous: LayerRenderer.State?
+    var deniedSession: UInt64?
     while !Task.isCancelled {
-      let state = layerRenderer.state
+      // The layer, application and tracking provider suspend and resume independently.
+      let layer = layerState()
+      let session = foregroundSession()
+      let ready = layer == .running && session != nil && trackingRunning()
+      if !ready { deniedSession = nil }
+      let state: LayerRenderer.State = layer == .running && (!ready || deniedSession == session) ? .paused : layer
       if state != previous {
         previous = state
         stateChanged(state)
@@ -20,10 +31,21 @@ struct VisionRenderLoopLifecycle {
       case .invalidated:
         return
       case .paused:
-        // Dismissing the immersive space invalidates the layer and wakes this wait.
-        layerRenderer.waitUntilRunning()
+        if layer == .paused {
+          // Also services compositor events and wakes on invalidation.
+          waitForLayer()
+        } else {
+          // waitUntilRunning returns immediately while only ARKit or the app is paused.
+          Thread.sleep(forTimeInterval: 0.05)
+        }
       case .running:
-        guard renderFrame() else {
+        guard let session else { continue }
+        switch renderFrame(session) {
+        case .next: break
+        case .permissionDenied:
+          // Don't repeatedly submit while scenePhase is still catching up with Metal.
+          deniedSession = session
+        case .failed:
           frameFailed()
           return
         }

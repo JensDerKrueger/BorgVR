@@ -699,7 +699,32 @@ static void testBrickView(VulkanContext& device) {
   probe(0,2);
 }
 
+static void testLongTraversal(VulkanContext& device) {
+  // The last page begins beyond t=0.9999. Only that page may be requested.
+  constexpr uint32_t count=12001;
+  for (bool reverse:{false,true}) {
+    const uint32_t last=reverse?count-1:0;
+    Volume volume{8,0,1,{1,1,1},1,{{8,8,8*count,0,count}},
+      std::vector<uint32_t>(count,0),[last](uint32_t page,uint8_t* data,size_t n) {
+        check(page==last,"long ray requested an empty brick");
+        std::memset(data,255,n);
+      }};
+    volume.maxima[last]=255;
+    device.open(volume,4);
+    View v;
+    v.width=v.height=3;
+    v.lod=0;
+    v.parallel=true;
+    v.iso=.5f;
+    if (reverse) v.rotation={0,1,0,0};
+    auto image=device.render(v);
+    check(image[4*4+3]==255 && device.pagingStats().uploads==1,
+          "ray did not reach the last brick");
+  }
+}
+
 static void testImaging(VulkanContext& device) {
+  testLongTraversal(device);
   testBrickView(device);
   // First component fills the brick. Only the left quarter crosses the
   // isovalue in both components, including interpolation at the boundary.

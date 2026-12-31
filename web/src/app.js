@@ -1,4 +1,4 @@
-import { CoordinateCubeRenderer } from "./cube-renderer.js?v=20261214-probe";
+import { CoordinateCubeRenderer } from "./cube-renderer.js?v=dda4";
 import { installTF2DEditor } from "./tf2d-editor.js?v=20261214-probe";
 import { MAX_TF2D_BYTES, decodeHistogram } from "./transfer-function-2d.js?v=20261214-probe";
 import { renderDatasetProvenance } from "./dataset-provenance.js?v=20261101";

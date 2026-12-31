@@ -123,7 +123,7 @@ private enum TFRaySpecializationTests {
         "OVERLAP_STEP": "float3(0.0625)", "LEVEL_ZERO_WORLD_SPACE_ERROR": "1",
         "VOLUME_SCALE": "float3(1)", "LOD_FACTOR": "1", "POOL_CAPACITY": "uint3(1)",
         "POOL_SIZE": "float3(16)", "VOLUME_SIZE": "float3(14)", "HASHTABLE_SIZE": "64",
-        "MAX_PROBING_ATTEMPTS": "64", "MAX_ITERATIONS": "16", "REQUEST_LOWRES_LOD": "1",
+        "MAX_PROBING_ATTEMPTS": "64", "REQUEST_LOWRES_LOD": "1",
         "STOP_ON_MISS": "0", "VOLUME_COMPONENT_COUNT": String(channels),
         "VOLUME_BYTES_PER_COMPONENT": String(bytes),
         "VOLUME_SHADER_USES_MARKER_TEXTURES": "1", "VOLUME_SHADER_WRITES_REPROJECTION_DEPTH": "1"

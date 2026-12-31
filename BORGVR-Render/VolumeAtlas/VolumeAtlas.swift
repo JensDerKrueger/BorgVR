@@ -163,9 +163,10 @@ class VolumeAtlas {
   private var pendingGPUFrame: (command: MTLCommandBuffer, revisions: [Int: (brick: Int, revision: UInt64)])?
   private var gpuBrushSource: BorgVRVolumeGPUBrushSource? { borgData as? BorgVRVolumeGPUBrushSource }
   private var brickStorage = (0, 0, 0)
+  // A shader's subdivision determines its mask stride. Keep alternate grids warm across switches.
   private var subbrickCache: VolumeAtlasSubbrickCache?
   private var subbrickSkippingEnabled = false
-  private var subbrickSetupFailed = false
+  private var subbrickAllocationFailed = false
 
   private var borgData: BORGVRDatasetProtocol
   var isContentReady: Bool { borgData.isContentReady }
@@ -417,7 +418,7 @@ class VolumeAtlas {
    */
   private func replaceAtlasBrick(x: Int, y: Int, z: Int,
                                  data: UnsafeMutablePointer<UInt8>, encodedASTC: Bool = false) {
-    subbrickCache?.invalidate(page: x + brickStorage.0 * (y + brickStorage.1 * z))
+    invalidateSubbricks(page: x + brickStorage.0 * (y + brickStorage.1 * z))
     let metadata = borgData.getMetadata()
     let brickSize = metadata.brickSize
     let region = MTLRegion(
@@ -559,22 +560,26 @@ class VolumeAtlas {
       index: FragmentBufferIndex.subbrickEnabled.rawValue)
   }
 
+  private func invalidateSubbricks(page: Int) {
+    subbrickCache?.invalidate(page: page)
+  }
+
   func prepareSubbrickSkipping(commandBuffer: MTLCommandBuffer,
                               transferFunctions: [TransferFunction1D], enabled: Bool,
                               isoValue: Float? = nil, alphaEpsilon: Float = 0) throws {
     subbrickSkippingEnabled = false
-    guard enabled else { subbrickSetupFailed = false; return }
+    guard enabled else { subbrickAllocationFailed = false; return }
     let metadata = borgData.getMetadata()
     guard metadata.channelInterpretation.colorInterpretation != .rgb else { return }
     let count = VolumeAtlasSubbrickCache.divisions(brickSize: metadata.brickSize, overlap: metadata.overlap)
-    guard count > 1, !subbrickSetupFailed else { return }
+    guard count > 1, !subbrickAllocationFailed else { return }
     if subbrickCache == nil {
       do {
         subbrickCache = try VolumeAtlasSubbrickCache(device: device, metadata: metadata,
                                                    capacity: pageMetadata.count, divisions: count)
       } catch {
         // Keep rendering normally instead of retrying a failed allocation/compiler every frame.
-        subbrickSetupFailed = true
+        subbrickAllocationFailed = true
         throw error
       }
     }
@@ -626,7 +631,7 @@ class VolumeAtlas {
         revision = batch.revision
       }
       revisions[page] = (id, revision)
-      subbrickCache?.invalidate(page: page)
+      invalidateSubbricks(page: page)
     }
     encoder.endEncoding()
     pendingGPUFrame = (commandBuffer, revisions)
@@ -927,7 +932,7 @@ class VolumeAtlas {
       for i in pending.indices {
         guard let revision = revisions[i] else { continue }
         guard let page = install(pending[i], revision: revision) else { break }
-        subbrickCache?.invalidate(page: page)
+        invalidateSubbricks(page: page)
         batch.place(i, at: IDToCoords(pageIndex: page))
         count = i + 1
       }

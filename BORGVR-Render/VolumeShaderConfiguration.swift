@@ -25,9 +25,6 @@ enum VolumeShaderCompiler {
     let atlasWidth = atlasTexture.width
     let atlasHeight = atlasTexture.height
     let atlasDepth = atlasTexture.depth
-    let maximumIterations = metadata.levelMetadata[0].totalBricks.x - 1 +
-      metadata.levelMetadata[0].totalBricks.y - 1 +
-      metadata.levelMetadata[0].totalBricks.z - 1 + 1
 
     let options = MTLCompileOptions()
     options.preprocessorMacros = [
@@ -57,7 +54,6 @@ enum VolumeShaderCompiler {
       ),
       "HASHTABLE_SIZE": NSNumber(value: hashTableSize),
       "MAX_PROBING_ATTEMPTS": NSNumber(value: configuration.maximumProbingAttempts),
-      "MAX_ITERATIONS": NSNumber(value: maximumIterations),
       "VOLUME_COMPONENT_COUNT": NSNumber(value: metadata.componentCount),
       "VOLUME_COLOR_MODE": NSNumber(value: metadata.channelInterpretation.colorInterpretation.rawValue),
       "VOLUME_BYTES_PER_COMPONENT": NSNumber(value: metadata.bytesPerComponent),
