@@ -2,9 +2,12 @@ import Foundation
 
 @MainActor
 final class BackgroundServerController: ObservableObject {
-  @Published private(set) var isRunning = false
-  @Published private(set) var statusText = String(localized: "Server is not started.")
+  @Published private(set) var datasetStatus: BorgVRServiceStatus = .stopped
+  @Published private(set) var webStatus: BorgVRServiceStatus = .stopped
+  var isRunning: Bool { datasetStatus == .running || webStatus == .running }
   @Published private(set) var datasets: [DatasetInfo] = []
+  private(set) var datasetDetail = ""
+  private(set) var webDetail = ""
   @Published private(set) var shareableWebServerURL: URL?
 
   private let serverHost: BorgVRServerHost
@@ -26,6 +29,8 @@ final class BackgroundServerController: ObservableObject {
 
     _ = settings.activateDataDirectoryAccess()
     startupTask?.cancel()
+    datasetStatus = .starting
+    webStatus = settings.enableWebServer ? .starting : .stopped
     startupTask = Task { await startServer(using: settings, additionalDatasets: []) }
   }
 
@@ -79,45 +84,22 @@ final class BackgroundServerController: ObservableObject {
 
     guard !Task.isCancelled else { return }
     datasets = state.datasets
-    isRunning = state.isRunning
     runningPort = state.port
     shareableWebServerURL = state.isWebServerRunning && state.webServerUsesTLS
       ? WebGPUShareLink.serverBaseURL(port: state.webPort)
       : nil
-    let webStatus: String
-    if state.isWebServerRunning {
-      webStatus = ", WebGPU \(state.webServerUsesTLS ? "HTTPS" : "HTTP") \(state.webPort)"
-    } else if settings.enableWebServer {
-      let reason = state.webServerError.map { ": \($0)" } ?? ""
-      let failedStatus = String(
-        format: String(localized: "WebGPU %@ %@ failed%@"),
-        state.webServerUsesTLS ? "HTTPS" : "HTTP",
-        "\(state.webPort)",
-        reason
-      )
-      webStatus = ", \(failedStatus)"
-    } else {
-      webStatus = ""
-    }
-    if isRunning {
-      statusText = String(
-        format: String(localized: "Port %@%@, %@ datasets"),
-        "\(state.port)",
-        webStatus,
-        "\(datasets.count)"
-      )
-    } else {
-      let reason = state.serverError.map { ": \($0)" } ?? ""
-      statusText = "Server could not be started\(reason)"
-    }
+    datasetDetail = String(format: String(localized: "Port %@, %@ datasets"), "\(state.port)", "\(datasets.count)")
+    webDetail = "\(state.webServerUsesTLS ? "HTTPS" : "HTTP") · \(state.webPort)"
+    datasetStatus = state.isDatasetServerRunning ? .running : state.serverError.map(BorgVRServiceStatus.failed) ?? .stopped
+    webStatus = state.isWebServerRunning ? .running : state.webServerError.map(BorgVRServiceStatus.failed) ?? .stopped
   }
 
   func stop() {
     startupTask?.cancel(); startupTask = nil
     serverHost.stop()
     shareableWebServerURL = nil
-    isRunning = false
-    statusText = String(localized: "Server is not started.")
+    datasetStatus = .stopped
+    webStatus = .stopped
   }
 
   func stopSharePlayServer() {

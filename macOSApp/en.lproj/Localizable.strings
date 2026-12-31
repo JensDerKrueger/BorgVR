@@ -120,11 +120,16 @@
 "modeselection_about" = "About";
 "modeselection_drop_script" = "Drop GSC script to run";
 "Select the folder to allow script output: %@" = "Select the folder to allow script output: %@";
-"modeselection_start_background_server" = "Start Background Server";
-"modeselection_stop_background_server" = "Stop Background Server";
-"modeselection_server_running" = "Dataset server running";
-"modeselection_server_stopped" = "Dataset server stopped";
-"MCP server running" = "MCP server running";
+"modeselection_start_background_server" = "Start Dataset Server";
+"modeselection_stop_background_server" = "Stop Dataset Server";
+"Dataset server" = "Dataset server";
+"MCP server" = "MCP server";
+"MCP server (local only)" = "MCP server (local only)";
+"MCP server (network)" = "MCP server (network)";
+"service_running" = "Running";
+"service_starting" = "Starting…";
+"service_stopped" = "Stopped";
+"service_disabled" = "Disabled";
 
 "modeselection_footer_years" = "© 2024–2026";
 "modeselection_footer_cgvis" = "CGVIS Duisburg, Germany";
@@ -681,13 +686,10 @@
 "Output directory could not be created: \\(error.localizedDescription)" = "Output directory could not be created: \\(error.localizedDescription)";
 "Log file could not be cleared: \\(error.localizedDescription)" = "Log file could not be cleared: \\(error.localizedDescription)";
 "\\(name) was not found in the app bundle." = "\\(name) was not found in the app bundle.";
-"Server could not be started\\(reason)" = "Server could not be started\\(reason)";
 "WebGPU web server port matches the dataset server port. Using \\(webPort) instead." = "WebGPU web server port matches the dataset server port. Using \\(webPort) instead.";
-"WebGPU %@ %@ failed%@" = "WebGPU %@ %@ failed%@";
-"Port %@%@, %@ datasets" = "Port %@%@, %@ datasets";
+"Port %@, %@ datasets" = "Port %@, %@ datasets";
 "(Password)" = "(Password)";
 "Certificate" = "Certificate";
-"Server is not started." = "Server is not started.";
 "Screenshot failed: \\(error.localizedDescription)" = "Screenshot failed: \\(error.localizedDescription)";
 "Transfer function saved: \\(url.path)" = "Transfer function saved: \\(url.path)";
 "Transfer function could not be saved: \\(error.localizedDescription)" = "Transfer function could not be saved: \\(error.localizedDescription)";
@@ -986,7 +988,7 @@
 "MCP server is not started." = "MCP server is not started.";
 "MCP command service is not available." = "MCP command service is not available.";
 "network" = "network";
-"MCP server on %@, port %d" = "MCP server on %@, port %d";
+"MCP server on %@, port %d" = "MCP server: %@, port %d";
 "Remote MCP connections use HTTPS. Unless a custom PKCS#12 identity is imported, BorgVR creates a temporary self-signed certificate." = "Remote MCP connections use HTTPS. Unless a custom PKCS#12 identity is imported, BorgVR creates a temporary self-signed certificate.";
 "Hide Objects" = "Hide Objects";
 "Hide Measurements" = "Hide Measurements";

@@ -14,8 +14,13 @@ struct BorgVRServerConfiguration {
   var webServerCertificatePassword: String = ""
 }
 
+enum BorgVRServiceStatus: Equatable {
+  case stopped, starting, running, failed(String)
+}
+
 struct BorgVRServerState {
-  var isRunning: Bool
+  var isDatasetServerRunning: Bool
+  var isRunning: Bool { isDatasetServerRunning || isWebServerRunning }
   var datasets: [DatasetInfo]
   var port: Int
   var serverError: String?
@@ -36,7 +41,7 @@ final class BorgVRServerHost {
   var state: BorgVRServerState { lock.withLock { storedState } }
 
   private var storedState = BorgVRServerState(
-    isRunning: false,
+    isDatasetServerRunning: false,
     datasets: [],
     port: StoredServerDefaults.port,
     serverError: nil,
@@ -122,7 +127,7 @@ final class BorgVRServerHost {
       guard generation == startGeneration else { return storedState }
       catalogFingerprint = fingerprint(for: catalog)
       storedState = BorgVRServerState(
-        isRunning: newServer.isRunning || (newWebServer?.isRunning ?? false),
+        isDatasetServerRunning: newServer.isRunning,
         datasets: catalog.datasets,
         port: Int(serverPort),
         serverError: newServer.lastError,
@@ -177,7 +182,7 @@ final class BorgVRServerHost {
       server = nil
       catalogFingerprint.removeAll()
       storedState = BorgVRServerState(
-        isRunning: false,
+        isDatasetServerRunning: false,
         datasets: [],
         port: storedState.port,
         serverError: nil,

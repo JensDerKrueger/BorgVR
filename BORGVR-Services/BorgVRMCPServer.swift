@@ -27,8 +27,17 @@ struct MCPServerStatusLabel: View {
 
 @MainActor
 final class BorgVRMCPServerController: ObservableObject {
-  @Published private(set) var isRunning = false
-  @Published private(set) var statusText = String(localized: "MCP server is not started.")
+  @Published private(set) var status: BorgVRServiceStatus = .stopped
+  var isRunning: Bool { status == .running }
+  var acceptsRemoteConnections: Bool { isRunning && configuration?.allowRemoteConnections == true }
+
+  var statusText: String {
+    if case .failed(let reason) = status { return reason }
+    guard status != .stopped, let configuration else {
+      return String(localized: "MCP server is not started.")
+    }
+    return statusDescription(for: configuration)
+  }
 
   private var server: BorgVRMCPServer?
   private var commandService: (any BorgVRMCPCommandService)?
@@ -50,15 +59,15 @@ final class BorgVRMCPServerController: ObservableObject {
       return
     }
     guard commandService != nil else {
-      statusText = String(localized: "MCP command service is not available.")
+      status = .failed(String(localized: "MCP command service is not available."))
       return
     }
     guard !configuration.allowRemoteConnections ||
             !configuration.accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       stop()
-      statusText = String(
+      status = .failed(String(
         localized: "An access token is required before remote MCP connections can be enabled."
-      )
+      ))
       return
     }
     if self.configuration == configuration,
@@ -72,7 +81,6 @@ final class BorgVRMCPServerController: ObservableObject {
        server.lastError == nil {
       server.updateAccessToken(configuration.accessToken)
       self.configuration = configuration
-      statusText = statusDescription(for: configuration)
       return
     }
     start(configuration)
@@ -83,8 +91,7 @@ final class BorgVRMCPServerController: ObservableObject {
     server?.stop()
     server = nil
     configuration = nil
-    isRunning = false
-    statusText = String(localized: "MCP server is not started.")
+    status = .stopped
   }
 
   private func start(_ configuration: BorgVRMCPConfiguration) {
@@ -99,27 +106,19 @@ final class BorgVRMCPServerController: ObservableObject {
       logger: logger,
       stateDidChange: { [weak self] running, error in
         Task { @MainActor [weak self] in
-          guard let self,
-                self.serverGeneration == generation,
-                let activeConfiguration = self.configuration else { return }
-          self.isRunning = running
+          guard let self, self.serverGeneration == generation else { return }
           if let error {
-            self.statusText = error
-          } else if running {
-            self.statusText = self.statusDescription(for: activeConfiguration)
+            self.status = .failed(error)
+          } else {
+            self.status = running ? .running : .stopped
           }
         }
       }
     )
     server = newServer
     self.configuration = configuration
+    status = .starting
     newServer.start()
-    isRunning = newServer.isRunning
-    if let error = newServer.lastError {
-      statusText = error
-    } else {
-      statusText = statusDescription(for: configuration)
-    }
   }
 
   private func statusDescription(for configuration: BorgVRMCPConfiguration) -> String {

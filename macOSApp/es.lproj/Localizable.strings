@@ -119,11 +119,16 @@
 "modeselection_settings" = "Ajustes";
 "modeselection_about" = "Acerca de";
 "modeselection_drop_script" = "Suelta un script GSC para ejecutarlo";
-"modeselection_start_background_server" = "Iniciar servidor en segundo plano";
-"modeselection_stop_background_server" = "Detener servidor en segundo plano";
-"modeselection_server_running" = "Servidor de conjuntos de datos en ejecución";
-"modeselection_server_stopped" = "Servidor de conjuntos de datos detenido";
-"MCP server running" = "Servidor MCP en ejecución";
+"modeselection_start_background_server" = "Iniciar servidor de conjuntos de datos";
+"modeselection_stop_background_server" = "Detener servidor de conjuntos de datos";
+"Dataset server" = "Servidor de datos";
+"MCP server" = "Servidor MCP";
+"MCP server (local only)" = "Servidor MCP (solo local)";
+"MCP server (network)" = "Servidor MCP (red)";
+"service_running" = "En ejecución";
+"service_starting" = "Iniciando…";
+"service_stopped" = "Detenido";
+"service_disabled" = "Desactivado";
 
 "modeselection_footer_years" = "© 2024–2026";
 "modeselection_footer_cgvis" = "CGVIS Duisburg, Germany";
@@ -680,13 +685,10 @@
 "Output directory could not be created: \\(error.localizedDescription)" = "No se pudo crear el directorio de salida: \\(error.localizedDescription)";
 "Log file could not be cleared: \\(error.localizedDescription)" = "No se pudo vaciar el archivo de registro: \\(error.localizedDescription)";
 "\\(name) was not found in the app bundle." = "No se encontró \\(name) en el paquete de la app.";
-"Server could not be started\\(reason)" = "No se pudo iniciar el servidor\\(reason)";
 "WebGPU web server port matches the dataset server port. Using \\(webPort) instead." = "WebGPU-Webserver-Port matches the dataset server port. Using \\(webPort) instead.";
-"WebGPU %@ %@ failed%@" = "WebGPU %@ %@ failed%@";
-"Port %@%@, %@ datasets" = "Puerto %@%@, %@ conjuntos de datos";
+"Port %@, %@ datasets" = "Puerto %@, %@ conjuntos de datos";
 "(Password)" = "(contraseña)";
 "Certificate" = "Certificado";
-"Server is not started." = "El servidor no está iniciado.";
 "Screenshot failed: \\(error.localizedDescription)" = "Error al crear la captura de pantalla: \\(error.localizedDescription)";
 "Transfer function saved: \\(url.path)" = "Función de transferencia guardada: \\(url.path)";
 "Transfer function could not be saved: \\(error.localizedDescription)" = "No se pudo guardar la función de transferencia: \\(error.localizedDescription)";
@@ -985,7 +987,7 @@
 "MCP server is not started." = "El servidor MCP no está iniciado.";
 "MCP command service is not available." = "El control MCP no está disponible.";
 "network" = "red";
-"MCP server on %@, port %d" = "Servidor MCP en la %@, puerto %d";
+"MCP server on %@, port %d" = "Servidor MCP: %@, puerto %d";
 "Remote MCP connections use HTTPS. Unless a custom PKCS#12 identity is imported, BorgVR creates a temporary self-signed certificate." = "Las conexiones MCP desde la red utilizan HTTPS. Si no se importa una identidad PKCS#12 personalizada, BorgVR crea un certificado autofirmado temporal.";
 "Hide Objects" = "Ocultar objetos";
 "Hide Measurements" = "Ocultar mediciones";

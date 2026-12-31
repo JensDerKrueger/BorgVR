@@ -6,6 +6,7 @@ struct ModeSelectionView: View {
   @EnvironmentObject private var appModel: AppModel
   @EnvironmentObject private var storedAppModel: StoredAppModel
   @EnvironmentObject private var serverController: BackgroundServerController
+  @EnvironmentObject private var mcpController: BorgVRMCPServerController
   @EnvironmentObject private var voiceAgent: VoiceAgentController
   @State private var showingAbout = false
 
@@ -66,7 +67,7 @@ struct ModeSelectionView: View {
         .foregroundStyle(.tertiary)
       }
 
-      Spacer(minLength: 32)
+      Spacer(minLength: 16)
 
       VStack(spacing: 14) {
         commandButton(
@@ -116,12 +117,17 @@ struct ModeSelectionView: View {
         }
       }
 
-      Spacer(minLength: 32)
+      Spacer(minLength: 16)
 
-      VStack(alignment: .leading, spacing: 22) {
-        MCPServerStatusLabel()
-        if storedAppModel.enableDatasetServer {
-          serverStatus
+      VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 8) {
+          serviceRow("Dataset server", status: serverController.datasetStatus,
+                     enabled: storedAppModel.enableDatasetServer, detail: serverController.datasetDetail)
+          serviceRow("WebGPU web server", status: serverController.webStatus,
+                     enabled: storedAppModel.enableDatasetServer && storedAppModel.enableWebServer,
+                     detail: serverController.webDetail)
+          serviceRow(mcpServerTitle, status: mcpController.status,
+                     enabled: storedAppModel.enableMCPServer, detail: mcpController.statusText)
         }
 
         footer
@@ -147,19 +153,42 @@ struct ModeSelectionView: View {
     }
   }
 
-  private var serverStatus: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Label(
-        serverController.isRunning ? "modeselection_server_running" : "modeselection_server_stopped",
-        systemImage: serverController.isRunning ? "checkmark.circle.fill" : "circle"
-      )
-      .foregroundStyle(serverController.isRunning ? .green : .secondary)
+  private var mcpServerTitle: LocalizedStringKey {
+    guard mcpController.isRunning else { return "MCP server" }
+    return mcpController.acceptsRemoteConnections ? "MCP server (network)" : "MCP server (local only)"
+  }
 
-      Text(serverController.statusText)
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .lineLimit(3)
+  private func serviceRow(_ title: LocalizedStringKey, status: BorgVRServiceStatus,
+                          enabled: Bool, detail: String) -> some View {
+    let presentation: (text: LocalizedStringKey, icon: String, color: Color, hint: String)
+    switch status {
+      case .running:
+        presentation = ("service_running", "checkmark.circle.fill", .green, detail)
+      case .starting:
+        presentation = ("service_starting", "clock", .secondary, "")
+      case .stopped where !enabled, .failed where !enabled:
+        presentation = ("service_disabled", "circle.slash", .secondary, "")
+      case .failed(let reason):
+        presentation = ("service_stopped", "exclamationmark.triangle", .orange, reason)
+      case .stopped:
+        presentation = ("service_stopped", "circle", .secondary, "")
     }
+
+    return HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Image(systemName: presentation.icon)
+        .foregroundStyle(presentation.color)
+        .frame(width: 16)
+        .accessibilityHidden(true)
+      Text(title)
+      Spacer(minLength: 0)
+      Text(presentation.text)
+        .foregroundStyle(presentation.color)
+        .fixedSize()
+    }
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+    .accessibilityHint(Text(presentation.hint))
+    .help(presentation.hint)
   }
 
   private var footer: some View {
