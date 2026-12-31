@@ -222,6 +222,14 @@ inline bool usesParallelProjection(FragmentUniforms uniforms) {
 #endif
 }
 
+inline bool outsideTransferSupport(float4 values, FragmentUniforms uniforms) {
+  float4 uv = values * uniforms.transferBias;
+  for (int c = 0; c < VOLUME_COMPONENT_COUNT; ++c) {
+    if (uv[c] >= uniforms.transferMinimum[c] && uv[c] <= uniforms.transferMaximum[c]) return false;
+  }
+  return true;
+}
+
 inline float distanceFromCameraInNormalizedVolumeSpace(FragmentUniforms uniforms,
                                                        float3 texturePoint) {
   float lodScale = 1;
@@ -571,6 +579,10 @@ inline VolumeFragmentOutput raycastTransferFunction(
           float4 current = float4(volumeValues.rgb, VOLUME_COLOR_MODE == 1 ? 1.0 : volumeValues.a);
           {
           #else
+          if (outsideTransferSupport(volumeValues, uniforms)) {
+            i += span;
+            continue;
+          }
           TransferFunctionSamples transferSamples = sampleTransferFunctions(
             volumeValues,
             uniforms.transferBias,
@@ -839,6 +851,10 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
               transferFunc, transferFunc2, transferFunc3, transferFunc4
             );
           } else {
+            if (outsideTransferSupport(volumeValues, uniforms)) {
+              i += span;
+              continue;
+            }
             transferSamples = sampleTransferFunctions(
               volumeValues, uniforms.transferBias, s, transferFunc, transferFunc2, transferFunc3, transferFunc4
             );

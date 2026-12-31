@@ -1025,6 +1025,8 @@ extension VisionVolumeRenderer {
           sampleJitter: frameSnapshot.settings.jitterPhaseMode,
           opacityAdaptiveSampling: frameSnapshot.settings.opacityAdaptiveSampling ? 1 : 0,
           transferBias: frameState.transferBiases,
+          transferMinimum: renderTransferFunctions.lookupMinimum,
+          transferMaximum: renderTransferFunctions.lookupMaximum,
           cameraPosInTextureSpace: simd_make_float3(viewToTexture * simd_float4(0, 0, 0, 1)),
           cameraPosInTextureSpaceVoxelScaled: simd_make_float3(viewToTextureVoxelScaled * simd_float4(0, 0, 0, 1)),
           cubeBounds: (clipMin, clipMax),

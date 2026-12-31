@@ -766,7 +766,7 @@ struct VulkanContext::Native::Frame {
   uint32_t brickCount = 0, transferOffset = 0;
   std::unique_ptr<MeshPass> meshPass;
   uint32_t meshOffset=0;
-  static constexpr uint32_t levelOffset = 33; // raycast.comp: four words per level
+  static constexpr uint32_t levelOffset = 41; // raycast.comp: four words per level after 1D TF bounds
   uint32_t partialSlots=0, maskOffset=0, cursors=0;
   uint32_t lookupBegin=0, lookupEnd=0;
   bool lookupDirty=true;
@@ -960,9 +960,25 @@ struct VulkanContext::Native::Frame {
       // Bound the nontransparent support along intensity, conservatively
       // projecting every gradient row for 2D transfer functions.
       unsigned width=twoD?256:unsigned(data.size()), first=width,last=0;
-      for (unsigned i=0;i<data.size();++i) if ((data[i]>>24) && (data[i]>>24)/255.f>=camera->epsilon) {
+      unsigned firstSample=width,lastSample=0;
+      for (unsigned i=0;i<data.size();++i) if (data[i]>>24) {
+        if (!twoD) {
+          firstSample=std::min(firstSample,i);
+          lastSample=i;
+        }
+        if ((data[i]>>24)/255.f<camera->epsilon) continue;
         first=std::min(first,i%width);
         last=std::max(last,i%width);
+      }
+      if (!twoD) {
+        // Preserve weak samples regardless of brick epsilon, linear filtering and clamp-to-edge.
+        float low=1.f,high=0.f;
+        if (firstSample<width) {
+          low=(firstSample-1.f)/width;
+          high=lastSample==width-1 ? std::numeric_limits<float>::max() : (lastSample+2.f)/width;
+        }
+        std::memcpy(config+33+c,&low,sizeof(low));
+        std::memcpy(config+37+c,&high,sizeof(high));
       }
       const double unit=full/bias[c];
       if (gradients) visibility[c].build(data,unit,camera->epsilon);

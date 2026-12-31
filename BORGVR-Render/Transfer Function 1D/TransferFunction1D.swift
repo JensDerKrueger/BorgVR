@@ -836,6 +836,8 @@ final class RenderTransferFunctionSet {
   private var transferFunctions: [TransferFunction1D]
   private var revisions: [UInt64?]
   private(set) var activeCount = 1
+  private(set) var lookupMinimum = SIMD4<Float>.zero
+  private(set) var lookupMaximum = SIMD4<Float>(repeating: .greatestFiniteMagnitude)
 
   init(device: MTLDevice, maximumChannelCount: Int = 4) {
     self.device = device
@@ -868,6 +870,19 @@ final class RenderTransferFunctionSet {
           transferFunctions[snapshot.channel] = replacement
         }
         try transferFunctions[snapshot.channel].updateData(with: snapshot.samples)
+        // Unlike brick visibility, a per-sample rejection must preserve every nonzero alpha.
+        let samples = snapshot.samples
+        let channel = snapshot.channel
+        if let first = samples.firstIndex(where: { $0.w != 0 }),
+           let last = samples.lastIndex(where: { $0.w != 0 }) {
+          // Leave a texel of margin for linear filtering. Clamp-to-edge extends the last texel.
+          lookupMinimum[channel] = Float(first - 1) / Float(samples.count)
+          lookupMaximum[channel] = last == samples.count - 1
+            ? .greatestFiniteMagnitude : Float(last + 2) / Float(samples.count)
+        } else {
+          lookupMinimum[channel] = 1
+          lookupMaximum[channel] = 0
+        }
         revisions[snapshot.channel] = snapshot.revision
       }
       transferFunctions[snapshot.channel].updateEmptinessThreshold(alphaEpsilon: alphaEpsilon)

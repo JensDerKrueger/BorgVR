@@ -36,6 +36,7 @@ private enum TFRaySpecializationTests {
         fract(float(index) * 0.61) * 1.5 - 0.25, (index & 1) ? -1.0 : 2.0);
       u.cameraPosInTextureSpaceVoxelScaled = u.cameraPosInTextureSpace;
       u.transferBias = float4(1.0, 1.7, 0.8, 2.3);
+      u.transferMaximum = float4(3);
       u.sampleJitter = float((index >> 2) & 1);
       u.oversampling = 0.4 + float((index >> 3) % 4) * 0.5;
       u.textureToClip = float4x4(float4(1, 0, 0.07, 0.03), float4(0, 1, 0.05, 0.02),
@@ -58,6 +59,9 @@ private enum TFRaySpecializationTests {
       VolumeFragmentOutput reference = raycastTransferFunction<true>(
         in, eye, geometryDepths[index], u.oversampling, atlas, secondary, tf1, tf2, tf3, tf4,
         arrays[index], levels + index, bricks + index, hash);
+      // Only the optimized path rejects samples outside the channel-specific bands.
+      arrays[index].uniforms[eye].transferMinimum = float4(7, 31, 55, 79) / 128.0;
+      arrays[index].uniforms[eye].transferMaximum = float4(33, 57, 81, 105) / 128.0;
       VolumeFragmentOutput actual = raycastTransferFunction<false>(
         in, eye, 0.0, u.oversampling, atlas, secondary, tf1, tf2, tf3, tf4,
         arrays[index], levels + index, bricks + index, hash);
@@ -96,7 +100,9 @@ private enum TFRaySpecializationTests {
       d.storageMode = .shared; d.usage = .shaderRead
       let texture = device.makeTexture(descriptor: d)!
       let values = (0..<512).map { i -> Float16 in
-        Float16(i % 4 == 3 ? Float((i / 4 + channel * 17) % 32) / 1000 : Float((i * 31 + channel * 23) % 128) / 127)
+        if i % 4 != 3 { return Float16(Float((i * 31 + channel * 23) % 128) / 127) }
+        let start = 8 + 24 * channel
+        return (start..<(start + 24)).contains(i / 4) ? Float16(0.025) : 0
       }
       values.withUnsafeBytes {
         texture.replace(region: MTLRegionMake1D(0, 128), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 0)

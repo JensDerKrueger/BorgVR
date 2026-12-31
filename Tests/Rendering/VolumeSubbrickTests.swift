@@ -320,6 +320,7 @@ enum VolumeSubbrickTests {
                                          (index & 1) ? -1.0 : 2.0);
         u.cameraPosInTextureSpaceVoxelScaled = u.cameraPosInTextureSpace;
         u.transferBias = float4(1);
+        u.transferMaximum = float4(1);
         u.sampleJitter = float((index >> 2) & 1);
         u.oversampling = 0.4 + float((index >> 3) % 4) * 0.5;
         u.textureToClip = float4x4(1);
@@ -451,6 +452,7 @@ enum VolumeSubbrickTests {
     uniforms.uniforms.0.cameraPosInTextureSpace = SIMD3(0.5,0.5,-1)
     uniforms.uniforms.0.cameraPosInTextureSpaceVoxelScaled = SIMD3(0.5,0.5,-1)
     uniforms.uniforms.0.transferBias = SIMD4(repeating: 1)
+    uniforms.uniforms.0.transferMaximum = SIMD4(repeating: 1)
     uniforms.uniforms.0.oversampling = 1.5
     uniforms.uniforms.0.sampleJitter = 1
     // Exercise every rank without requiring an app bundle on the simulator.

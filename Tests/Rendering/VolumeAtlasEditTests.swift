@@ -591,6 +591,9 @@ private enum VolumeAtlasEditTests {
     let previous = TransferFunction1D(copyFrom: renderer.activeTransferFunctions[0])
     try sync(0.01)
     let active = renderer.activeTransferFunctions
+    try expect(renderer.lookupMinimum.x == 63.0 / 256 && renderer.lookupMaximum.x == 130.0 / 256 &&
+      renderer.lookupMinimum.y == 63.0 / 256 && renderer.lookupMaximum.y == 194.0 / 256,
+      "Sample bounds must include weak alpha and the linear filtering margin on each channel")
     let brick = BrickMetadata(offset: 0, size: 0, minValue: 0, maxValue: 1000, componentRanges: ranges)
     try expect(active[0].isBrickEmpty(brickMetadata: brick, component: 0),
       "A channel entirely below epsilon must become empty")
@@ -625,6 +628,15 @@ private enum VolumeAtlasEditTests {
       try expect(renderer.activeTransferFunctions.map(\.data) == original,
         "Reactivating a channel changed its rendered TF")
     }
+    let empty = [SIMD4<UInt8>](repeating: .zero, count: 256)
+    var edge = empty
+    edge[255].w = 1
+    try renderer.synchronize(with: [.init(channel: 0, samples: empty, revision: 3),
+                                    .init(channel: 1, samples: edge, revision: 3)],
+      componentRanges: ranges, rangeMax: 65535)
+    try expect(renderer.lookupMinimum.x > renderer.lookupMaximum.x &&
+      renderer.lookupMinimum.y == 254.0 / 256 && renderer.lookupMaximum.y > 1,
+      "TF updates must reject empty channels and preserve clamped edge samples")
     print("Alpha epsilon passed: classification only, unchanged TF samples/revisions, boundary, copies, channels and reset")
   }
 

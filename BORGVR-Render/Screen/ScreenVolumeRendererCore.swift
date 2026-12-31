@@ -1006,6 +1006,8 @@ final class ScreenVolumeRendererCore {
       sampleJitter: settings.jitterPhaseMode,
       opacityAdaptiveSampling: settings.opacityAdaptiveSampling ? 1 : 0,
       transferBias: state.transferBiases,
+      transferMinimum: renderTransferFunctions?.lookupMinimum ?? .zero,
+      transferMaximum: renderTransferFunctions?.lookupMaximum ?? .init(repeating: .greatestFiniteMagnitude),
       cameraPosInTextureSpace: simd_make_float3(viewToTexture * SIMD4<Float>(0, 0, 0, 1)),
       cameraPosInTextureSpaceVoxelScaled: simd_make_float3(
         viewToNormalizedVolume * SIMD4<Float>(0, 0, 0, 1)

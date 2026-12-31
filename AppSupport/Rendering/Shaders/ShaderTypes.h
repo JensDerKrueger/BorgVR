@@ -123,6 +123,9 @@ typedef struct {
   float sampleJitter;
   uint opacityAdaptiveSampling;
   vector_float4 transferBias;
+  // Conservative nonzero-alpha support in normalized 1D TF coordinates.
+  vector_float4 transferMinimum;
+  vector_float4 transferMaximum;
   vector_float3 cameraPosInTextureSpace;
   vector_float3 cameraPosInTextureSpaceVoxelScaled;
   vector_float3 cubeBounds[2];

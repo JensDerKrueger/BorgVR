@@ -98,7 +98,7 @@ void under(inout vec4 acc, vec4 color) {
 }
 
 uint locate(vec3 p,vec3 ray,uint inner,uint lod,out vec3 size,out uvec3 brick) {
-  uint level=view.settings+33u+4u*lod;
+  uint level=view.settings+41u+4u*lod;
   uvec3 dims=uvec3(words[level],words[level+1u],words[level+2u]);
   size=vec3(dims);
   uvec3 grid=(dims+inner-1u)/inner;
@@ -211,6 +211,13 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
   float lodFactor = setting(22u);
   uint fixedLOD = words[view.settings+25u], maxLOD = words[view.settings+26u];
   uint previousLOD = DONE;
+  const bool oneD=renderMode==0u || renderMode==1u;
+  vec4 tfMin,tfMax,bias;
+  if (oneD) for (uint c=0u;c<channels;++c) {
+    tfMin[c]=setting(33u+c);
+    tfMax[c]=setting(37u+c);
+    bias[c]=setting(c);
+  }
   // t is independent of brick dimensions, so paging can resume across LOD changes.
   while (t < 0.9999) {
     if (marker.a==1.0 && mix(start,end,t)>=stop) break;
@@ -333,6 +340,14 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
         continue;
       }
 
+      vec4 uv;
+      if (oneD) {
+        uv=values*bias;
+        bool visible=false;
+        for (uint c=0u;c<channels;++c)
+          visible=visible || (uv[c]>=tfMin[c] && uv[c]<=tfMax[c]);
+        if (!visible) { i+=span; continue; }
+      }
       uint offset=view.transferOffset;
       bool twoD=renderMode==3u || renderMode==4u;
       bool lighting=renderMode==1u || renderMode==4u;
@@ -342,7 +357,7 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
         if (renderMode!=5u) {
           if (twoD) g=gradient(p,1.0/levelSize,c);
           uint count=words[view.settings+17u+c];
-          color=lookupTF(offset,count,values[c]*setting(c),length(g)*setting(c)/sqrt(3.0),twoD);
+          color=lookupTF(offset,count,twoD?values[c]*setting(c):uv[c],length(g)*setting(c)/sqrt(3.0),twoD);
           offset+=count;
         }
         if (color.a<=0.0) continue;
