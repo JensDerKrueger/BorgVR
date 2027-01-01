@@ -158,6 +158,54 @@ async function main() {
       const { TransferFunction1D } = await import("/src/transfer-function.js");
       const { renderDatasetProvenance } = await import("/src/dataset-provenance.js");
       const check = (ok, text) => { if (!ok) throw new Error(text); };
+      // Resolve compilations out of order without depending on driver timings.
+      const probe = new CoordinateCubeRenderer(document.createElement("canvas"));
+      const pending = [];
+      probe.device = {
+        createRenderPipelineAsync: () => new Promise((resolve, reject) => pending.push({ resolve, reject }))
+      };
+      probe.volumePipelineDescriptor = { fragment: {} };
+      probe.genericVolumePipeline = {};
+      probe.brickAtlas = { atlasBricksPerAxis: 2, brickSize: 32, textureSize: 64,
+        manifest: { bricking: { overlap: 2 } } };
+      probe.rebuildBindGroup = () => { probe.bindGroup = { pipeline: probe.pipeline, atlas: probe.brickAtlas }; };
+      probe.requestRender = () => {};
+      const select = mode => {
+        probe.renderMode = mode;
+        probe.selectVolumePipeline();
+        return probe.activeVolumeVariant;
+      };
+      const first = select(0);
+      const second = select(1);
+      check(select(0) === first && pending.length === 2, "Duplicate pending compilation");
+      pending[1].resolve({});
+      await second.ready;
+      check(probe.pipeline === probe.genericVolumePipeline, "Stale compilation replaced fallback");
+      pending[0].resolve({});
+      await first.ready;
+      check(probe.bindGroup.pipeline === first.pipeline, "Missing specialized bind group");
+      probe.brickAtlas = { ...probe.brickAtlas };
+      check(select(1) === second && probe.pipeline === second.pipeline &&
+        probe.bindGroup.atlas === probe.brickAtlas, "Cache hit reused stale resources");
+      probe.brickAtlas.textureSize = 96;
+      probe.brickAtlas.atlasBricksPerAxis = 3;
+      const failed = select(1);
+      pending[2].reject(new Error("Intentional pipeline failure"));
+      await failed.ready;
+      check(select(1) === failed && probe.pipeline === probe.genericVolumePipeline &&
+        pending.length === 3, "Failed compilation was retried or did not fall back");
+      probe.device.createRenderPipelineAsync = async () => ({});
+      for (let axis = 4; axis <= 20; axis++) {
+        probe.brickAtlas.atlasBricksPerAxis = axis;
+        probe.brickAtlas.textureSize = 32 * axis;
+        await select(0).ready;
+        probe.brickAtlas.atlasBricksPerAxis = 2;
+        probe.brickAtlas.textureSize = 64;
+        check(select(0) === first, "Frequently used pipeline evicted");
+      }
+      check(probe.volumeVariants.size === 16 && ![...probe.volumeVariants.values()].includes(second),
+        "Volume pipeline cache is not bounded by recency");
+
       const renderer = new CoordinateCubeRenderer(document.querySelector("canvas"));
       const errors = [];
       await renderer.initialize(message => { if (message.startsWith("WebGPU error:")) errors.push(message); });
@@ -274,6 +322,11 @@ async function main() {
         await page.evaluate(async ({ mode, enabled }) => {
           const renderer = window.testRenderer;
           renderer.setRenderMode(mode);
+          await renderer.activeVolumeVariant.ready;
+          if (renderer.pipeline !== renderer.activeVolumeVariant.pipeline ||
+              renderer.activeVolumeVariant.constants.volumeRenderMode !== renderer.renderMode) {
+            throw new Error(`Missing specialized pipeline: ${mode}`);
+          }
           renderer.setRenderOptimizations({ subbrickSkipping: enabled, opacityAdaptiveSampling: false });
           renderer.draw();
           await renderer.device.queue.onSubmittedWorkDone();
@@ -342,6 +395,32 @@ async function main() {
       if (testErrors.length) throw new Error(testErrors.join("\n"));
     });
     await page.locator("canvas").screenshot({ path: path.join(screenshots, "adaptive.png") });
+    // Texels 12...19 are symmetric about the volume center (between texels 15 and 16).
+    await page.evaluate(async () => {
+      const r = window.testRenderer;
+      const brick = new Uint8Array(32 ** 3);
+      for (let z = 12; z < 20; ++z) for (let y = 12; y < 20; ++y) {
+        const row = 32 * (y + 32 * z);
+        brick.fill(255, row + 12, row + 20);
+      }
+      r.brickAtlas.uploadBrick(r.brickAtlas.loadedBricks.get(0), brick);
+      r.orientation = [0, 0, 0, 1];
+      r.draw();
+      await r.device.queue.onSubmittedWorkDone();
+    });
+    const centered = PNG.sync.read(await page.locator("canvas").screenshot());
+    const { width, height, data } = centered;
+    for (const [length, offset, stride] of [
+      [width, Math.floor(height / 2) * width, 1],
+      [height, Math.floor(width / 2), width]
+    ]) {
+      const line = Array.from({ length }, (_, i) => data[4 * (offset + i * stride)]);
+      const inside = value => value > 128;
+      const first = line.findIndex(inside);
+      const last = line.findLastIndex(inside);
+      assert.ok(first > 0 && last > first, "Centered block is missing");
+      assert.ok(Math.abs(first + last + 1 - length) <= 2, "Atlas sampling shifted the centered block");
+    }
     for (const interpretation of Object.keys(colorVolumes)) {
       const atlas = await page.evaluate(async ({ manifest, interpretation }) => {
         const renderer = window.testRenderer;
@@ -356,6 +435,11 @@ async function main() {
           brickMetadata: { values: [0, channels === 3 ? 0 : 8, byteLength, ...ranges.flat()] },
           bricks: undefined };
         renderer.setDataset(window.testColorManifest);
+        await renderer.activeVolumeVariant.ready;
+        if (renderer.pipeline !== renderer.activeVolumeVariant.pipeline ||
+            renderer.activeVolumeVariant.constants.channelCount !== channels) {
+          throw new Error(`Missing specialized pipeline: ${interpretation}`);
+        }
         const deadline = performance.now() + 10000;
         while (renderer.brickAtlas.loadedBricks.size < 1 && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
         if (renderer.brickAtlas.loadedBricks.size !== 1) throw new Error("Color brick failed to load");

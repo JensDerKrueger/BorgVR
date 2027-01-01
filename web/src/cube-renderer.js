@@ -6,6 +6,7 @@ import { buildMarkerRenderGeometry } from "./marker-tube-mesh.js?v=20260922-mark
 import { createDefaultTransferFunction } from "./transfer-function.js?v=20261101-filter-footprint";
 
 const VOLUME_DISPLAY_HALF_EXTENT = 0.68;
+const MAX_VOLUME_PIPELINES = 16;
 
 const shaderSource = `
 struct Uniforms {
@@ -32,6 +33,40 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+
+// The generic pipeline reads the same layout from uniforms while the
+// device compiles a variant for the current atlas and render mode.
+override specialized: bool = false;
+override atlasAxisCount: f32 = 1.0;
+override brickSide: f32 = 1.0;
+override brickOverlap: f32 = 0.0;
+override atlasSide: f32 = 1.0;
+override channelCount: u32 = 1u;
+override channelBytes: u32 = 1u;
+override volumeColorMode: u32 = 0u;
+override volumeRenderMode: u32 = 0u;
+override cellDivisions: u32 = 1u;
+override maskStride: u32 = 1u;
+
+fn atlasLayout() -> vec4<f32> {
+  if (specialized) { return vec4<f32>(atlasAxisCount, brickSide, brickOverlap, atlasSide); }
+  return uniforms.atlasInfo;
+}
+
+fn volumeChannelCount() -> u32 {
+  if (specialized) { return channelCount; }
+  return max(u32(uniforms.dataInfo.w + 0.5), 1u);
+}
+
+fn volumeChannelBytes() -> u32 {
+  if (specialized) { return channelBytes; }
+  return u32(uniforms.lodInfo.w + 0.5);
+}
+
+fn subbrickDivisions() -> u32 {
+  if (specialized) { return cellDivisions; }
+  return u32(uniforms.optimizations.z);
+}
 
 struct BrickRequestBits {
   words: array<atomic<u32>>,
@@ -172,7 +207,7 @@ fn reportBrickRequest(brickIndex: u32) {
 }
 
 fn effectiveBrickSize() -> f32 {
-  return max(uniforms.atlasInfo.y - 2.0 * uniforms.atlasInfo.z, 1.0);
+  return max(atlasLayout().y - 2.0 * atlasLayout().z, 1.0);
 }
 
 fn availableLevelCount() -> u32 {
@@ -344,10 +379,11 @@ fn lookupBrick(point: vec3<f32>, direction: vec3<f32>, requestedLOD: u32, coords
 fn atlasCoordinates(brickInfo: u32, brickCoords: vec3<u32>, lod: u32, point: vec3<f32>) -> vec3<f32> {
 
   let slot = brickInfo - BI_FLAG_COUNT;
-  let atlasAxis = max(u32(uniforms.atlasInfo.x), 1u);
-  let brickSize = max(uniforms.atlasInfo.y, 1.0);
-  let overlap = min(max(uniforms.atlasInfo.z, 0.0), floor((brickSize - 1.0) * 0.5));
-  let atlasSize = max(uniforms.atlasInfo.w, 1.0);
+  let atlas = atlasLayout();
+  let atlasAxis = max(u32(atlas.x), 1u);
+  let brickSize = max(atlas.y, 1.0);
+  let overlap = min(max(atlas.z, 0.0), floor((brickSize - 1.0) * 0.5));
+  let atlasSize = max(atlas.w, 1.0);
   let slotCoord = vec3<u32>(
     slot % atlasAxis,
     (slot / atlasAxis) % atlasAxis,
@@ -362,13 +398,16 @@ fn atlasCoordinates(brickInfo: u32, brickCoords: vec3<u32>, lod: u32, point: vec
     f32(brickCoords.y),
     f32(brickCoords.z)
   ) * interiorSize;
-  let localVoxel = clamp(overlap + clampedPoint * levelSize - brickStartVoxel, vec3<f32>(0.0), vec3<f32>(brickSize - 1.0));
+  // Volume coordinates already measure from voxel edges. Clamp to texel
+  // centers only at the slot boundaries so filtering cannot bleed between bricks.
+  let localVoxel = clamp(overlap + clampedPoint * levelSize - brickStartVoxel,
+                         vec3<f32>(0.5), vec3<f32>(brickSize - 0.5));
   let atlasVoxel = vec3<f32>(
     f32(slotCoord.x),
     f32(slotCoord.y),
     f32(slotCoord.z)
   ) * brickSize + localVoxel;
-  return (atlasVoxel + vec3<f32>(0.5)) / atlasSize;
+  return atlasVoxel / atlasSize;
 }
 
 fn sampleAtlasComponents(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, point: vec3<f32>) -> vec4<f32> {
@@ -376,8 +415,8 @@ fn sampleAtlasComponents(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, poin
   if (brickInfo < BI_FLAG_COUNT) { return vec4<f32>(0.0); }
   let atlasCoords = atlasCoordinates(brickInfo, brickCoords, lod, point);
   let primary = textureSampleLevel(volumeAtlas, volumeSampler, atlasCoords, 0.0);
-  let componentCount = u32(uniforms.dataInfo.w + 0.5);
-  let bytesPerComponent = u32(uniforms.lodInfo.w + 0.5);
+  let componentCount = volumeChannelCount();
+  let bytesPerComponent = volumeChannelBytes();
   if (bytesPerComponent == 4u) {
     // A little-endian UInt32 occupies RGBA. The weighted sum is linear and
     // therefore preserves the texture unit's trilinear interpolation.
@@ -412,7 +451,7 @@ fn sampleAtlasComponents(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, poin
 
 fn sampleAtlasBrick(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, point: vec3<f32>) -> f32 {
   let components = sampleAtlasComponents(brickIndex, brickCoords, lod, point);
-  let componentCount = max(u32(uniforms.dataInfo.w + 0.5), 1u);
+  let componentCount = volumeChannelCount();
   var value = components.x;
   if (componentCount >= 2u) { value = min(value, components.y); }
   if (componentCount >= 3u) { value = min(value, components.z); }
@@ -425,7 +464,7 @@ struct TransferFunctionSamples {
 };
 
 fn sampleTransferFunctions(u: vec4<f32>, v: vec4<f32>) -> TransferFunctionSamples {
-  let componentCount = max(u32(uniforms.dataInfo.w + 0.5), 1u);
+  let componentCount = volumeChannelCount();
   var samples: TransferFunctionSamples;
   samples.values[0] = textureSampleLevel(
     transferFunction1,
@@ -483,11 +522,11 @@ fn computeComponentGradientsForBrick(
   let delta = vec3<f32>(1.0) / size;
   // Direct UNORM channels share a filtered center. At edges and for packed
   // channels retain the clamping and decoding in sampleAtlasComponents.
-  let side = uniforms.atlasInfo.y;
-  let border = uniforms.atlasInfo.z;
+  let side = atlasLayout().y;
+  let border = atlasLayout().z;
   let local = border + point * size - vec3<f32>(brickCoords) * (side - 2.0 * border);
-  if (uniforms.lodInfo.w == 1.0 && all(point >= delta) && all(point + delta <= vec3<f32>(0.999999)) &&
-      all(local >= vec3<f32>(1)) && all(local <= vec3<f32>(side - 2.0))) {
+  if (volumeChannelBytes() == 1u && all(point >= delta) && all(point + delta <= vec3<f32>(0.999999)) &&
+      all(local >= vec3<f32>(1.5)) && all(local <= vec3<f32>(side - 1.5))) {
     let uv = atlasCoordinates(brickInfoFor(brickIndex), brickCoords, lod, point);
     return ComponentGradients(
       (textureSampleLevel(volumeAtlas, volumeSampler, uv, 0.0, vec3<i32>(1,0,0)) -
@@ -589,8 +628,8 @@ struct SubbrickTraversal {
 };
 
 fn prepareSubbrickTraversal(startPoint: vec3<f32>, endPoint: vec3<f32>, brick: BrickLookup) -> SubbrickTraversal {
-  let divisions = u32(uniforms.optimizations.z);
-  let interior = u32(uniforms.atlasInfo.y - 2.0 * uniforms.atlasInfo.z);
+  let divisions = subbrickDivisions();
+  let interior = u32(effectiveBrickSize());
   let start = startPoint * levelVoxelSize(brick.lod) - vec3<f32>(brick.coords) * f32(interior);
   let delta = (endPoint - startPoint) * levelVoxelSize(brick.lod);
   let changing = abs(delta) > vec3<f32>(0.0000001);
@@ -602,8 +641,8 @@ fn prepareSubbrickTraversal(startPoint: vec3<f32>, endPoint: vec3<f32>, brick: B
 
 // Advance across tied sample cuts together, including cells with zero samples.
 fn subbrickSampleEnd(grid: ptr<function, SubbrickTraversal>, index: u32, steps: u32) -> vec2<u32> {
-  let divisions = i32(uniforms.optimizations.z);
-  let interior = i32(uniforms.atlasInfo.y - 2.0 * uniforms.atlasInfo.z);
+  let divisions = i32(subbrickDivisions());
+  let interior = i32(effectiveBrickSize());
   let dir = (*grid).direction;
   loop {
     let c = (*grid).cell;
@@ -637,7 +676,8 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
   let picking = uniforms.probe.w != 0.0 && all(floor(input.position.xy) == uniforms.probe.xy);
   var strongest = 0.0;
   var picked = vec2<f32>(0.0);
-  let renderMode = u32(uniforms.dataInfo.y + 0.5);
+  let renderMode = select(u32(uniforms.dataInfo.y + 0.5), volumeRenderMode, specialized);
+  let colorMode = select(u32(uniforms.dataInfo.x + 0.5), volumeColorMode, specialized);
   let isoValue = uniforms.dataInfo.z;
   let markerDepth = textureLoad(markerDepthTexture, vec2<i32>(input.position.xy), 0);
 
@@ -686,7 +726,7 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
       let ocFactor = max(lodScale * 2.0 * sampleStepVoxelLength, 0.000001);
 
       let slot = brick.info - BI_FLAG_COUNT;
-      let maskBase = slot * u32(uniforms.optimizations.w);
+      let maskBase = slot * select(u32(uniforms.optimizations.w), maskStride, specialized);
       var visibility = 2u;
       if (uniforms.optimizations.x != 0.0) { visibility = subbrickMasks.values[maskBase]; }
       var traversal: SubbrickTraversal;
@@ -724,7 +764,6 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
           break;
         }
         let components = sampleAtlasComponents(brick.index, brick.coords, brick.lod, samplePoint);
-        let colorMode = u32(uniforms.dataInfo.x + 0.5);
         if (colorMode != 0u) {
           let sourceAlpha = select(components.a, 1.0, colorMode == 1u);
           let alpha = 1.0 - pow(1.0 - sourceAlpha, ocFactor * f32(span));
@@ -733,7 +772,7 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
           if (accumulatedAlpha > 0.99) { break; }
           continue;
         }
-        let componentCount = max(u32(uniforms.dataInfo.w + 0.5), 1u);
+        let componentCount = volumeChannelCount();
         var scalar = components.x;
         if (componentCount >= 2u) { scalar = min(scalar, components.y); }
         if (componentCount >= 3u) { scalar = min(scalar, components.z); }
@@ -947,6 +986,9 @@ export class CoordinateCubeRenderer {
     this.context = null;
     this.format = null;
     this.pipeline = null;
+    this.genericVolumePipeline = null;
+    this.volumeVariants = new Map();
+    this.activeVolumeVariant = null;
     this.markerPipeline = null;
     this.sceneMeshPipeline = null;
     this.uniformBuffer = null;
@@ -1226,7 +1268,7 @@ export class CoordinateCubeRenderer {
   }
 
   setDataset(manifest) {
-    if (!this.device) {
+    if (!this.ready) {
       this.pendingManifest = manifest;
       return;
     }
@@ -1289,7 +1331,7 @@ export class CoordinateCubeRenderer {
       renderMode: this.renderMode,
       isoRawValue: this.isoRawValue, alphaEpsilon: this.alphaEpsilon
     });
-    this.rebuildBindGroup();
+    this.selectVolumePipeline();
     this.frameIndex = 0;
     this.createCubeGeometry(extent);
     this.uploadSceneGeometry(++this.annotationUploadGeneration).catch((error) => {
@@ -1319,6 +1361,7 @@ export class CoordinateCubeRenderer {
       }
     }
     this.reclassifyCurrentDataset();
+    if (this.hasScene) this.selectVolumePipeline();
     this.drawNow();
     this.reportStatus(`Render mode: ${modeName}`);
   }
@@ -1592,6 +1635,8 @@ export class CoordinateCubeRenderer {
   }
 
   async createPipeline() {
+    this.activeVolumeVariant = null;
+    this.volumeVariants.clear();
     const shaderModule = this.device.createShaderModule({
       label: "BorgVR WebGPU volume shader",
       code: shaderSource
@@ -1618,7 +1663,7 @@ export class CoordinateCubeRenderer {
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
 
-    this.pipeline = await this.device.createRenderPipelineAsync({
+    this.volumePipelineDescriptor = {
       layout: "auto",
       vertex: {
         module: shaderModule,
@@ -1659,12 +1704,64 @@ export class CoordinateCubeRenderer {
         depthCompare: "less",
         format: "depth24plus"
       }
-    });
+    };
+    this.genericVolumePipeline = await this.device.createRenderPipelineAsync(this.volumePipelineDescriptor);
+    this.pipeline = this.genericVolumePipeline;
 
     await this.createMarkerPipeline();
     await this.createSceneMeshPipeline();
 
     this.createBrickRequestBuffers(this.totalBrickCount);
+  }
+
+  selectVolumePipeline() {
+    const atlas = this.brickAtlas;
+    const constants = {
+      specialized: 1,
+      atlasAxisCount: atlas.atlasBricksPerAxis,
+      brickSide: atlas.brickSize,
+      brickOverlap: atlas.manifest.bricking.overlap ?? 0,
+      atlasSide: atlas.textureSize,
+      channelCount: this.componentCount,
+      channelBytes: this.bytesPerComponent,
+      volumeColorMode: this.colorMode,
+      volumeRenderMode: this.colorMode ? 0 : this.renderMode,
+      cellDivisions: atlas.subbrickCache?.divisions ?? 1,
+      maskStride: atlas.subbrickCache?.maskStride ?? 1
+    };
+    const key = JSON.stringify(constants);
+    let variant = this.volumeVariants.get(key);
+    if (variant) {
+      this.volumeVariants.delete(key); // Refresh recency, including pending compilations.
+    } else {
+      if (this.volumeVariants.size >= MAX_VOLUME_PIPELINES) {
+        this.volumeVariants.delete(this.volumeVariants.keys().next().value);
+      }
+      variant = { constants, pipeline: null };
+      variant.ready = this.compileVolumeVariant(variant);
+    }
+    this.volumeVariants.set(key, variant);
+    this.activeVolumeVariant = variant;
+    this.pipeline = variant.pipeline ?? this.genericVolumePipeline;
+    // Auto layouts are pipeline-specific; a cache hit may also refer to a new atlas.
+    this.rebuildBindGroup();
+  }
+
+  async compileVolumeVariant(variant) {
+    const descriptor = this.volumePipelineDescriptor;
+    try {
+      variant.pipeline = await this.device.createRenderPipelineAsync({
+        ...descriptor,
+        fragment: { ...descriptor.fragment, constants: variant.constants }
+      });
+    } catch (error) {
+      console.warn("WebGPU volume specialization failed; using generic pipeline.", error);
+      return;
+    }
+    if (this.activeVolumeVariant !== variant) return;
+    this.pipeline = variant.pipeline;
+    this.rebuildBindGroup();
+    this.requestRender();
   }
 
   async createMarkerPipeline() {
