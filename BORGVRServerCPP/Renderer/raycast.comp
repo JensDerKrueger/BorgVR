@@ -3,6 +3,14 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(constant_id = 0) const uint renderMode = 0u;
 layout(constant_id = 1) const uint channels = 1u;
 layout(constant_id = 2) const bool adaptive = false;
+layout(constant_id = 3) const uint brickSide = 32u;
+layout(constant_id = 4) const uint borderWidth = 2u;
+layout(constant_id = 5) const uint columns = 1u;
+layout(constant_id = 6) const uint rows = 1u;
+layout(constant_id = 7) const uint layers = 1u;
+layout(constant_id = 8) const uint channelBytes = 1u;
+const uvec3 atlasSize = uvec3(columns, rows, layers) * brickSide;
+const bool packedScalar = channelBytes == 4u;
 const bool iso = renderMode==2u;
 const bool diagnostic = renderMode==6u;
 layout(binding = 0, std430) writeonly buffer Image { uint rgba[]; } target;
@@ -18,22 +26,18 @@ layout(push_constant) uniform View {
   float threshold;
   vec4 rotation; // model-to-view quaternion, xyzw
   float zoom;
-  uint side;
-  uint border;
+  uint accumulator;
+  uint brickMask;
   uint count;
   uvec3 dimensions;
   uint imageDimensions;
 
   vec3 low;
-  uint mode; // TF, lit TF, ISO, TF2D, lit TF2D, stored RGB(A)
+  uint transferOffset;
   vec3 high;
   uint settings;
   vec2 translation;
   float perspective;
-  uint channels;
-  uint accumulator;
-  uint brickMask;
-  uint transferOffset;
   uint flags;
 } view;
 
@@ -45,10 +49,10 @@ vec3 pageOrigin, firstVoxel, levelSize;
 
 vec4 sampleAt(vec3 p) {
   vec3 voxel = clamp(p * levelSize, vec3(0.5), levelSize - 0.5);
-  vec3 local = clamp(voxel - firstVoxel + float(view.border), vec3(0.5), vec3(float(view.side) - 0.5));
+  vec3 local = clamp(voxel - firstVoxel + float(borderWidth), vec3(0.5), vec3(float(brickSide) - 0.5));
   // Clamp to texel centers inside this page before filtering the 3D atlas.
-  vec4 v = textureLod(volume, (pageOrigin + local) / vec3(textureSize(volume, 0)), 0.0);
-  if ((view.flags&64u)!=0u) v.r=dot(v,vec4(1,256,65536,16777216))/16843009.0;
+  vec4 v = textureLod(volume, (pageOrigin + local) / vec3(atlasSize), 0.0);
+  if (packedScalar) v.r=dot(v,vec4(1,256,65536,16777216))/16843009.0;
   if (iso) {
     if (channels>=2u) v.r=min(v.r,v.g);
     if (channels>=3u) v.r=min(v.r,v.b);
@@ -66,10 +70,10 @@ float jitter(vec3 seed) {
 vec3 gradient(vec3 p, vec3 delta, uint c) {
   // Keep the clamped path at page and volume edges and for packed/ISO decoding.
   vec3 voxel=p*levelSize;
-  vec3 local=voxel-firstVoxel+float(view.border);
-  if (!iso && (view.flags&64u)==0u && all(greaterThanEqual(min(voxel,local),vec3(1.5))) &&
-      all(greaterThanEqual(min(levelSize-voxel,vec3(view.side)-local),vec3(1.5)))) {
-    vec3 uv=(pageOrigin+local)/vec3(textureSize(volume,0));
+  vec3 local=voxel-firstVoxel+float(borderWidth);
+  if (!iso && !packedScalar && all(greaterThanEqual(min(voxel,local),vec3(1.5))) &&
+      all(greaterThanEqual(min(levelSize-voxel,vec3(brickSide)-local),vec3(1.5)))) {
+    vec3 uv=(pageOrigin+local)/vec3(atlasSize);
     return vec3((textureLodOffset(volume,uv,0.0,ivec3(1,0,0))-textureLodOffset(volume,uv,0.0,ivec3(-1,0,0)))[c],
                 (textureLodOffset(volume,uv,0.0,ivec3(0,1,0))-textureLodOffset(volume,uv,0.0,ivec3(0,-1,0)))[c],
                 (textureLodOffset(volume,uv,0.0,ivec3(0,0,1))-textureLodOffset(volume,uv,0.0,ivec3(0,0,-1)))[c]);
@@ -232,9 +236,10 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
   if (any(lessThanEqual(view.high,view.low)) || end <= start || (marker.a==1.0 && stop<=start))
     return vec4(marker.rgb*marker.a,marker.a);
 
-  uint inner = view.side - 2u * view.border;
+  uint inner = brickSide - 2u * borderWidth;
+  // Keep the step and segment lengths dynamic: constant folding can change
+  // ceil(segmentLength / stepSize) for axis-aligned rays on MoltenVK.
   vec3 pool = vec3(textureSize(volume, 0));
-  uvec3 atlas = uvec3(pool) / view.side;
   vec3 entry = o + start * d;
   vec3 ray = (end - start) * d;
   float oversampling=setting(28u);
@@ -352,7 +357,7 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
       continue;
     }
     if (visibility==0u) { t=exitT; continue; }
-    pageOrigin = vec3(uvec3(slot % atlas.x, (slot / atlas.x) % atlas.y, slot / (atlas.x * atlas.y)) * view.side);
+    pageOrigin = vec3(uvec3(slot % columns, (slot / columns) % rows, slot / (columns * rows)) * brickSide);
     float segmentLength = length((exitT-t)*ray*levelSize/pool);
     int steps = clamp(int(ceil(segmentLength/stepSize)),1,brickSampleLimit);
     float opacityScale = exp2(float(lod))*segmentLength/(float(steps)*stepSize*oversampling);

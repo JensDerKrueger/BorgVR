@@ -319,7 +319,7 @@ struct VulkanContext::Native::Texture {
     return gpuMask && id<source.levels.front().count &&
            editMask->overlaps(BrickLayout(source,id).region(source));
   }
-  uint32_t columns{}, rows{}, batch{}, hand{};
+  uint32_t columns{}, rows{}, layers{}, batch{}, hand{};
   uint32_t astc=0, budgetMiB=0;
   bool restoreCompressed=false;
   size_t pageBytes{}, pitch{};
@@ -488,7 +488,7 @@ struct VulkanContext::Native::Texture {
     if (!limit) throw std::runtime_error("brick does not fit the GPU cache");
     columns = std::min(axis, uint32_t(std::ceil(std::cbrt(double(limit)))));
     rows = std::min(std::min(axis, uint32_t(limit/columns)), uint32_t(std::ceil(std::sqrt(double(limit)/columns))));
-    const uint32_t layers = std::min(axis, uint32_t(limit / (columns*rows)));
+    layers = std::min(axis, uint32_t(limit / (columns*rows)));
     owners.assign(columns*rows*layers, UINT32_MAX);
     resident.resize(source.maxima.size());
     if (vk.discrete) dirtyPages.resize((resident.size()+pageChunk-1)/pageChunk);
@@ -705,18 +705,16 @@ struct RayParameters {
   float threshold;
   std::array<float, 4> rotation;
   float zoom;
-  uint32_t side, border, count;
+  uint32_t accumulator, brickMask, count;
   uint32_t width, height, depth, imageDimensions;
   Vec3 low;
-  uint32_t mode;
+  uint32_t transferOffset;
   Vec3 high;
   uint32_t settings;
   float tx, ty, perspective;
-  uint32_t channels, accumulator, brickMask;
-  uint32_t transferOffset;
   uint32_t flags;
 };
-static_assert(sizeof(RayParameters) == 128, "raycast.comp push constant layout");
+static_assert(sizeof(RayParameters) == 112, "raycast.comp push constant layout");
 
 // Integral opacity mask in the same 256 x 256 domain as Metal's TransferVisibility2D.
 struct TransferVisibility {
@@ -1137,10 +1135,20 @@ struct VulkanContext::Native::Frame {
     compute.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     compute.stage.module = shader;
     compute.stage.pName = "main";
-    const uint32_t values[]={diagnostic?diagnosticMode:mode,channels,adaptive};
-    const VkSpecializationMapEntry entries[]={{0,0,4},{1,4,4},{2,8,4}};
-    const VkSpecializationInfo specialization{3,entries,sizeof(values),values};
-    if (camera) compute.stage.pSpecializationInfo=&specialization;
+    // Frame and its pipeline cache are discarded whenever the atlas changes.
+    // The offscreen probe has neither a volume nor specialization constants.
+    std::array<uint32_t,9> values{};
+    std::array<VkSpecializationMapEntry,values.size()> entries{};
+    const VkSpecializationInfo specialization{uint32_t(entries.size()),entries.data(),sizeof(values),values.data()};
+    if (camera) {
+      const auto& atlas=*vk.volume;
+      const auto& src=atlas.source;
+      values={diagnostic?diagnosticMode:mode,channels,adaptive,src.side,src.border,
+              atlas.columns,atlas.rows,atlas.layers,src.stride()};
+      for (uint32_t i=0;i<entries.size();++i)
+        entries[i]={i,i*uint32_t(sizeof(uint32_t)),sizeof(uint32_t)};
+      compute.stage.pSpecializationInfo=&specialization;
+    }
     check(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &compute, nullptr, &cached), "compute pipeline");
     pipeline=cached;
   }
@@ -1326,17 +1334,16 @@ struct VulkanContext::Native::Frame {
         high[i]-=border[i];
       }
       const RayParameters params{src.extent, camera->iso * src.normalizedMaximum, camera->rotation,
-                                 camera->projectedScale(), src.side, src.border, brickCount,
+                                 camera->projectedScale(), accumulator,
+                                 (camera->resident?1u:0u) | (camera->empty?2u:0u) | (camera->missing?4u:0u),
+                                 brickCount,
                                  base.width, base.height, base.depth, width | (height<<16),
-                                 low, mode, high, settings,
+                                 low, transferOffset, high, settings,
                                  camera->translation[0]/camera->visibleHeight(),
                                  camera->translation[1]/camera->visibleHeight(), camera->perspective(),
-                                 src.channels, accumulator,
-                                 (camera->resident?1u:0u) | (camera->empty?2u:0u) | (camera->missing?4u:0u),
-                                 transferOffset, (camera->adaptive?1u:0u)
-                                 | (camera->sampleJitter==SampleJitter::Hash?8u:0u) | (picking?16u:0u)
+                                 (camera->sampleJitter==SampleJitter::Hash?8u:0u) | (picking?16u:0u)
                                  | (camera->sampleJitter==SampleJitter::BlueNoise?128u:0u)
-                                 | (vk.volume->masks?32u:0u) | (src.stride()==4?64u:0u)};
+                                 | (vk.volume->masks?32u:0u)};
       vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
     }
     vkCmdDispatch(cmd, (width+7) / 8, (height+7) / 8, 1);
