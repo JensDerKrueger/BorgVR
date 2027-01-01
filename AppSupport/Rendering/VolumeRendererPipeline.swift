@@ -17,19 +17,18 @@ enum VolumeRendererPipeline {
     device: MTLDevice,
     colorFormat: MTLPixelFormat,
     depthFormat: MTLPixelFormat,
-    drawableWidth: Float,
     metadata: BORGVRMetaData,
     atlasTexture: MTLTexture,
     hashTable: GPUHashtable,
-    appSettings: AppSettings,
+    configuration: VolumeShaderConfiguration,
     labelPrefix: String
   ) throws -> (
-    tf: MTLRenderPipelineState,
-    tfl: MTLRenderPipelineState,
-    tf2D: MTLRenderPipelineState,
-    tf2DLit: MTLRenderPipelineState,
-    iso: MTLRenderPipelineState,
-    brick: MTLRenderPipelineState,
+    tf: VolumeSamplingPipeline,
+    tfl: VolumeSamplingPipeline,
+    tf2D: VolumeSamplingPipeline,
+    tf2DLit: VolumeSamplingPipeline,
+    iso: VolumeSamplingPipeline,
+    brick: VolumeSamplingPipeline,
     marker: MTLRenderPipelineState,
     measurementPoint: MTLRenderPipelineState,
     sceneMesh: MTLRenderPipelineState,
@@ -41,15 +40,7 @@ enum VolumeRendererPipeline {
       metadata: metadata,
       atlasTexture: atlasTexture,
       hashTableSize: hashTable.size,
-      configuration: VolumeShaderConfiguration(
-        screenSpaceError: Float(appSettings.screenSpaceError),
-        maximumProbingAttempts: appSettings.maxProbingAttempts,
-        requestsLowResolutionLOD: appSettings.requestLowResLOD,
-        stopsOnMissingBrick: appSettings.stopOnMiss,
-        fieldOfViewRadians: BorgVRScreenViewState.defaultVerticalFieldOfView,
-        drawableWidth: drawableWidth,
-        rayContinuation: true
-      )
+      configuration: configuration
     )
 
     let library = try device.makeLibrary(source: shaderSource, options: compileOptions)
@@ -57,14 +48,11 @@ enum VolumeRendererPipeline {
       throw VolumeRendererPipelineError.missingShaderFunction("volumeVertexShader")
     }
 
-    func descriptor(label: String, fragmentName: String) throws -> MTLRenderPipelineDescriptor {
-      guard let fragmentFunction = library.makeFunction(name: fragmentName) else {
-        throw VolumeRendererPipelineError.missingShaderFunction(fragmentName)
-      }
+    func pipeline(_ label: String, _ fragment: String,
+                  _ sampling: VolumeSamplingPipeline.Sampling = .adaptiveAndJitter) throws -> VolumeSamplingPipeline {
       let descriptor = MTLRenderPipelineDescriptor()
       descriptor.label = label
       descriptor.vertexFunction = vertexFunction
-      descriptor.fragmentFunction = fragmentFunction
       let colorAttachment = descriptor.colorAttachments[0]!
       colorAttachment.pixelFormat = colorFormat
       colorAttachment.isBlendingEnabled = true
@@ -76,7 +64,8 @@ enum VolumeRendererPipeline {
       colorAttachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
       descriptor.colorAttachments[1].pixelFormat = .r32Float
       descriptor.depthAttachmentPixelFormat = depthFormat
-      return descriptor
+      return try VolumeSamplingPipeline(library: library, descriptor: descriptor, fragment: fragment,
+                                        sampling: sampling)
     }
 
     guard let markerVertexFunction = library.makeFunction(name: "screenVolumeMarkerVertex"),
@@ -152,13 +141,13 @@ enum VolumeRendererPipeline {
     }
 
     return (
-      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) Color/TF",
-        fragmentName: metadata.channelInterpretation == .independentChannels ? "volumeFragmentShaderTF" : "volumeFragmentShaderColor")),
-      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) TF Lighting", fragmentName: "volumeFragmentShaderTFLighting")),
-      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) 2D TF", fragmentName: "volumeFragmentShaderTF2D")),
-      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) 2D TF Lighting", fragmentName: "volumeFragmentShaderTF2DLighting")),
-      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) Iso", fragmentName: "volumeFragmentShaderIso")),
-      try device.makeRenderPipelineState(descriptor: descriptor(label: "\(labelPrefix) Brick", fragmentName: "volumeFragmentShaderBrickVis")),
+      try pipeline("\(labelPrefix) Color/TF",
+                   metadata.channelInterpretation == .independentChannels ? "volumeFragmentShaderTF" : "volumeFragmentShaderColor"),
+      try pipeline("\(labelPrefix) TF Lighting", "volumeFragmentShaderTFLighting"),
+      try pipeline("\(labelPrefix) 2D TF", "volumeFragmentShaderTF2D"),
+      try pipeline("\(labelPrefix) 2D TF Lighting", "volumeFragmentShaderTF2DLighting"),
+      try pipeline("\(labelPrefix) Iso", "volumeFragmentShaderIso", .jitter),
+      try pipeline("\(labelPrefix) Brick", "volumeFragmentShaderBrickVis", .fixed),
       try device.makeRenderPipelineState(descriptor: markerDescriptor),
       try device.makeRenderPipelineState(descriptor: measurementPointDescriptor),
       try device.makeRenderPipelineState(descriptor: sceneMeshDescriptor),

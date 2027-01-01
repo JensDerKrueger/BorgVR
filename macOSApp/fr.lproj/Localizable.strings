@@ -564,6 +564,7 @@
 "Automatically load/save transfer functions" = "Charger/enregistrer automatiquement les fonctions de transfert";
 "Oversampling mode" = "Mode de suréchantillonnage";
 "Oversampling factor" = "Facteur de suréchantillonnage";
+"LOD blending" = "Fondu entre niveaux de détail";
 "Randomized sample phase" = "Phase d’échantillonnage aléatoire";
 "Alpha epsilon" = "Epsilon alpha";
 "Subbrick skipping" = "Saut des sous-blocs";

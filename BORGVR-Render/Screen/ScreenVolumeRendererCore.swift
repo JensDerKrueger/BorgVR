@@ -40,13 +40,13 @@ final class ScreenVolumeRendererCore {
 
   private var device: MTLDevice?
   private var commandQueue: MTLCommandQueue?
-  private var pipelineStateTF: MTLRenderPipelineState?
-  private var pipelineStateTFL: MTLRenderPipelineState?
-  private var pipelineStateTF2D: MTLRenderPipelineState?
-  private var pipelineStateTF2DLit: MTLRenderPipelineState?
+  private var pipelineStateTF: VolumeSamplingPipeline?
+  private var pipelineStateTFL: VolumeSamplingPipeline?
+  private var pipelineStateTF2D: VolumeSamplingPipeline?
+  private var pipelineStateTF2DLit: VolumeSamplingPipeline?
   private let renderTF2D = RenderTransferFunction2DSet()
-  private var pipelineStateIso: MTLRenderPipelineState?
-  private var pipelineStateBrickVis: MTLRenderPipelineState?
+  private var pipelineStateIso: VolumeSamplingPipeline?
+  private var pipelineStateBrickVis: VolumeSamplingPipeline?
   private var pipelineStateMarker: MTLRenderPipelineState?
   private var pipelineStateMarkerComposite: MTLRenderPipelineState?
   private var depthState: MTLDepthStencilState?
@@ -71,11 +71,12 @@ final class ScreenVolumeRendererCore {
     let functions: [BorgVRTransferFunctionSnapshot]
     let functions2D: [TransferFunction2D]
     let revision: UInt64
-    let oversampling, fieldOfView, jitter, alphaEpsilon: Float
+    let oversampling, fieldOfView, jitter, alphaEpsilon, lodBlendWidth: Float
     let parallel, adaptive, subbricks: Bool
   }
   private let rays = ScreenRayContinuation<RayKey>()
   private var pipelineStopsOnMiss = false
+  private var lodSelection: VolumeLODSelection?
   private(set) var screenshotPagingComplete = false
 
   var atlasPagingStatistics: AtlasPagingStatistics? { volumeAtlas?.pagingStatistics }
@@ -85,7 +86,6 @@ final class ScreenVolumeRendererCore {
     screenshotPagingComplete = false
     atlasPurgeRequested = true
   }
-  private var pipelineDrawableWidth: Float = 0
   private(set) var activeOversampling: Float = 1
   private var configuredOversamplingMode = ""
   let timer = GPUFrameTimer()
@@ -94,7 +94,6 @@ final class ScreenVolumeRendererCore {
     ScreenProjection(fieldOfView: Float(appSettings.screenFieldOfView), parallel: appSettings.parallelProjection)
   }
   private let minimumPipelineDrawableWidth: Float = 64
-  private let pipelineWidthChangeThreshold: Float = 32
   private let opaqueGeometryRenderer = ScreenOpaqueGeometryRenderer()
   private var interactionDepthTextures: [MTLTexture?] = Array(repeating: nil, count: 3)
   private var nextInteractionDepthTextureIndex = 0
@@ -263,11 +262,6 @@ final class ScreenVolumeRendererCore {
         Float(size.width / size.height)
       )
     }
-    let width = Float(size.width)
-    if pipelineDrawableWidth > 0,
-       abs(width - pipelineDrawableWidth) > pipelineWidthChangeThreshold {
-      clearPipelineStates()
-    }
     return aspectRatioChanged
   }
 
@@ -378,7 +372,11 @@ final class ScreenVolumeRendererCore {
       renderEncoder.endEncoding()
       return nil
     }
-    renderEncoder.setRenderPipelineState(pipelineState)
+    let lodBlendWidth = uniformBufferFragment.current.uniforms.0.lodBlendWidth
+    renderEncoder.setRenderPipelineState(pipelineState.state(
+      jitter: frame.settings.jitterPhaseMode, adaptive: frame.settings.opacityAdaptiveSampling,
+      lodBlendWidth: lodBlendWidth
+    ))
 
     renderEncoder.setVertexBuffer(cubeBuffer, offset: 0, index: VertexBufferIndex.meshPositions.rawValue)
     uniformBufferVertex.bindVertex(to: renderEncoder, index: VertexBufferIndex.uniforms.rawValue)
@@ -408,6 +406,7 @@ final class ScreenVolumeRendererCore {
                        functions2D: frame.transferFunctions2D, revision: volumeAtlas.rayContentRevision,
                        oversampling: activeOversampling, fieldOfView: frame.settings.screenFieldOfView,
                        jitter: frame.settings.jitterPhaseMode, alphaEpsilon: frame.settings.alphaEpsilon,
+                       lodBlendWidth: lodBlendWidth,
                        parallel: frame.settings.parallelProjection, adaptive: frame.settings.opacityAdaptiveSampling,
                        subbricks: frame.settings.subbrickSkipping)
       rays.bind(to: renderEncoder, width: drawable.texture.width, height: drawable.texture.height,
@@ -468,7 +467,7 @@ final class ScreenVolumeRendererCore {
 
   private func activePipelineState(
     for state: BorgVRVisualizationSnapshot
-  ) -> MTLRenderPipelineState? {
+  ) -> VolumeSamplingPipeline? {
     if state.brickVisualization {
       return pipelineStateBrickVis
     }
@@ -489,6 +488,7 @@ final class ScreenVolumeRendererCore {
   }
 
   private func clearPipelineStates() {
+    lodSelection = nil
     rays.reset()
     pipelineStateTF = nil
     pipelineStateTFL = nil
@@ -498,7 +498,6 @@ final class ScreenVolumeRendererCore {
     pipelineStateBrickVis = nil
     pipelineStateMarker = nil
     pipelineStateMarkerComposite = nil
-    pipelineDrawableWidth = 0
     opaqueGeometryRenderer.resetTargets()
   }
 
@@ -618,15 +617,12 @@ final class ScreenVolumeRendererCore {
     let drawableWidth = effectiveDrawableWidth(for: view)
     guard drawableWidth >= minimumPipelineDrawableWidth else { return false }
 
-    if pipelinesAreBuilt,
-       pipelineStopsOnMiss == appSettings.stopOnMiss,
-       abs(drawableWidth - pipelineDrawableWidth) <= pipelineWidthChangeThreshold {
+    if pipelinesAreBuilt, pipelineStopsOnMiss == appSettings.stopOnMiss {
       return true
     }
 
     do {
-      try buildPipelines(for: view, metadata: dataset.getMetadata(), drawableWidth: drawableWidth)
-      pipelineDrawableWidth = drawableWidth
+      try buildPipelines(for: view, metadata: dataset.getMetadata())
       return true
     } catch {
       clearPipelineStates()
@@ -635,21 +631,29 @@ final class ScreenVolumeRendererCore {
     }
   }
 
-  private func buildPipelines(for view: MTKView, metadata: BORGVRMetaData, drawableWidth: Float) throws {
+  private func buildPipelines(for view: MTKView, metadata: BORGVRMetaData) throws {
     guard let device = view.device, let hashTable, let volumeAtlas else { return }
+    let configuration = VolumeShaderConfiguration(
+      screenSpaceError: Float(appSettings.screenSpaceError),
+      maximumProbingAttempts: appSettings.maxProbingAttempts,
+      requestsLowResolutionLOD: appSettings.requestLowResLOD,
+      stopsOnMissingBrick: appSettings.stopOnMiss,
+      fieldOfViewRadians: BorgVRScreenViewState.defaultVerticalFieldOfView,
+      rayContinuation: true
+    )
     let states = try VolumeRendererPipeline.buildRenderPipelines(
       device: device,
       colorFormat: view.colorPixelFormat,
       depthFormat: view.depthStencilPixelFormat,
-      drawableWidth: drawableWidth,
       metadata: metadata,
       atlasTexture: volumeAtlas.atlasTexture,
       hashTable: hashTable,
-      appSettings: appSettings,
+      configuration: configuration,
       labelPrefix: pipelineLabelPrefix
     )
     rays.reset()
-    pipelineStopsOnMiss = appSettings.stopOnMiss
+    lodSelection = configuration.lodSelection(for: metadata)
+    pipelineStopsOnMiss = configuration.stopsOnMissingBrick
     pipelineStateTF = states.tf
     pipelineStateTFL = states.tfl
     pipelineStateTF2D = states.tf2D
@@ -1034,9 +1038,13 @@ final class ScreenVolumeRendererCore {
           cameraDistance / max(transform.scale.x, 0.0001))
         : .zero,
       projectionLODScale: tan(projectionConfiguration.radians * 0.5) /
-        tan(BorgVRScreenViewState.defaultVerticalFieldOfView * 0.5) * aspect,
-      foveationSamplingStrength: 0
+        tan(BorgVRScreenViewState.defaultVerticalFieldOfView * 0.5) * aspect / max(effectiveDrawableWidth(for: view), 1),
+      foveationSamplingStrength: 0,
+      projectedVoxelPixels: 0,
+      lodBlendWidth: 0
     )
+    let width = lodSelection?.width(enabled: settings.lodBlending, views: fragmentUniforms, stereo: false) ?? 0
+    fragmentUniforms.uniforms.0.lodBlendWidth = width
     fragmentUniforms.uniforms.1 = fragmentUniforms.uniforms.0
     currentTextureToClip = fragmentUniforms.uniforms.0.textureToClip
 

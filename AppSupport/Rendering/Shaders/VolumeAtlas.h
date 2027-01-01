@@ -225,7 +225,9 @@ float3 getSampleDelta() {
 float3 transformToPoolSpace(float3 direction, float sampleRateModifier) {
   // normalize the direction
   direction *= VOLUME_SIZE;
-  direction = normalize(direction);
+  // Keep ceil(segmentLength / stepSize) stable when specializing away the
+  // jitter hash, which also normalizes the ray in voxel space.
+  direction = precise::normalize(direction);
   // scale to volume pool's norm coordinates
   direction /= POOL_SIZE;
   // do (roughly) two samples per voxel and apply user defined sample density

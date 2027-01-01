@@ -10350,6 +10350,34 @@
         }
       }
     },
+    "LOD blending" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LOD-Überblendung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LOD blending"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transición suave entre niveles de detalle"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fondu entre niveaux de détail"
+          }
+        }
+      }
+    },
     "Low-res LOD mit anfordern" : {
       "extractionState" : "stale",
       "localizations" : {

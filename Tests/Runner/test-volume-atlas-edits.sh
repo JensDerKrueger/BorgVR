@@ -41,6 +41,7 @@ swiftc \
   "$ROOT/BORGVR-Render/Performance Tracking/AtlasPagingHistory.swift" \
   "$ROOT/BORGVR-Render/Helpers/RingBuffer.swift" \
   "$ROOT/AppSupport/Rendering/GPUHashtable.swift" \
+  "$ROOT/BORGVR-Render/VolumeLODSelection.swift" \
   "$ROOT/BORGVR-Render/VolumeShaderConfiguration.swift" \
   "$ROOT/Tests/Rendering/VolumeAtlasEditTests.swift" \
   "$ROOT/Tests/Rendering/ColorVolumeRenderingTests.swift" \

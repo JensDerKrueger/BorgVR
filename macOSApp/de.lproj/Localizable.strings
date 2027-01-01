@@ -630,6 +630,7 @@
 "Automatically load/save transfer functions" = "Transferfunktionen automatisch laden/speichern";
 "Oversampling mode" = "Oversampling-Modus";
 "Oversampling factor" = "Oversampling-Faktor";
+"LOD blending" = "LOD-Überblendung";
 "Randomized sample phase" = "Zufällige Sampling-Phase";
 "Alpha epsilon" = "Alpha-Epsilon";
 "Subbrick skipping" = "Subblock-Skipping";

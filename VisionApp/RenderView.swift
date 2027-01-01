@@ -232,6 +232,16 @@ struct RenderView: View {
         .padding(.horizontal)
 
       }
+      HStack(spacing: 20) {
+        Toggle("Jitter", isOn: session.settingsBinding($storedAppModel.sampleJitter))
+          .toggleStyle(.switch)
+          .fixedSize()
+        @Bindable var runtime = runtimeAppModel
+        Toggle("LOD-Überblendung", isOn: session.settingsBinding($runtime.lodBlending))
+          .toggleStyle(.switch)
+      }
+      .padding(.horizontal)
+
       HandInteractionControlsView()
 
       Spacer()

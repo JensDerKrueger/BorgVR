@@ -181,6 +181,7 @@ struct BorgVRSpatialViewsSnapshot: Sendable {
 struct BorgVRRenderSettingsSnapshot: Sendable {
   let sampleJitter: Bool
   var blueNoiseJitter: Bool = true
+  var lodBlending = true
   var jitterPhaseMode: Float { sampleJitter ? (blueNoiseJitter ? 2 : 1) : 0 }
   let alphaEpsilon: Float
   let subbrickSkipping: Bool
@@ -1592,6 +1593,7 @@ extension BorgVRSession where VisualizationState == RenderingParameters,
           settings: BorgVRRenderSettingsSnapshot(
             sampleJitter: appSettings.sampleJitter,
             blueNoiseJitter: appSettings.blueNoiseJitter,
+            lodBlending: appSettings.lodBlending,
             alphaEpsilon: Float(appSettings.alphaEpsilon),
             subbrickSkipping: appSettings.subbrickSkipping,
             opacityAdaptiveSampling: appSettings.opacityAdaptiveSampling,

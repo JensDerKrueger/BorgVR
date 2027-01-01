@@ -143,6 +143,10 @@ typedef struct {
   float projectionLODScale;
   // Local rate-map sampling strength: 0 disables it, 1 preserves the original adjustment.
   float foveationSamplingStrength;
+  // visionOS: logical pixels per level-zero voxel before applying the rate map.
+  float projectedVoxelPixels;
+  // Width in LOD levels, centered on each integer boundary. Zero selects hard transitions.
+  float lodBlendWidth;
 } FragmentUniforms;
 
 /**

@@ -97,18 +97,18 @@ final actor VisionVolumeRenderer {
   /// A dynamic buffer for fragment uniforms.
   var uniformBufferFragment: AlignedBuffer<FragmentUniformsArray>
   private struct FramePipeline {
-    let state: MTLRenderPipelineState
-    var volumeOnly: MTLRenderPipelineState? = nil
+    let state: VolumeSamplingPipeline
+    var volumeOnly: VolumeSamplingPipeline? = nil
   }
   private let pipelineStateTF: FramePipeline
   private let pipelineStateTFL: FramePipeline
-  var pipelineStateTF2D: MTLRenderPipelineState
-  var pipelineStateTF2DLit: MTLRenderPipelineState
+  var pipelineStateTF2D: VolumeSamplingPipeline
+  var pipelineStateTF2DLit: VolumeSamplingPipeline
   private let renderTF2D = RenderTransferFunction2DSet()
   /// Render pipeline state for isosurface rendering.
-  var pipelineStateIso: MTLRenderPipelineState
+  var pipelineStateIso: VolumeSamplingPipeline
   /// Render pipeline state for visualizing bricks.
-  var pipelineStateBrickVis: MTLRenderPipelineState
+  var pipelineStateBrickVis: VolumeSamplingPipeline
   private let pipelineStateBoundingBoxDepth: MTLRenderPipelineState
   private let pipelinePeripheralFilter: VisionPeripheralFilter?
   private let opaqueGeometryRenderer: VisionOpaqueGeometryRenderer
@@ -221,6 +221,7 @@ final actor VisionVolumeRenderer {
 
   /// Performance callbacks enqueue requests here; only the renderer actor changes the factor.
   private let performanceAdjustmentMailbox: VisionRendererPerformanceMailbox
+  private let lodSelection: VolumeLODSelection
   var activeOversampling: Float
   private var sessionQuality: LayerRenderer.RenderQuality?
   private var requestedQuality: Float?
@@ -282,6 +283,15 @@ final actor VisionVolumeRenderer {
 
     let renderTransferFunctions = RenderTransferFunctionSet(device: layerRenderer.device)
     let metadata = dataset.getMetadata()
+    let shaderConfiguration = VolumeShaderConfiguration(
+      screenSpaceError: StoredAppModel.float("screenSpaceError"),
+      maximumProbingAttempts: StoredAppModel.int("maxProbingAttempts"),
+      requestsLowResolutionLOD: StoredAppModel.bool("requestLowResLOD"),
+      stopsOnMissingBrick: StoredAppModel.bool("stopOnMiss"),
+      fieldOfViewRadians: 1.663,
+      drawableWidth: 1888
+    )
+    self.lodSelection = shaderConfiguration.lodSelection(for: metadata)
     if metadata.channelInterpretation == .independentChannels {
       try renderTransferFunctions.synchronize(
         with: initialFrameSnapshot.visibilityFunctions,
@@ -418,7 +428,8 @@ final actor VisionVolumeRenderer {
         device: device,
         layerRenderer: layerRenderer,
         rasterSampleCount: rasterSampleCount,
-        borgVRMetaData: borgData.getMetadata(),
+        borgVRMetaData: metadata,
+        configuration: shaderConfiguration,
         atlasTexture: volumeAtlas.atlasTexture,
         hasTable: hashTable
       )
@@ -524,11 +535,12 @@ extension VisionVolumeRenderer {
                                              layerRenderer: LayerRenderer,
                                              rasterSampleCount: Int,
                                              borgVRMetaData: BORGVRMetaData,
+                                             configuration: VolumeShaderConfiguration,
                                              atlasTexture: MTLTexture,
                                              hasTable: GPUHashtable) throws ->
   (FramePipeline, FramePipeline,
-   MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
-   MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
+   VolumeSamplingPipeline, VolumeSamplingPipeline, VolumeSamplingPipeline,
+   VolumeSamplingPipeline, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
    MTLRenderPipelineState,
    MTLRenderPipelineState, MTLRenderPipelineState, MTLRenderPipelineState,
@@ -540,14 +552,7 @@ extension VisionVolumeRenderer {
       metadata: borgVRMetaData,
       atlasTexture: atlasTexture,
       hashTableSize: hasTable.size,
-      configuration: VolumeShaderConfiguration(
-        screenSpaceError: StoredAppModel.float("screenSpaceError"),
-        maximumProbingAttempts: StoredAppModel.int("maxProbingAttempts"),
-        requestsLowResolutionLOD: StoredAppModel.bool("requestLowResLOD"),
-        stopsOnMissingBrick: StoredAppModel.bool("stopOnMiss"),
-        fieldOfViewRadians: 1.663,
-        drawableWidth: 1888
-      )
+      configuration: configuration
     )
     var preprocessorMacros = compileOptions.preprocessorMacros ?? [:]
     preprocessorMacros["VOLUME_SHADER_USES_RATE_MAP"] = NSNumber(
@@ -588,26 +593,22 @@ extension VisionVolumeRenderer {
     }
 
     func make1DState(_ descriptor: MTLRenderPipelineDescriptor, _ name: String) throws -> FramePipeline {
-      func pipeline(_ library: MTLLibrary) throws -> MTLRenderPipelineState {
-        let copy = descriptor.copy() as! MTLRenderPipelineDescriptor
-        copy.fragmentFunction = library.makeFunction(name: name)
-        return try device.makeRenderPipelineState(descriptor: copy)
+      func pipeline(_ library: MTLLibrary) throws -> VolumeSamplingPipeline {
+        try VolumeSamplingPipeline(library: library, descriptor: descriptor, fragment: name)
       }
       return try FramePipeline(state: pipeline(library),
                                volumeOnly: volumeOnly.map(pipeline))
     }
 
-    func make2DState(_ name: String) throws -> MTLRenderPipelineState {
+    func make2DState(_ name: String) throws -> VolumeSamplingPipeline {
       let descriptor = pipelineDescriptorTFL.copy() as! MTLRenderPipelineDescriptor
       descriptor.label = name
-      descriptor.fragmentFunction = library.makeFunction(name: name)
-      return try device.makeRenderPipelineState(descriptor: descriptor)
+      return try VolumeSamplingPipeline(library: library, descriptor: descriptor, fragment: name)
     }
 
     let pipelineDescriptorIso = MTLRenderPipelineDescriptor()
     pipelineDescriptorIso.label = "Render Pipeline for Lit Isosurfaces"
     pipelineDescriptorIso.vertexFunction = vertexFunction
-    pipelineDescriptorIso.fragmentFunction = library.makeFunction(name: "fragmentShaderIso")
     pipelineDescriptorIso.rasterSampleCount = rasterSampleCount
     pipelineDescriptorIso.colorAttachments[0].pixelFormat = layerRenderer.configuration.colorFormat
     pipelineDescriptorIso.colorAttachments[1].pixelFormat = .r32Float
@@ -617,7 +618,6 @@ extension VisionVolumeRenderer {
     let pipelineDescriptorBrickVis = MTLRenderPipelineDescriptor()
     pipelineDescriptorBrickVis.label = "Render Pipeline visualizing the brick structure"
     pipelineDescriptorBrickVis.vertexFunction = vertexFunction
-    pipelineDescriptorBrickVis.fragmentFunction = library.makeFunction(name: "fragmentShaderBrickVis")
     pipelineDescriptorBrickVis.rasterSampleCount = rasterSampleCount
     pipelineDescriptorBrickVis.colorAttachments[0].pixelFormat = layerRenderer.configuration.colorFormat
     pipelineDescriptorBrickVis.colorAttachments[1].pixelFormat = .r32Float
@@ -792,8 +792,10 @@ extension VisionVolumeRenderer {
       try make1DState(pipelineDescriptorTFL, "fragmentShaderTFLighting"),
       try make2DState("volumeFragmentShaderTF2D"),
       try make2DState("volumeFragmentShaderTF2DLighting"),
-      try device.makeRenderPipelineState(descriptor: pipelineDescriptorIso),
-      try device.makeRenderPipelineState(descriptor: pipelineDescriptorBrickVis),
+      try VolumeSamplingPipeline(library: library, descriptor: pipelineDescriptorIso,
+                                 fragment: "fragmentShaderIso", sampling: .jitter),
+      try VolumeSamplingPipeline(library: library, descriptor: pipelineDescriptorBrickVis,
+                                 fragment: "fragmentShaderBrickVis", sampling: .fixed),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorVolumeMarker),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorSceneMesh),
       try device.makeRenderPipelineState(descriptor: pipelineDescriptorMeasurementLine),
@@ -855,11 +857,6 @@ extension VisionVolumeRenderer {
     }
 
     for _ in 0..<pending.recoverySteps {
-      guard activeOversampling < initialOversampling else {
-        activeOversampling = initialOversampling
-        performanceAdjustmentMailbox.markRecoveryFinished()
-        break
-      }
       activeOversampling = min(initialOversampling, activeOversampling + 0.1)
       if activeOversampling >= initialOversampling {
         performanceAdjustmentMailbox.markRecoveryFinished()
@@ -968,7 +965,7 @@ extension VisionVolumeRenderer {
     let visualization: BorgVRVisualizationSnapshot
     let revisions2D: [UInt64]
     let revision: UInt64
-    let rotation, sampling, jitter, epsilon, foveation: Float
+    let rotation, sampling, jitter, epsilon, foveation, lodBlendWidth: Float
     let adaptive, subbricks: Bool
   }
 
@@ -985,6 +982,7 @@ extension VisionVolumeRenderer {
       revisions2D: frameState.renderMode.is2D ? frameSnapshot.transferFunctions2D.map(\.revision) : [],
       revision: volumeAtlas.rayContentRevision, rotation: autoRotationAngle, sampling: activeOversampling,
       jitter: settings.jitterPhaseMode, epsilon: settings.alphaEpsilon, foveation: settings.foveationSamplingStrength,
+      lodBlendWidth: uniformBufferFragment.current.uniforms.0.lodBlendWidth,
       adaptive: settings.opacityAdaptiveSampling, subbricks: settings.subbrickSkipping
     )
     let bounds = uniformBufferFragment.current.uniforms.0.cubeBounds
@@ -1099,6 +1097,24 @@ extension VisionVolumeRenderer {
     self.lastHeadPosition = headPos
 
 
+    // Project the three voxel axes at the clipped volume center. The RMS of
+    // the two screen derivatives is rotation invariant for isotropic voxels.
+    func projectedVoxelPixels(_ matrix: simd_float4x4, center: SIMD3<Float>,
+                              viewport: MTLViewport, metadata: BORGVRMetaData) -> Float {
+      let clip = matrix * SIMD4<Float>(center, 1)
+      guard clip.w > 0 else { return 0 }
+      let ndc = SIMD2(clip.x, clip.y) / clip.w
+      let scale = SIMD2(Float(viewport.width), Float(viewport.height)) * (0.5 / clip.w)
+      func squaredLength(_ axis: SIMD4<Float>, _ size: Int) -> Float {
+        let delta = SIMD2(axis.x, axis.y) - ndc * axis.w
+        return simd_length_squared(delta * scale / Float(size))
+      }
+      let x = squaredLength(matrix.columns.0, metadata.width)
+      let y = squaredLength(matrix.columns.1, metadata.height)
+      let z = squaredLength(matrix.columns.2, metadata.depth)
+      return sqrt((x + y + z) * 0.5)
+    }
+
     func uniforms(forViewIndex viewIndex: Int) -> (VertexUniforms, FragmentUniforms) {
       let view = drawable.views[viewIndex]
       let viewMatrix = (originFromDevice * view.transform).inverse
@@ -1123,6 +1139,12 @@ extension VisionVolumeRenderer {
       self.lastUnscaledModelMatrix = unscaledModelMatrix
       self.lastClipMatrix = clipMatrix
 
+      let textureToClip = projection * viewMatrix * modelMatrix * Transform(
+        translation: SIMD3<Float>(repeating: -0.5)
+      ).matrix
+      let voxelPixels = projectedVoxelPixels(textureToClip, center: (clipMin + clipMax) * 0.5,
+                                             viewport: view.textureMap.viewport, metadata: metadata)
+
       return (
         VertexUniforms(modelViewProjectionMatrix: projection * viewMatrix * modelMatrix * clipMatrix,
                        clipMatrix: clipMatrix),
@@ -1143,21 +1165,28 @@ extension VisionVolumeRenderer {
           specularLightColor: SIMD4<Float>(frameState.lighting.specular, 0),
           modelView: viewMatrix * modelMatrix,
           modelViewIT: simd_transpose(simd_inverse(viewMatrix * modelMatrix)),
-          textureToClip: projection * viewMatrix * modelMatrix * Transform(
-            translation: SIMD3<Float>(repeating: -0.5)
-          ).matrix,
+          textureToClip: textureToClip,
           brickVisualizationMask: frameState.brickVisualizationMask,
           parallelRayDirection: .zero,
           projectionLODScale: 0,
-          foveationSamplingStrength: frameSnapshot.settings.foveationSamplingStrength
+          foveationSamplingStrength: frameSnapshot.settings.foveationSamplingStrength,
+          projectedVoxelPixels: voxelPixels,
+          lodBlendWidth: 0
         )
       )
     }
 
-    (uniformBufferVertex.current.uniforms.0, uniformBufferFragment.current.uniforms.0) = uniforms(forViewIndex: 0)
+    var fragments = FragmentUniformsArray()
+    (uniformBufferVertex.current.uniforms.0, fragments.uniforms.0) = uniforms(forViewIndex: 0)
     if drawable.views.count > 1 {
-      (uniformBufferVertex.current.uniforms.1, uniformBufferFragment.current.uniforms.1) = uniforms(forViewIndex: 1)
+      (uniformBufferVertex.current.uniforms.1, fragments.uniforms.1) = uniforms(forViewIndex: 1)
     }
+    let width = lodSelection.width(enabled: frameSnapshot.settings.lodBlending, views: fragments,
+                                   stereo: drawable.views.count > 1)
+    // The generic pipeline must agree with the specialized one while it compiles.
+    fragments.uniforms.0.lodBlendWidth = width
+    fragments.uniforms.1.lodBlendWidth = width
+    uniformBufferFragment.current = fragments
     currentTextureToClipMatrices = drawable.views.indices.map { index in
       index == 0
         ? uniformBufferFragment.current.uniforms.0.textureToClip
@@ -1253,6 +1282,7 @@ extension VisionVolumeRenderer {
     let dropThreshold = Double(dropFPS)
     let samplingRate = Double(activeOversampling)
     let baseSamplingRate = Double(initialOversampling)
+    let renderedBlendWidth = uniformBufferFragment.current.uniforms.0.lodBlendWidth
     let atlasStatistics = volumeAtlas.pagingStatistics
     let timestamp = CACurrentMediaTime()
     DispatchQueue.main.async {
@@ -1275,7 +1305,7 @@ extension VisionVolumeRenderer {
 
         if elapsed >= 2.0 {
           runtimeAppModel.logger
-            .info("Last FPS: \(last), Avg FPS: \(avg), Smoothed FPS: \(smoothed)")
+            .info("Last FPS: \(last), Avg FPS: \(avg), Smoothed FPS: \(smoothed), LOD blend: \(renderedBlendWidth)")
           State.lastTime = currentTime
         }
       }
@@ -2066,7 +2096,11 @@ extension VisionVolumeRenderer {
     renderEncoder.setCullMode(.front)
     renderEncoder.setFrontFacing(.counterClockwise)
 
-    renderEncoder.setRenderPipelineState(opaqueGeometryTargets == nil ? (pipeline.volumeOnly ?? pipeline.state) : pipeline.state)
+    let volumePipeline = opaqueGeometryTargets == nil ? (pipeline.volumeOnly ?? pipeline.state) : pipeline.state
+    renderEncoder.setRenderPipelineState(volumePipeline.state(
+      jitter: frameSnapshot.settings.jitterPhaseMode, adaptive: frameSnapshot.settings.opacityAdaptiveSampling,
+      lodBlendWidth: uniformBufferFragment.current.uniforms.0.lodBlendWidth
+    ))
     renderEncoder.setDepthStencilState(depthState)
 
     uniformBufferVertex.bindVertex(to: renderEncoder, index: VertexBufferIndex.uniforms.rawValue)
@@ -2344,6 +2378,8 @@ extension VisionVolumeRenderer {
           self.immersiveInteraction.updateVolumeInteractionDepthSnapshot(nil)
         } else {
           self.timer.reset()
+          // A reset starts in .normal, so no recovery callback is pending.
+          self.activeOversampling = self.initialOversampling
         }
         Task { @MainActor in
           switch state {

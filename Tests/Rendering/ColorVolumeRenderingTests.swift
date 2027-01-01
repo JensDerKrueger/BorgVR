@@ -69,6 +69,7 @@ func runColorVolumeRenderingTests(device: MTLDevice, queue: MTLCommandQueue) thr
     let options = MTLCompileOptions()
     options.preprocessorMacros = ["OVERRIDE_DUMMY": "1", "LEVEL_COUNT": "1", "BRICK_SIZE": "32",
       "BRICK_INNER_SIZE": "28", "VOLUME_COLOR_MODE": "\(interpretation.rawValue)",
+      "VOLUME_SAMPLING_CONSTANTS": "1",
       "VOLUME_COMPONENT_COUNT": interpretation == .rgb ? "3" : "4", "VOLUME_BYTES_PER_COMPONENT": "1",
       "OVERLAP_STEP": "float3(0.0625)", "POOL_SIZE": "float3(32)", "POOL_CAPACITY": "uint3(1)",
       "VOLUME_SIZE": "float3(28)", "VOLUME_SCALE": "float3(1)", "LEVEL_ZERO_WORLD_SPACE_ERROR": "1",
@@ -78,10 +79,10 @@ func runColorVolumeRenderingTests(device: MTLDevice, queue: MTLCommandQueue) thr
     let library = try device.makeLibrary(source: code, options: options)
     let descriptor = MTLRenderPipelineDescriptor()
     descriptor.vertexFunction = library.makeFunction(name: "testColorVertex")
-    descriptor.fragmentFunction = library.makeFunction(name: "volumeFragmentShaderColor")
     descriptor.colorAttachments[0].pixelFormat = .rgba32Float
     descriptor.colorAttachments[1].pixelFormat = .r32Float
-    let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+    let pipeline = try VolumeSamplingPipeline(library: library, descriptor: descriptor,
+                                              fragment: "volumeFragmentShaderColor")
     for alpha: UInt8 in [0, 16, 255] {
       let fixture = try ColorVolumeFixture(interpretation, alpha: alpha)
       let updater = AsyncEmptinessUpdater(borgData: fixture, transferFunctions: [], isoValue: 1, logger: nil)
@@ -134,7 +135,7 @@ func runColorVolumeRenderingTests(device: MTLDevice, queue: MTLCommandQueue) thr
         u.uniforms.0.opacityAdaptiveSampling = adaptive ? 1 : 0
         u.uniforms.0.textureToClip = matrix_identity_float4x4
         let encoder = command.makeRenderCommandEncoder(descriptor: pass)!
-        encoder.setRenderPipelineState(pipeline)
+        encoder.setRenderPipelineState(pipeline.state(jitter: u.uniforms.0.sampleJitter, adaptive: adaptive))
         encoder.setFragmentBytes(&u, length: MemoryLayout<FragmentUniformsArray>.stride, index: 0)
         atlas.bind(to: encoder, atlasIndex: 0, metaIndex: 2, levelIndex: 1)
         encoder.setFragmentTexture(geometry ? markerDepth : nil, index: TextureIndex.markerDepth.rawValue)

@@ -30,6 +30,7 @@ swiftc \
   "$ROOT/BORGVR-Render/Hands/SharedHandMeshRenderer.swift" \
   "$ROOT/VisionApp/Rendering/VisionHandMeshRenderer.swift" \
   "$ROOT/VisionApp/Rendering/VisionRayReuseMeasurement.swift" \
+  "$ROOT/BORGVR-Render/VolumeLODSelection.swift" \
   "$ROOT/VisionApp/Rendering/VisionPeripheralFilter.swift" \
   "$ROOT/Tests/Rendering/VisionHandMeshTests.swift" \
   "$ROOT/Tests/Rendering/VisionReprojectionDepthTests.swift" \

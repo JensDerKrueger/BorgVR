@@ -456,6 +456,7 @@ struct SettingsView: View {
       if appSettings.sampleJitter {
         Toggle("Blue Noise", isOn: session.settingsBinding($appSettings.blueNoiseJitter))
       }
+      Toggle("LOD blending", isOn: session.settingsBinding($appSettings.lodBlending))
       Picker("JIT atlas compression (RGB/RGBA)", selection: session.settingsBinding($appSettings.atlasCompression)) {
         Text("No compression").tag(0)
         Text(verbatim: "ASTC 4x4").tag(4)

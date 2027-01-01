@@ -68,13 +68,22 @@ using namespace metal;
 #if VOLUME_SUBBRICK_SKIPPING
 #define VOLUME_SHADER_SUBBRICK_PARAMETER , device const uint *subbrickMasks [[buffer(FragmentBufferIndexSubbrickMasks)]], constant uint &subbrickEnabled [[buffer(FragmentBufferIndexSubbrickEnabled)]]
 #define VOLUME_SHADER_SUBBRICK_ARGUMENT , subbrickMasks, subbrickEnabled
+// A single page's mask cannot rule out newly visible interpolated values.
+#define VOLUME_LOD_SUBBRICKS , subbrickMasks, segment.dual ? 0u : subbrickEnabled
 #else
 #define VOLUME_SHADER_SUBBRICK_PARAMETER
 #define VOLUME_SHADER_SUBBRICK_ARGUMENT
+#define VOLUME_LOD_SUBBRICKS
 #endif
 
 #ifndef VOLUME_OPACITY_ADAPTIVE_SAMPLING
 #define VOLUME_OPACITY_ADAPTIVE_SAMPLING 0
+#endif
+#ifndef VOLUME_SAMPLING_CONSTANTS
+#define VOLUME_SAMPLING_CONSTANTS 0
+#endif
+#ifndef VOLUME_VISION_SAMPLING
+#define VOLUME_VISION_SAMPLING 0
 #endif
 
 #ifndef VOLUME_VERTEX_SHADER_NAME
@@ -174,24 +183,6 @@ inline float rasterPixelSpan(float2 physicalPosition, uint layerIndex,
 }
 #endif
 
-inline float effectiveOversampling(float baseOversampling,
-                                   float foveationSamplingStrength,
-                                   float4 fragmentPosition,
-                                   uint layerIndex
-#if VOLUME_SHADER_USES_RATE_MAP
-                                   , constant rasterization_rate_map_data& rateMapData
-#endif
-                                   ) {
-#if VOLUME_SHADER_USES_RATE_MAP
-  if (foveationSamplingStrength <= 0.0) return baseOversampling;
-  float screenPixelsPerPhysicalPixel = rasterPixelSpan(fragmentPosition.xy, layerIndex, rateMapData);
-  float rateScale = sqrt(1.0 / max(screenPixelsPerPhysicalPixel, 1.0));
-  return foveatedOversampling(baseOversampling, rateScale, foveationSamplingStrength);
-#else
-  return baseOversampling;
-#endif
-}
-
 inline float hash13(float3 seed) {
   float3 p = fract(seed * 0.1031);
   p += dot(p, p.yzx + 33.33);
@@ -204,12 +195,67 @@ inline float raySamplePhase(float3 entryPoint, float3 direction, uint layerIndex
   return hash13(voxelEntry + voxelDirection * 97.0 + float3(float(layerIndex) * 31.0));
 }
 
+#if VOLUME_SAMPLING_CONSTANTS
+constant float volumeJitterMode [[function_constant(0)]];
+constant bool volumeAdaptiveSampling [[function_constant(1)]];
+constant float volumeLODBlendWidth [[function_constant(2)]];
+#endif
+
+inline float jitterMode(FragmentUniforms uniforms) {
+#if VOLUME_SAMPLING_CONSTANTS
+  if (is_function_constant_defined(volumeJitterMode)) return volumeJitterMode;
+#endif
+  return uniforms.sampleJitter;
+}
+
+inline bool adaptiveSamplingEnabled(FragmentUniforms uniforms) {
+#if VOLUME_SAMPLING_CONSTANTS
+  if (is_function_constant_defined(volumeAdaptiveSampling)) return volumeAdaptiveSampling;
+#endif
+  return uniforms.opacityAdaptiveSampling != 0;
+}
+
 inline float jitterPhase(FragmentUniforms uniforms, float4 position,
                          texture2d<float, access::read> noise) {
-  if (uniforms.sampleJitter < 1.5 || noise.get_width() != 128) return 0.5;
+  if (jitterMode(uniforms) < 1.5 || noise.get_width() != 128) return 0.5;
   // Same rank centers and shift relative to measurement coverage as in raycast.comp.
   uint2 pixel = (uint2(position.xy) + uint2(47, 83)) & 127u;
   return (round(noise.read(pixel).r * 255.0) + 0.5) / 256.0;
+}
+
+struct RaySampling {
+  float oversampling;
+  float phase;
+};
+
+inline RaySampling samplingForPixel(FragmentUniforms uniforms, float phase, float screenPixelSpan) {
+  float rate = uniforms.oversampling;
+  if (screenPixelSpan > 1.0) {
+    rate = foveatedOversampling(rate, sqrt(1.0 / screenPixelSpan), uniforms.foveationSamplingStrength);
+  }
+#if VOLUME_VISION_SAMPLING
+  float pixels = uniforms.projectedVoxelPixels / max(screenPixelSpan, 1.0);
+  if (pixels > 0) {
+    float small = 1.0 - smoothstep(0.5, 2.0, pixels);
+    rate = max(rate, min(uniforms.oversampling, 0.5) * small);
+  }
+#endif
+  return {rate, phase};
+}
+
+inline RaySampling raySampling(FragmentUniforms uniforms, float4 position, uint layerIndex,
+                               texture2d<float, access::read> noise
+#if VOLUME_SHADER_USES_RATE_MAP
+                               , constant rasterization_rate_map_data& rateMapData
+#endif
+                               ) {
+  float span = 1.0;
+#if VOLUME_SHADER_USES_RATE_MAP
+  if (uniforms.foveationSamplingStrength > 0.0) {
+    span = rasterPixelSpan(position.xy, layerIndex, rateMapData);
+  }
+#endif
+  return samplingForPixel(uniforms, jitterPhase(uniforms, position, noise), span);
 }
 
 inline float samplingPhase(FragmentUniforms uniforms,
@@ -217,7 +263,7 @@ inline float samplingPhase(FragmentUniforms uniforms,
                            float3 direction,
                            uint layerIndex,
                            float defaultPhase) {
-  return uniforms.sampleJitter == 1.0 ? raySamplePhase(entryPoint, direction, layerIndex) : defaultPhase;
+  return jitterMode(uniforms) == 1.0 ? raySamplePhase(entryPoint, direction, layerIndex) : defaultPhase;
 }
 
 inline bool usesParallelProjection(FragmentUniforms uniforms) {
@@ -249,6 +295,181 @@ inline float distanceFromCameraInNormalizedVolumeSpace(FragmentUniforms uniforms
   float3 volumePoint = (texturePoint - 0.5) * VOLUME_SCALE;
   return length(cameraPoint - volumePoint) * lodScale;
 }
+
+// A segment ends at the first brick face in either grid or at a blend-band edge.
+// Keep the original single-grid traversal for width zero and on screen renderers.
+struct LODSegment {
+  uint level;
+  float exitT;
+  bool dual = false;
+  bool fadeFine = false;
+  bool fadeCoarse = false;
+  PoolBrickInformation coarse;
+  float2 depths;
+  float halfWidth;
+  float boundary;
+
+  float weight(float u) const {
+    float offset = log2(mix(depths.x, depths.y, u)) - boundary;
+    return smoothstep(-halfWidth, halfWidth, offset);
+  }
+
+  float stepScale() const {
+    return dual ? 1.0f + weight(0.5f) : 1.0f;
+  }
+
+  // Empty pages have no voxel data. Fade their counterpart after classification
+  // rather than inventing a scalar value for a transparent brick.
+  float coverage(float u) const {
+    if (fadeFine) return 1.0f - weight(u);
+    if (fadeCoarse) return weight(u);
+    return 1.0f;
+  }
+
+  float3 coarseCoords(float u) const {
+    return mix(coarse.poolEntryCoords, coarse.poolExitCoords, u);
+  }
+};
+
+inline void trimLODBrick(thread BrickInformation &brick, float delta, float3 start, float3 direction) {
+  if (delta >= brick.rayExitDelta) return;
+  if (!brick.empty) {
+    thread PoolBrickInformation &pool = brick.poolBrickInfo;
+    pool.poolExitCoords = mix(pool.poolEntryCoords, pool.poolExitCoords, delta / brick.rayExitDelta);
+  }
+  brick.rayExitDelta = delta;
+  brick.normExitCoords = start + delta * direction;
+}
+
+inline BrickInformation volumeBrick(thread BrickDDA &traversal, thread LODSegment &segment,
+                                    float t, float entryDepth, float exitDepth, float3 position,
+                                    float3 direction, float3 inverseDirection, FragmentUniforms uniforms,
+                                    device const uint *meta, device const LevelData *levels,
+                                    device atomic_uint *hashBuffer) {
+  float depth = mix(entryDepth, exitDepth, t);
+#if LEVEL_COUNT > 1
+  float width = uniforms.lodBlendWidth;
+#if VOLUME_SAMPLING_CONSTANTS
+  if (is_function_constant_defined(volumeLODBlendWidth)) width = volumeLODBlendWidth;
+#endif
+  if (width > 0 && LOD_FACTOR > 0) {
+    float radius = width * 0.5f;
+    float scale = float(LOD_FACTOR) / float(LEVEL_ZERO_WORLD_SPACE_ERROR);
+    float start = entryDepth * scale;
+    float slope = max(0.0f, (exitDepth - entryDepth) * scale);
+    // Perspective rays run away from the eye. Use absolute ray parameters so
+    // rounding a split position back onto its plane cannot stall the DDA.
+    uint fine = uint(clamp(log2(max(1.0f, start + t * slope)) - radius,
+                           0.0f, float(LEVEL_COUNT - 1)));
+    float limit = 1.0f;
+    bool transition = false;
+    while (fine + 1 < LEVEL_COUNT) {
+      float center = float(fine + 1);
+      float lo = exp2(center - radius);
+      float hi = exp2(center + radius);
+      if (slope == 0) {
+        transition = start >= lo;
+        break;
+      }
+      float endT = (hi - start) / slope;
+      if (endT <= t) {
+        ++fine;
+        continue;
+      }
+      float beginT = (lo - start) / slope;
+      transition = t >= beginT;
+      limit = min(1.0f, transition ? endT : beginT);
+      break;
+    }
+
+    BrickDDA other = traversal;
+    BrickInformation primary = getBrick(traversal, position, fine, direction, inverseDirection,
+                                        uniforms.cubeBounds, meta, levels, hashBuffer, false);
+    float delta = primary.rayExitDelta;
+    BrickInformation secondary;
+    if (transition) {
+      secondary = getBrick(other, position, fine + 1, direction, inverseDirection,
+                           uniforms.cubeBounds, meta, levels, hashBuffer, false);
+      if (secondary.rayExitDelta < delta) {
+        delta = secondary.rayExitDelta;
+        traversal = other;
+      }
+    }
+    segment.exitT = t + delta;
+    if (limit < segment.exitT) {
+      segment.exitT = limit;
+      delta = limit - t;
+      traversal = BrickDDA{};
+    }
+    trimLODBrick(primary, delta, position, direction);
+    if (transition) {
+      trimLODBrick(secondary, delta, position, direction);
+      bool missing = primary.substitute || secondary.substitute;
+      if (!missing) {
+        segment.depths = start + float2(t, segment.exitT) * slope;
+        segment.halfWidth = radius;
+        segment.boundary = float(fine + 1);
+        segment.dual = !primary.empty && !secondary.empty;
+        segment.fadeFine = !primary.empty && secondary.empty;
+        segment.fadeCoarse = primary.empty && !secondary.empty;
+        if (segment.dual) segment.coarse = secondary.poolBrickInfo;
+      }
+      // Never interpolate with an unrelated fallback level. Request both pages,
+      // but prefer either exact resident page while streaming.
+      if (primary.substitute || (primary.empty && !secondary.substitute)) primary = secondary;
+      primary.substitute = missing;
+    }
+    segment.level = primary.LOD;
+    return primary;
+  }
+#endif
+  segment.level = computeLOD(depth);
+  BrickInformation brick = getBrick(traversal, position, segment.level, direction, inverseDirection,
+                                     uniforms.cubeBounds, meta, levels, hashBuffer, false);
+  segment.exitT = t + brick.rayExitDelta;
+  return brick;
+}
+
+struct LODSample {
+  float3 coords;
+  float3 other;
+  float weight;
+
+  LODSample(PoolBrickInformation pool, thread const LODSegment &segment, float u) {
+    coords = mix(pool.poolEntryCoords, pool.poolExitCoords, u);
+    weight = 0;
+    if (segment.dual) {
+      other = segment.coarseCoords(u);
+      weight = segment.weight(u);
+    }
+  }
+
+  float4 values(texture3d<float> volume, texture3d<float> secondary, sampler s) const {
+    float4 v = sampleVolumeComponents(volume, secondary, s, coords);
+    if (weight > 0) v = mix(v, sampleVolumeComponents(volume, secondary, s, other), weight);
+    return v;
+  }
+
+  float scalar(texture3d<float> volume, texture3d<float> secondary, sampler s) const {
+    float v = sampleVolumeScalar(volume, secondary, s, coords);
+    if (weight > 0) v = mix(v, sampleVolumeScalar(volume, secondary, s, other), weight);
+    return v;
+  }
+
+  ComponentGradients gradients(texture3d<float> volume, texture3d<float> secondary, sampler s) const {
+    ComponentGradients g = computeComponentGradients(coords, volume, secondary, s);
+    if (weight > 0) {
+      ComponentGradients b = computeComponentGradients(other, volume, secondary, s);
+      // The coarse differences span twice the distance. Convert to fine-voxel
+      // units, then back to the effective spacing for the 2D transfer function.
+      float spacing = 1.0f + weight;
+      g.x = mix(g.x, b.x * 0.5f, weight) * spacing;
+      g.y = mix(g.y, b.y * 0.5f, weight) * spacing;
+      g.z = mix(g.z, b.z * 0.5f, weight) * spacing;
+    }
+    return g;
+  }
+};
 
 inline float3 volumeRayEntryPoint(FragmentUniforms uniforms, float3 exitPoint) {
   // Two texture-space units place the parallel origin outside the unit-volume bounds.
@@ -505,12 +726,10 @@ inline VolumeFragmentOutput raycastTransferFunction(
 
   // March until exit or full opacity
   while (t < 0.9999 && !traversal.finished) {
-    float currentDepth = mix(entryDepth, exitDepth, t);
-    uint  iLOD         = computeLOD(currentDepth);
-
-    BrickInformation brickResult = getBrick(
-      traversal, currentPos, iLOD, direction, inverseDirection, uniforms.cubeBounds,
-      brickMeta, levelData, hashBuffer, false);
+    LODSegment segment;
+    BrickInformation brickResult = volumeBrick(
+      traversal, segment, t, entryDepth, exitDepth, currentPos, direction, inverseDirection,
+      uniforms, brickMeta, levelData, hashBuffer);
 
 #if VOLUME_RAY_CONTINUATION
     if (brickResult.substitute) progress.suspend(currentPos, t, accColor, interactionPosition, strongestContribution);
@@ -523,17 +742,17 @@ inline VolumeFragmentOutput raycastTransferFunction(
     }
 #endif
 
-    float brickExitT = t + brickResult.rayExitDelta;
+    float brickExitT = segment.exitT;
     if (!brickResult.empty) {
       // Number of samples within this brick
       float segmentLength = length(brickResult.poolBrickInfo.poolExitCoords
                                    - brickResult.poolBrickInfo.poolEntryCoords);
-      int iSteps = int(ceil(segmentLength / stepSize));
+      int iSteps = int(ceil(segmentLength / (stepSize * segment.stepScale())));
       iSteps = min(brickSampleLimit(oversampling), iSteps);
       float actualStepScale = segmentLength / max(float(iSteps) * stepSize, 1e-6);
-      float ocFactor = float(1 << iLOD) * actualStepScale / oversampling;
+      float ocFactor = float(1 << segment.level) * actualStepScale / oversampling;
 
-      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_LOD_SUBBRICKS);
       int segmentStart, segmentEnd;
       while (spans.next(segmentStart, segmentEnd)) {
         for (int i = segmentStart; i < segmentEnd;) {
@@ -551,15 +770,8 @@ inline VolumeFragmentOutput raycastTransferFunction(
             positionAtOpaqueGeometry = interactionPosition;
             stoppedAtOpaqueGeometry = true;
           }
-          float3 poolCoords = mix(
-                                  brickResult.poolBrickInfo.poolEntryCoords,
-                                  brickResult.poolBrickInfo.poolExitCoords,
-                                  sampleT
-                                  );
-
-          float4 volumeValues = sampleVolumeComponents(
-            volumeAtlas, secondaryVolumeAtlas, s, poolCoords
-          );
+          LODSample lodSample(brickResult.poolBrickInfo, segment, sampleT);
+          float4 volumeValues = lodSample.values(volumeAtlas, secondaryVolumeAtlas, s);
           #if VOLUME_COLOR_MODE != 0
           // Color volumes contain straight RGB(A), with no transfer-function lookup.
           float4 current = float4(volumeValues.rgb, VOLUME_COLOR_MODE == 1 ? 1.0 : volumeValues.a);
@@ -581,7 +793,7 @@ inline VolumeFragmentOutput raycastTransferFunction(
           for (int channel = 0; channel < VOLUME_COMPONENT_COUNT; ++channel) {
             float4 current = transferSamples.values[channel];
           #endif
-            current.a = 1.0 - pow(1.0 - current.a, sampleOcFactor);
+            current.a = (1.0 - pow(1.0 - current.a, sampleOcFactor)) * segment.coverage(sampleT);
             float contribution = (1.0 - interactionOpacity) * current.a;
             if (contribution > strongestContribution) {
               strongestContribution = contribution;
@@ -632,38 +844,33 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_TF_NAME(
   float markerDepth = markerDepthAtFragment(in.position,
                                             uint(VOLUME_SHADER_UNIFORM_INDEX)
                                             VOLUME_SHADER_MARKER_ARGUMENT);
-  float oversampling = effectiveOversampling(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].oversampling,
-                                            uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].foveationSamplingStrength,
-                                             in.position,
-                                             uint(VOLUME_SHADER_UNIFORM_INDEX)
-                                             VOLUME_SHADER_RATE_MAP_ARGUMENT);
-  // Specialize per ray: most pixels have no geometry depth and need no state
-  // for stopping visible color while independently continuing the picking ray.
-  float phase = jitterPhase(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX], in.position, noise);
+  RaySampling sampling = raySampling(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX], in.position,
+                                     uint(VOLUME_SHADER_UNIFORM_INDEX), noise VOLUME_SHADER_RATE_MAP_ARGUMENT);
+  float oversampling = sampling.oversampling;
   #if VOLUME_OPACITY_ADAPTIVE_SAMPLING
-  if (uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].opacityAdaptiveSampling != 0) {
+  if (adaptiveSamplingEnabled(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX])) {
     if (markerDepth > 0.0) {
       return raycastTransferFunction<true, true>(
         in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling,
         volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-        uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
+        uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, sampling.phase VOLUME_TF_PROGRESS);
     }
     return raycastTransferFunction<false, true>(
       in, uint(VOLUME_SHADER_UNIFORM_INDEX), 0.0, oversampling,
       volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
+      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, sampling.phase VOLUME_TF_PROGRESS);
   }
   #endif
   if (markerDepth > 0.0) {
     return raycastTransferFunction<true>(
       in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling,
       volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
+      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, sampling.phase VOLUME_TF_PROGRESS);
   }
   return raycastTransferFunction<false>(
     in, uint(VOLUME_SHADER_UNIFORM_INDEX), 0.0, oversampling,
     volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4,
-    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS);
+    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, sampling.phase VOLUME_TF_PROGRESS);
 }
 
 /**
@@ -745,12 +952,10 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
 
   // March until exit or full opacity
   while (t < 0.9999 && !traversal.finished) {
-    float currentDepth = mix(entryDepth, exitDepth, t);
-    uint  iLOD         = computeLOD(currentDepth);
-
-    BrickInformation brickResult = getBrick(
-      traversal, currentPos, iLOD, direction, inverseDirection, uniforms.cubeBounds,
-      brickMeta, levelData, hashBuffer, false);
+    LODSegment segment;
+    BrickInformation brickResult = volumeBrick(
+      traversal, segment, t, entryDepth, exitDepth, currentPos, direction, inverseDirection,
+      uniforms, brickMeta, levelData, hashBuffer);
 
 #if VOLUME_RAY_CONTINUATION
     if (brickResult.substitute) progress.suspend(currentPos, t, accColor, interactionPosition, strongestContribution);
@@ -763,17 +968,17 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
     }
 #endif
 
-    float brickExitT = t + brickResult.rayExitDelta;
+    float brickExitT = segment.exitT;
     if (!brickResult.empty) {
       // Number of samples within this brick
       float segmentLength = length(brickResult.poolBrickInfo.poolExitCoords
                                    - brickResult.poolBrickInfo.poolEntryCoords);
-      int iSteps = int(ceil(segmentLength / stepSize));
+      int iSteps = int(ceil(segmentLength / (stepSize * segment.stepScale())));
       iSteps = min(brickSampleLimit(oversampling), iSteps);
       float actualStepScale = segmentLength / max(float(iSteps) * stepSize, 1e-6);
-      float ocFactor = float(1 << iLOD) * actualStepScale / oversampling;
+      float ocFactor = float(1 << segment.level) * actualStepScale / oversampling;
 
-      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_LOD_SUBBRICKS);
       int segmentStart, segmentEnd;
       while (spans.next(segmentStart, segmentEnd)) {
         for (int i = segmentStart; i < segmentEnd;) {
@@ -791,20 +996,12 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
             positionAtOpaqueGeometry = interactionPosition;
             stoppedAtOpaqueGeometry = true;
           }
-          float3 poolCoords = mix(
-                                  brickResult.poolBrickInfo.poolEntryCoords,
-                                  brickResult.poolBrickInfo.poolExitCoords,
-                                  sampleT
-                                  );
-          float4 volumeValues = sampleVolumeComponents(
-            volumeAtlas, secondaryVolumeAtlas, s, poolCoords
-          );
+          LODSample lodSample(brickResult.poolBrickInfo, segment, sampleT);
+          float4 volumeValues = lodSample.values(volumeAtlas, secondaryVolumeAtlas, s);
           ComponentGradients componentGradients;
           TransferFunctionSamples transferSamples;
           if constexpr (TwoDimensions) {
-            componentGradients = computeComponentGradients(
-              poolCoords, volumeAtlas, secondaryVolumeAtlas, s
-            );
+            componentGradients = lodSample.gradients(volumeAtlas, secondaryVolumeAtlas, s);
             transferSamples = sampleTransferFunctions2D(
               volumeValues, componentGradients, uniforms.transferBias,
               transferFunc, transferFunc2, transferFunc3, transferFunc4
@@ -826,16 +1023,14 @@ inline VolumeFragmentOutput raycastClassifiedVolume(
 
           if (Lit && needsLighting) {
             if constexpr (!TwoDimensions) {
-              componentGradients = computeComponentGradients(
-                poolCoords, volumeAtlas, secondaryVolumeAtlas, s
-              );
+              componentGradients = lodSample.gradients(volumeAtlas, secondaryVolumeAtlas, s);
             }
           }
 
           for (int channel = 0; channel < VOLUME_COMPONENT_COUNT; ++channel) {
             float4 current = transferSamples.values[channel];
             if (current.a <= 0.0f) continue;
-            current.a = 1.0 - pow(1.0 - current.a, sampleOcFactor);
+            current.a = (1.0 - pow(1.0 - current.a, sampleOcFactor)) * segment.coverage(sampleT);
             float contribution = (1.0 - interactionOpacity) * current.a;
             if (contribution > strongestContribution) {
               strongestContribution = contribution;
@@ -902,21 +1097,19 @@ fragment VolumeFragmentOutput NAME( \
     VOLUME_SHADER_SUBBRICK_PARAMETER VOLUME_RAY_PARAMETERS) { \
   float markerDepth = markerDepthAtFragment(in.position, uint(VOLUME_SHADER_UNIFORM_INDEX) \
                                             VOLUME_SHADER_MARKER_ARGUMENT); \
-  float oversampling = effectiveOversampling(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].oversampling, \
-                                            uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].foveationSamplingStrength, \
-                                             in.position, uint(VOLUME_SHADER_UNIFORM_INDEX) \
-                                             VOLUME_SHADER_RATE_MAP_ARGUMENT); \
-  float phase = jitterPhase(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX], in.position, noise); \
-  if (VOLUME_OPACITY_ADAPTIVE_SAMPLING && uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX].opacityAdaptiveSampling != 0) { \
+  RaySampling sampling = raySampling(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX], in.position, \
+                                     uint(VOLUME_SHADER_UNIFORM_INDEX), noise VOLUME_SHADER_RATE_MAP_ARGUMENT); \
+  float oversampling = sampling.oversampling; \
+  if (VOLUME_OPACITY_ADAPTIVE_SAMPLING && adaptiveSamplingEnabled(uniformsArray.uniforms[VOLUME_SHADER_UNIFORM_INDEX])) { \
     return raycastClassifiedVolume<true, TWO_D, LIT>( \
       in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling, \
       volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4, \
-      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS); \
+      uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, sampling.phase VOLUME_TF_PROGRESS); \
   } \
   return raycastClassifiedVolume<false, TWO_D, LIT>( \
     in, uint(VOLUME_SHADER_UNIFORM_INDEX), markerDepth, oversampling, \
     volumeAtlas, secondaryVolumeAtlas, transferFunc, transferFunc2, transferFunc3, transferFunc4, \
-    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, phase VOLUME_TF_PROGRESS); \
+    uniformsArray, levelData, brickMeta, hashBuffer VOLUME_SHADER_SUBBRICK_ARGUMENT, sampling.phase VOLUME_TF_PROGRESS); \
 }
 
 CLASSIFIED_FRAGMENT(VOLUME_FRAGMENT_SHADER_TF_LIGHTING_NAME, texture1d, false, true)
@@ -950,11 +1143,9 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                             uint(VOLUME_SHADER_UNIFORM_INDEX)
                                             VOLUME_SHADER_MARKER_ARGUMENT);
   RayProgress progress = VOLUME_PROGRESS(1);
-  float oversampling = effectiveOversampling(uniforms.oversampling,
-                                            uniforms.foveationSamplingStrength,
-                                             in.position,
-                                             uint(VOLUME_SHADER_UNIFORM_INDEX)
-                                             VOLUME_SHADER_RATE_MAP_ARGUMENT);
+  RaySampling sampling = raySampling(uniforms, in.position, uint(VOLUME_SHADER_UNIFORM_INDEX),
+                                     noise VOLUME_SHADER_RATE_MAP_ARGUMENT);
+  float oversampling = sampling.oversampling;
   constexpr sampler s(address::clamp_to_border, filter::linear);
 
   float3 exitPoint  = in.exitPoint;
@@ -974,7 +1165,7 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
   float3 voxelSpaceDirection = transformToPoolSpace(direction, oversampling);
   float  stepSize            = length(voxelSpaceDirection);
   float  samplePhase         = samplingPhase(uniforms, entryPoint, direction, uint(VOLUME_SHADER_UNIFORM_INDEX),
-                                            jitterPhase(uniforms, in.position, noise));
+                                            sampling.phase);
 
   float3 currentPos = entryPoint;
   bool stoppedAtOpaqueGeometry = false;
@@ -984,12 +1175,10 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
   if (progress.begin(currentPos, t, cached)) return cached;
 
   while (t < 0.9999 && !traversal.finished) {
-    float currentDepth = mix(entryDepth, exitDepth, t);
-    uint  iLOD         = computeLOD(currentDepth);
-
-    BrickInformation brickResult = getBrick(
-      traversal, currentPos, iLOD, direction, inverseDirection, uniforms.cubeBounds,
-      brickMeta, levelData, hashBuffer, false);
+    LODSegment segment;
+    BrickInformation brickResult = volumeBrick(
+      traversal, segment, t, entryDepth, exitDepth, currentPos, direction, inverseDirection,
+      uniforms, brickMeta, levelData, hashBuffer);
 #if VOLUME_RAY_CONTINUATION
     if (brickResult.substitute) progress.suspend(currentPos, t);
 #endif
@@ -997,14 +1186,13 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
     if (brickResult.substitute) return progress.finish(volumeFragmentOutput(half4(0)));
 #endif
     
-    float brickExitT = t + brickResult.rayExitDelta;
+    float brickExitT = segment.exitT;
     if (!brickResult.empty) {
-      int iSteps = int(ceil(
-                            length(brickResult.poolBrickInfo.poolExitCoords
-                                   - brickResult.poolBrickInfo.poolEntryCoords) / stepSize
-                            ));
+      float segmentLength = length(brickResult.poolBrickInfo.poolExitCoords
+                                   - brickResult.poolBrickInfo.poolEntryCoords);
+      int iSteps = int(ceil(segmentLength / (stepSize * segment.stepScale())));
       iSteps = min(brickSampleLimit(oversampling), iSteps);
-      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_SHADER_SUBBRICK_ARGUMENT);
+      BrickSampleSpans spans(brickResult, iSteps, samplePhase VOLUME_LOD_SUBBRICKS);
       int segmentStart, segmentEnd;
       while (spans.next(segmentStart, segmentEnd)) {
         for (int i = segmentStart; i < segmentEnd; ++i) {
@@ -1018,28 +1206,30 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
               sampleReachedMarker(markerDepthTest, mix(t, brickExitT, sampleT))) {
             stoppedAtOpaqueGeometry = true;
           }
-          float3 poolCoords = mix(
-                                  brickResult.poolBrickInfo.poolEntryCoords,
-                                  brickResult.poolBrickInfo.poolExitCoords,
-                                  sampleT
-                                  );
-          float value = sampleVolumeScalar(volumeAtlas, secondaryVolumeAtlas, s, poolCoords);
+          LODSample lodSample(brickResult.poolBrickInfo, segment, sampleT);
+          float value = lodSample.scalar(volumeAtlas, secondaryVolumeAtlas, s);
           if (value >= uniforms.isoValue) {
-            poolCoords = refineIsosurface(
-                                          voxelSpaceDirection,
-                                          poolCoords,
-                                          uniforms.isoValue,
-                                          volumeAtlas,
-                                          secondaryVolumeAtlas,
-                                          s
-                                          );
-            float3 normal = computeNormal(
-                                          poolCoords,
-                                          float3(1,1,1),
-                                          volumeAtlas,
-                                          secondaryVolumeAtlas,
-                                          s
-                                          );
+            float3 normal;
+            if (segment.dual) {
+              // Refine in the common ray interval, never across an atlas page edge.
+              float lo = max(0.0f, sampleT - 1.0f / float(iSteps));
+              float hi = sampleT;
+              for (int j = 0; j < 5; ++j) {
+                float mid = (lo + hi) * 0.5f;
+                LODSample probe(brickResult.poolBrickInfo, segment, mid);
+                if (probe.scalar(volumeAtlas, secondaryVolumeAtlas, s) >= uniforms.isoValue) hi = mid;
+                else lo = mid;
+              }
+              LODSample hit(brickResult.poolBrickInfo, segment, hi);
+              sampleNormCoords = mix(currentPos, brickResult.normExitCoords, hi);
+              normal = safeNormalize(mix(computeGradient(hit.coords, volumeAtlas, secondaryVolumeAtlas, s),
+                                         computeGradient(hit.other, volumeAtlas, secondaryVolumeAtlas, s) * 0.5f,
+                                         hit.weight));
+            } else {
+              float3 p = refineIsosurface(voxelSpaceDirection, lodSample.coords, uniforms.isoValue,
+                                          volumeAtlas, secondaryVolumeAtlas, s);
+              normal = computeNormal(p, float3(1), volumeAtlas, secondaryVolumeAtlas, s);
+            }
             half3 posInView    = half3((uniforms.modelView * float4((sampleNormCoords - 0.5),1)).xyz);
             half3 normalInView = half3(normalize((uniforms.modelViewIT * float4(normal,0)).xyz));
             half3 color = lighting(
@@ -1052,7 +1242,7 @@ fragment VolumeFragmentOutput VOLUME_FRAGMENT_SHADER_ISO_NAME(
                                    half3(uniforms.specularLightColor.xyz)
                                    );
             return progress.finish(volumeFragmentOutput(
-              stoppedAtOpaqueGeometry ? half4(0) : half4(color, 1),
+              stoppedAtOpaqueGeometry ? half4(0) : half4(color, 1) * half(segment.coverage(sampleT)),
               uniforms,
               sampleNormCoords
             ));

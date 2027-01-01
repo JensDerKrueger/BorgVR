@@ -173,6 +173,7 @@ class RuntimeAppModel {
 
   /// Periodically write performance to log
   var logPerformance: Bool = false
+  var lodBlending = true
   let rayReuseMeasurement = OSAllocatedUnfairLock<VisionRayReuseMeasurement<VisionVolumeRenderer.ReuseScene>?>(initialState: nil)
   let renderQualityProbe = OSAllocatedUnfairLock(initialState: VisionRenderQualityProbe())
 

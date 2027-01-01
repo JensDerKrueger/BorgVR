@@ -149,6 +149,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
     "showDatasetBoundingBox": false,
     "sampleJitter": true,
     "blueNoiseJitter": true,
+    "lodBlending": true,
     "alphaEpsilon": 0.0,
     "subbrickSkipping": true,
     "atlasCompression": defaultAtlasCompression,
@@ -235,6 +236,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
   var showDatasetBoundingBox: Bool = AppSettings.bool("showDatasetBoundingBox")
   @AppStorage("sampleJitter") var sampleJitter: Bool = AppSettings.bool("sampleJitter")
   @AppStorage("blueNoiseJitter") var blueNoiseJitter: Bool = AppSettings.bool("blueNoiseJitter")
+  @AppStorage("lodBlending") var lodBlending: Bool = AppSettings.bool("lodBlending")
   @AppStorage("atlasCompression") var atlasCompression: Int = AppSettings.int("atlasCompression")
   @AppStorage("alphaEpsilon") var alphaEpsilon: Double = AppSettings.double("alphaEpsilon")
   @AppStorage("subbrickSkipping") var subbrickSkipping: Bool = AppSettings.bool("subbrickSkipping") {
@@ -436,6 +438,7 @@ final class AppSettings: ObservableObject, InterfaceVisibilitySettings {
     oversampling = Self.doubleDefault("oversampling")
     sampleJitter = Self.boolDefault("sampleJitter")
     blueNoiseJitter = Self.boolDefault("blueNoiseJitter")
+    lodBlending = Self.boolDefault("lodBlending")
     atlasCompression = Self.intDefault("atlasCompression")
     alphaEpsilon = Self.doubleDefault("alphaEpsilon")
     subbrickSkipping = Self.boolDefault("subbrickSkipping")

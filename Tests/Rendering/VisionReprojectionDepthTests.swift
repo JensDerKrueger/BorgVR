@@ -33,6 +33,168 @@ private enum VisionReprojectionDepthTests {
     return result
   }
 
+  private static func testLODSelection() throws {
+    let selector = VolumeLODSelection(extent: SIMD3(1, 0.5, 0.25), depthScale: 2, levelCount: 3)
+    var views = FragmentUniformsArray()
+    views.uniforms.0.cubeBounds = (.zero, SIMD3(repeating: 1))
+    views.uniforms.0.cameraPosInTextureSpaceVoxelScaled = SIMD3(repeating: 0.5)
+    views.uniforms.1 = views.uniforms.0
+    func width(_ enabled: Bool = true, stereo: Bool = true) -> Float {
+      selector.width(enabled: enabled, views: views, stereo: stereo)
+    }
+    try require(width() == 0, "Both views are entirely at full resolution")
+    views.uniforms.1.cameraPosInTextureSpaceVoxelScaled.x = 0.9
+    try require(width() == 0.3 && width(stereo: false) == 0, "Right eye needs the blend band")
+    try require(width(false) == 0, "Manual override must disable blending")
+    views.uniforms.0.oversampling = 0.4
+    views.uniforms.1.oversampling = 0.4
+    try require(width() == 0.3, "Reduced sampling must preserve the requested blend")
+    views.uniforms.1.cubeBounds.0.x = 0.25
+    try require(width() == 0, "Clipping removes the distant corner")
+    views.uniforms.0.cubeBounds = (SIMD3(0, 0.5, 0.5), SIMD3(1, 0.5, 0.5))
+    views.uniforms.0.cameraPosInTextureSpaceVoxelScaled.x = exp2(Float(0.85)) / 2
+    try require(width() == 0.3, "Keep blending at the first band edge")
+    views.uniforms.0.cameraPosInTextureSpaceVoxelScaled.x -= 0.001
+    try require(width() == 0, "Switch to hard below the band")
+    views.uniforms.0.projectionLODScale = 2
+    try require(width(stereo: false) == 0.3, "Projection scale must affect perspective LOD")
+    views.uniforms.0.parallelRayDirection.w = 0.4
+    try require(width(stereo: false) == 0, "Parallel LOD uses constant depth, not the box")
+    views.uniforms.0.parallelRayDirection.w = 0.5
+    try require(width(stereo: false) == 0.3, "Parallel depth must include the projection scale")
+    print("LOD selection: perspective, parallel, stereo, clipping, band edge and reduced sampling passed")
+  }
+
+  private static func testLODTransitions(device: MTLDevice, queue: MTLCommandQueue, source: String,
+                                         screen: Bool) throws {
+    // All bricks in each level share a constant-valued atlas page. The two
+    // finest grids deliberately have different internal crossing positions.
+    let options = MTLCompileOptions()
+    options.preprocessorMacros = [
+      "VOLUME_SHADER_USES_RATE_MAP": "0", "OVERRIDE_DUMMY": "1", "LEVEL_COUNT": "3",
+      "VOLUME_SAMPLING_CONSTANTS": "1",
+      "VOLUME_RAY_CONTINUATION": screen ? "1" : "0",
+      "BRICK_SIZE": "8", "BRICK_INNER_SIZE": "6", "OVERLAP_STEP": "float3(1./24,1./8,1./8)",
+      "POOL_CAPACITY": "uint3(3,1,1)", "POOL_SIZE": "float3(24,8,8)",
+      "VOLUME_SIZE": "float3(23,6,6)", "VOLUME_SCALE": "float3(1)",
+      "LEVEL_ZERO_WORLD_SPACE_ERROR": "1", "LOD_FACTOR": "1", "HASHTABLE_SIZE": "128",
+      "MAX_PROBING_ATTEMPTS": "10", "REQUEST_LOWRES_LOD": "1", "STOP_ON_MISS": "0"
+    ].mapValues { $0 as NSString }
+    if #available(macOS 15.0, *) { options.mathMode = .fast }
+    let shader = source + """
+      kernel void testLOD(device const LevelData *levels, device const uint *pages,
+                          device atomic_uint *requests, device uint *errors,
+                          texture3d<float> atlas, uint id [[thread_position_in_grid]]) {
+        constexpr sampler s(filter::linear);
+        FragmentUniforms u = {};
+        u.cubeBounds[1] = 1;
+        u.lodBlendWidth = id == 0 ? 0 : 0.3;
+        float width = u.lodBlendWidth;
+        if (is_function_constant_defined(volumeLODBlendWidth)) {
+          if (width != volumeLODBlendWidth) return;
+          u.lodBlendWidth = 0.75; // Prove the specialization overrides the fallback.
+        }
+        bool reverse = (id & 1) != 0;
+        float3 pos = float3(reverse ? 1 : 0, 0.5, 0.5);
+        float3 dir = float3(reverse ? -1 : 1, 0, 0);
+        float entryDepth = id < 3 ? 1 : 2;
+        float exitDepth = id < 3 ? 5 : 2;
+      #if VOLUME_SHADER_USES_SCREEN_PROJECTION
+        u.projectionLODScale = 4;
+        u.cameraPosInTextureSpaceVoxelScaled = pos - dir * 0.25;
+        if (id >= 2) u.parallelRayDirection.w = 0.5;
+        entryDepth = distanceFromCameraInNormalizedVolumeSpace(u, pos);
+        exitDepth = distanceFromCameraInNormalizedVolumeSpace(u, pos + dir);
+      #endif
+        BrickDDA dda;
+        float t = 0;
+        uint error = 0;
+        for (uint step = 0; step < 32 && !dda.finished && t < 0.99999; ++step) {
+          LODSegment seg;
+          BrickInformation brick = volumeBrick(dda, seg, t, entryDepth, exitDepth,
+            pos, dir, dir, u, pages + 7 * uint(max(int(id) - 2, 0)), levels, requests);
+          if (brick.empty || seg.exitT <= t || seg.exitT > 1.00001) { error |= 1; break; }
+          for (int j = 0; j < 5; ++j) {
+            float p = (float(j) + 0.5) / 5;
+            LODSample samplePoint(brick.poolBrickInfo, seg, p);
+            float actual = samplePoint.values(atlas, atlas, s).x;
+            float expected;
+            if (id == 0) {
+              expected = float(computeLOD(1 + 4 * t)) * 0.5;
+            } else if (id < 3) {
+              float lod = log2(1 + 4 * mix(t, seg.exitT, p));
+            #if VOLUME_SHADER_USES_SCREEN_PROJECTION
+              if (id == 2) lod = 1;
+            #endif
+              float r = width / 2;
+              expected = (smoothstep(1-r, 1+r, lod) + smoothstep(2-r, 2+r, lod)) * 0.5;
+            } else {
+              expected = id == 3 || id == 5 ? 0.5 : 0;
+              if (brick.substitute != (id < 5)) error |= 2;
+            }
+            if (abs(actual - expected) > 0.0001) error |= 4;
+            if (abs(seg.coverage(p) - (id >= 5 ? 0.5 : 1.0)) > 0.0001) error |= 8;
+          }
+          t = seg.exitT;
+          pos = brick.normExitCoords;
+        }
+        errors[id] = error | (t < 0.99999 ? 16u : 0u);
+      }
+      """
+    let library = try device.makeLibrary(source: shader, options: options)
+    let descriptor = MTLTextureDescriptor()
+    descriptor.textureType = .type3D
+    descriptor.pixelFormat = .r16Float
+    descriptor.width = 24
+    descriptor.height = 8
+    descriptor.depth = 8
+    descriptor.storageMode = .shared
+    let texture = device.makeTexture(descriptor: descriptor)!
+    let voxels = (0..<(24 * 8 * 8)).map { Float16(($0 % 24) / 8) * 0.5 }
+    voxels.withUnsafeBytes {
+      texture.replace(region: MTLRegionMake3D(0, 0, 0, 24, 8, 8), mipmapLevel: 0, slice: 0,
+                      withBytes: $0.baseAddress!, bytesPerRow: 48, bytesPerImage: 384)
+    }
+    let levels: [UInt32] = [(4, 0, 23), (2, 4, 12), (1, 6, 6)].flatMap { x, offset, size in
+      [UInt32(x), UInt32(x), UInt32(offset), 0, (Float(size)/6).bitPattern,
+       Float(1).bitPattern, Float(1).bitPattern, 0]
+    }
+    let pairs: [(UInt32, UInt32)] = [(3, 4), (0, 4), (3, 0), (2, 4), (3, 2)]
+    let pages = pairs.flatMap { a, b -> [UInt32] in [a, a, a, a, b, b, 5] }
+    let requests = device.makeBuffer(length: 128 * 4, options: .storageModeShared)!
+    memset(requests.contents(), 0xff, requests.length)
+    let errors = device.makeBuffer(length: 7 * 4, options: .storageModeShared)!
+    for specialized in [false, true] {
+      memset(errors.contents(), 0xff, errors.length)
+      let command = queue.makeCommandBuffer()!
+      let encoder = command.makeComputeCommandEncoder()!
+      encoder.setBytes(levels, length: levels.count * 4, index: 0)
+      encoder.setBytes(pages, length: pages.count * 4, index: 1)
+      encoder.setBuffer(requests, offset: 0, index: 2)
+      encoder.setBuffer(errors, offset: 0, index: 3)
+      encoder.setTexture(texture, index: 0)
+      for var width: Float in specialized ? [0, VolumeLODSelection.blendWidth] : [0] {
+        let constants = MTLFunctionConstantValues()
+        if specialized { constants.setConstantValue(&width, type: .float, withName: "volumeLODBlendWidth") }
+        let function = try library.makeFunction(name: "testLOD", constantValues: constants)
+        encoder.setComputePipelineState(try device.makeComputePipelineState(function: function))
+        encoder.dispatchThreads(MTLSize(width: 7, height: 1, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: 7, height: 1, depth: 1))
+      }
+      encoder.endEncoding()
+      command.commit()
+      command.waitUntilCompleted()
+      if let error = command.error { throw error }
+      for i in 0..<7 {
+        let flags = errors.contents().assumingMemoryBound(to: UInt32.self)[i]
+        try require(flags == 0, "LOD case \(i) (specialized: \(specialized)) failed: \(flags)")
+      }
+    }
+    let ids = UnsafeBufferPointer(start: requests.contents().assumingMemoryBound(to: UInt32.self), count: 128)
+    try require(ids.contains(3) && ids.contains(4), "Missing fine or coarse page was not requested")
+    print("\(screen ? "Screen" : "Vision") LOD: hard, 0.3, missing and empty pages passed")
+  }
+
   private static let depthComparisonShader = """
     struct MarkerDepthCase {
       float4x4 textureToClip;
@@ -303,6 +465,10 @@ private enum VisionReprojectionDepthTests {
     }
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let visionSource = try source(root.appendingPathComponent("VisionApp/Shaders.metal"))
+    try testLODSelection()
+    try testLODTransitions(device: device, queue: queue, source: visionSource, screen: false)
+    let screenSource = try source(root.appendingPathComponent("AppSupport/Rendering/Shaders/RuntimeVolumeShaders.metal"))
+    try testLODTransitions(device: device, queue: queue, source: screenSource, screen: true)
     try testPeripheralFilter(device: device, queue: queue, source: visionSource)
     let options = MTLCompileOptions()
     options.preprocessorMacros = ["VOLUME_SHADER_USES_RATE_MAP": NSNumber(value: 0)]

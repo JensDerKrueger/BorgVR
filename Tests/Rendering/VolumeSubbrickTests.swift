@@ -447,6 +447,7 @@ enum VolumeSubbrickTests {
     let options = MTLCompileOptions()
     options.mathMode = .fast
     options.preprocessorMacros = ["OVERRIDE_DUMMY":"1", "VOLUME_SUBBRICK_SKIPPING":"1",
+      "VOLUME_SAMPLING_CONSTANTS":"1",
       "VOLUME_OPACITY_ADAPTIVE_SAMPLING":"1",
       "VOLUME_SUBBRICK_DIVISIONS":"\(cache.divisions)",
       "LEVEL_COUNT":"2", "BRICK_SIZE":"\(brickSize)", "BRICK_INNER_SIZE":"\(brickSize - 4)",
@@ -458,10 +459,12 @@ enum VolumeSubbrickTests {
       "VOLUME_COMPONENT_COUNT":"2", "VOLUME_BYTES_PER_COMPONENT":"2"].mapValues { $0 as NSString }
     let library = try device.makeLibrary(source: shader, options: options)
     try verifyFoveationSampling(device: device, queue: queue, library: library)
+    options.preprocessorMacros?["VOLUME_SAMPLING_CONSTANTS"] = NSNumber(value: 0)
     options.preprocessorMacros?["VOLUME_OPACITY_ADAPTIVE_SAMPLING"] = NSNumber(value: 0)
     let baselineLibrary = try device.makeLibrary(source: shader, options: options)
     try verifyOpacitySampling(device: device, queue: queue, library: library)
-    let pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "compareSubbrickRays")!)
+    let comparison = try library.makeFunction(name: "compareSubbrickRays", constantValues: MTLFunctionConstantValues())
+    let pipeline = try device.makeComputePipelineState(function: comparison)
     let count = 1024
     let buffers = [count * 1024, count * 2 * 32, count * 2 * 4, count * 64 * 4].map {
       device.makeBuffer(length: $0, options: .storageModeShared)!
@@ -651,7 +654,7 @@ enum VolumeSubbrickTests {
     for name in ["volumeFragmentShaderTF", "volumeFragmentShaderTFLighting", "volumeFragmentShaderIso",
                  "volumeFragmentShaderTF2D", "volumeFragmentShaderTF2DLighting"] {
       twoDimensional = name.contains("TF2D")
-      d.fragmentFunction = library.makeFunction(name: name)
+      d.fragmentFunction = try library.makeFunction(name: name, constantValues: MTLFunctionConstantValues())
       let state = try device.makeRenderPipelineState(descriptor: d)
       let iso: Float? = name == "volumeFragmentShaderIso" ? 0.5 : nil
       let reference = try render(state, enabled: false, iso: iso)
@@ -679,13 +682,33 @@ enum VolumeSubbrickTests {
       let skipped = try render(state, enabled: true, iso: iso)
       try require(full.color == skipped.color && full.depth == skipped.depth,
         "Blue-noise sampling changed with subbrick skipping in \(name)")
+      for phase: Float in [0, 1, 2] {
+        for enabled in iso == nil ? [false, true] : [false] {
+          let constants = MTLFunctionConstantValues()
+          var jitter = phase, adaptiveFlag = enabled
+          constants.setConstantValue(&jitter, type: .float, withName: "volumeJitterMode")
+          if iso == nil {
+            constants.setConstantValue(&adaptiveFlag, type: .bool, withName: "volumeAdaptiveSampling")
+          }
+          d.fragmentFunction = try library.makeFunction(name: name, constantValues: constants)
+          let specialized = try device.makeRenderPipelineState(descriptor: d)
+          uniforms.uniforms.0.sampleJitter = phase
+          let expected = try render(state, iso: iso, adaptive: enabled)
+          // Deliberately contradict the function constants in the uniforms.
+          uniforms.uniforms.0.sampleJitter = phase == 1 ? 2 : 1
+          let result = try render(specialized, iso: iso, adaptive: !enabled)
+          try require(expected.color == result.color && expected.depth == result.depth,
+            "Specialization changed \(name) color or depth, jitter \(phase), adaptive \(enabled)")
+        }
+      }
       uniforms.uniforms.0.sampleJitter = 1
     }
 
     // At 8x, even the 16/255 plateau falls below 1% alpha per step.
     // With no illumination it must still absorb light, not emit its TF color.
     twoDimensional = false
-    d.fragmentFunction = library.makeFunction(name: "volumeFragmentShaderTFLighting")
+    d.fragmentFunction = try library.makeFunction(name: "volumeFragmentShaderTFLighting",
+                                                  constantValues: MTLFunctionConstantValues())
     let lit = try device.makeRenderPipelineState(descriptor: d)
     uniforms.uniforms.0.oversampling = 8
     uniforms.uniforms.0.ambientLightColor = .zero
