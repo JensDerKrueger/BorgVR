@@ -205,6 +205,7 @@ class VolumeAtlas {
   init(device: MTLDevice, maxMemory: Int, borgData: BORGVRDatasetProtocol,
        transferFunctions: [TransferFunction1D], isoValue: Float,
        astcBlockSize: Int = 0,
+       startup: VolumeLoadingProgress? = nil,
        logger: LoggerBase? = nil) throws {
 
     let metadata = borgData.getMetadata()
@@ -366,6 +367,7 @@ class VolumeAtlas {
       byteCount: MemoryLayout<LevelData>.stride * levelMetadata.count
     )
 
+    startup?.update(.overview)
     logger?.dev("Paging in lowest-res brick")
 
     // Ensure the lowest-res single brick is paged in at position 0, so it always is guaranteed to be resident
@@ -811,7 +813,7 @@ class VolumeAtlas {
    - Parameter IDs: An array of brick IDs to page in.
    - Throws: A PageError if the working set exceeds capacity.
    */
-  func pageIn(IDs: [Int]) throws {
+  func pageIn(IDs: [Int], startup: VolumeLoadingProgress? = nil) throws {
     finishGPUBrushFrame()
     var incompleteIndex = 0
     let BI_MISSING = UInt32(BrickIDFlags.BI_MISSING.rawValue)
@@ -924,7 +926,10 @@ class VolumeAtlas {
         queued.removeAll(keepingCapacity: true)
       }
       if pending.count < minimumBatch {
-        for id in pending where incompleteIndex == 0 { insertOne(id) }
+        for id in pending where incompleteIndex == 0 {
+          if startup?.snapshot.openNow == true { break }
+          insertOne(id)
+        }
         return
       }
       let revisions = batch.read(pending, from: borgData)
@@ -947,8 +952,14 @@ class VolumeAtlas {
       }
     }
 
+    var current = 0
     for newBrickID in IDs {
       if incompleteIndex != 0 { break }
+      if let startup {
+        if startup.snapshot.openNow { break }
+        current += 1
+        startup.update(.bricks(current: current, total: IDs.count, uploaded: insertionIndex))
+      }
       if !metaStorage.indices.contains(newBrickID) {
         logger?.dev("Received invalid brick ID \(newBrickID)")
         continue
@@ -983,7 +994,12 @@ class VolumeAtlas {
         insertOne(newBrickID)
       }
     }
-    flush()
+    // Discard only unstarted reads; always publish pages already installed.
+    if startup?.snapshot.openNow == true {
+      borgData.newRequest()
+    } else {
+      flush()
+    }
 
     asyncEmptinessUpdater.updateMetadata(metaStorage: metaStorage,
                                          brickToPage: brickToPage,

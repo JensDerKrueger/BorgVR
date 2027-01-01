@@ -8,6 +8,108 @@ private func expect(_ condition: Bool, _ message: String) throws {
   if !condition { throw TestFailure(message: message) }
 }
 
+private func testIncompleteCacheCleanup(in root: URL) throws {
+  let directory = root.appendingPathComponent("cleanup", isDirectory: true)
+  let manager = FileManager.default
+  try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+  func dataset() -> URL { directory.appendingPathComponent("\(UUID()).data") }
+  let complete = dataset()
+  let partial = dataset()
+  let active = dataset()
+  let orphan = dataset().appendingPathExtension("cachemap")
+  let folder = dataset().appendingPathExtension("incomplete")
+  let link = dataset().appendingPathExtension("cachemap")
+  let unrelated = directory.appendingPathComponent("other.data.incomplete")
+  let inside = folder.appendingPathComponent("\(UUID()).data.incomplete")
+  try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+  for url in [complete, unrelated, inside, orphan, partial.appendingPathExtension("incomplete"),
+              partial.appendingPathExtension("cachemap"), active.appendingPathExtension("incomplete"),
+              active.appendingPathExtension("cachemap")] {
+    try Data().write(to: url)
+  }
+  try manager.createSymbolicLink(at: link, withDestinationURL: complete)
+  try withExtendedLifetime(RemoteDatasetCacheFiles(target: active)) {
+    let count = try RemoteDatasetCacheFiles.clearIncomplete(in: directory)
+    try expect(count == 3 && !manager.fileExists(atPath: orphan.path), "Incomplete cache cleanup missed files")
+    for ext in ["incomplete", "cachemap"] {
+      try expect(manager.fileExists(atPath: active.appendingPathExtension(ext).path), "Removed active cache")
+      try expect(!manager.fileExists(atPath: partial.appendingPathExtension(ext).path), "Left partial cache")
+    }
+  }
+  try expect(try RemoteDatasetCacheFiles.clearIncomplete(in: directory) == 2, "Released cache still protected")
+  try expect(try RemoteDatasetCacheFiles.clearIncomplete(in: directory) == 0, "Cleanup was not idempotent")
+  for url in [complete, unrelated, inside, link] {
+    try expect(manager.fileExists(atPath: url.path), "Deleted non-cache entry: \(url)")
+  }
+}
+
+private func testCacheMappingRetry(in root: URL) throws {
+  let target = root.appendingPathComponent("\(UUID()).data")
+  let partial = target.appendingPathExtension("incomplete")
+  let bitmap = target.appendingPathExtension("cachemap")
+  let files = RemoteDatasetCacheFiles(target: target)
+  let map = try CacheMap(count: 2)
+  let manager = FileManager.default
+  try Data([42]).write(to: target)
+  func prepareFailure() throws {
+    _ = map.set(index: 0)
+    try map.save(to: bitmap)
+    // Darwin rejects a zero-length mmap. Exercise the real failed mapping,
+    // independent of the earlier size check in CachingRemoteDataSource.
+    try Data().write(to: partial)
+  }
+  func checkDiscarded() throws {
+    try expect(!manager.fileExists(atPath: partial.path) && !manager.fileExists(atPath: bitmap.path),
+      "Mapping failure left a partial cache or a stale bitmap")
+    try expect(map.snapshot.setCount == 0, "In-memory availability survived cache removal")
+    try expect(try Data(contentsOf: target) == Data([42]), "Recovery changed the complete dataset")
+  }
+
+  try prepareFailure()
+  var attempts = 0
+  let recovered = try files.withMappingRetry(cacheMap: map, logger: nil) {
+    attempts += 1
+    if attempts == 1 { return try MemoryMappedFile(filename: partial.path, readOnly: false) }
+    try checkDiscarded()
+    return try MemoryMappedFile(filename: partial.path, size: 16)
+  }
+  try expect(attempts == 2 && recovered.fileSize == 16, "Did not retry with a fresh cache")
+  try recovered.close()
+
+  try prepareFailure()
+  attempts = 0
+  do {
+    _ = try files.withMappingRetry(cacheMap: map, logger: nil) {
+      attempts += 1
+      if attempts == 2 {
+        try checkDiscarded()
+        try prepareFailure()
+      }
+      return try MemoryMappedFile(filename: partial.path, readOnly: false)
+    }
+    throw TestFailure(message: "Repeated mapping failure did not reach the caller")
+  } catch let failure as RemoteCacheMappingFailure {
+    try expect(attempts == 2 && failure.cleanupError == nil && failure.localizedDescription.contains("errno"),
+      "Repeated mapping failure lost diagnostics or retried incorrectly")
+  }
+  try checkDiscarded()
+
+  try prepareFailure()
+  try withExtendedLifetime(RemoteDatasetCacheFiles(target: target)) {
+    do {
+      _ = try files.withMappingRetry(cacheMap: map, logger: nil) {
+        try MemoryMappedFile(filename: partial.path, readOnly: false)
+      }
+      throw TestFailure(message: "Shared mapping unexpectedly succeeded")
+    } catch let failure as RemoteCacheMappingFailure {
+      try expect((failure.cleanupError as? POSIXError)?.code == .EBUSY &&
+        manager.fileExists(atPath: partial.path) && manager.fileExists(atPath: bitmap.path),
+        "Recovery deleted another active download")
+    }
+  }
+  print("Cache mapping retry, repeated failure cleanup and active cache protection passed")
+}
+
 private final class StallingServer: @unchecked Sendable {
   let requests: AsyncStream<Void>
   private let continuation: AsyncStream<Void>.Continuation
@@ -67,6 +169,9 @@ private enum RemoteDatasetDownloadTests {
       "borgvr-download-\(UUID())")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    try testIncompleteCacheCleanup(in: directory)
+    try testCacheMappingRetry(in: directory)
+    try await testInteractivePaging(directory: directory)
     try await testASTCRemoteDownloads(directory: directory)
     let metadata = BORGVRMetaData(
       width: 1, height: 1, depth: 1, componentCount: 1,
@@ -127,7 +232,33 @@ private enum RemoteDatasetDownloadTests {
     }.value
     try expect(streamed.localRatio < 1, "A non-caching source was reported as fully local")
     streamed.stop()
+    try await Task.detached {
+      let unavailable = directory.appendingPathComponent("missing/cache.data")
+      func open(allowStreaming: Bool) throws -> BORGVRRemoteData {
+        let manager = BORGVRRemoteDataManager(host: origin.address, port: UInt16(origin.port),
+          authSecret: origin.password, logger: nil)
+        try manager.connect(timeout: 5)
+        return try manager.openDataset(datasetID: metadata.uniqueID, timeout: 5,
+          localCacheFilename: unavailable.path, allowUncachedStreaming: allowStreaming)
+      }
+      let direct = try open(allowStreaming: true)
+      defer { direct.stop() }
+      try expect(direct.sourceType == .remote, "Failed optional cache should stream directly")
+      let brick = direct.allocateBrickBuffer()
+      defer { brick.deallocate() }
+      try direct.getFirstBrick(outputBuffer: brick)
+      try expect(brick[0] == 42, "Cache failure lost the open server connection")
+      do {
+        let unexpected = try open(allowStreaming: false)
+        unexpected.stop()
+        throw TestFailure(message: "Required cache silently fell back to streaming")
+      } catch is MemoryMappedFile.Error {}
+    }.value
     let target = directory.appendingPathComponent("download.data")
+    try Data().write(to: target.appendingPathExtension("incomplete"))
+    let staleMap = try CacheMap(count: 1)
+    _ = staleMap.set(index: 0)
+    try staleMap.save(to: target.appendingPathExtension("cachemap"))
     let downloaded = try await RemoteDatasetDownloader.download(
       datasetID: metadata.uniqueID,
       origin: origin, to: target, timeout: 5, cancellation: .init(), originProvider: { [origin] },
@@ -191,6 +322,77 @@ private enum RemoteDatasetDownloadTests {
 }
 
 @MainActor
+private func testInteractivePaging(directory: URL) async throws {
+  let metadata = BORGVRMetaData(width: 16, height: 16, depth: 16, componentCount: 1,
+    bytePerComponent: 1, voxelSpacingX: 1, voxelSpacingY: 1, voxelSpacingZ: 1,
+    brickSize: 1, overlap: 0, minValue: 0, maxValue: 255, compression: false,
+    datasetDescription: "Interactive paging", metaDescription: "")
+  let count = 4096 + 512 + 64 + 8 + 1
+  var bytes = Data(from: UInt64(8 + count))
+  for index in 0..<count {
+    metadata.append(offset: bytes.count, size: 1, minValue: 0, maxValue: 255)
+    bytes.append(UInt8(truncatingIfNeeded: index))
+  }
+  bytes.append(metadata.toData())
+  let source = directory.appendingPathComponent("paging.data")
+  try bytes.write(to: source)
+  let server = TCPServer(port: UInt16.random(in: 49152...65535), maxBricksPerGetRequest: 64,
+    datasets: [.init(id: metadata.uniqueID, filename: source.path, datasetDescription: "Paging")])
+  server.start()
+  defer { server.stop() }
+  try expect(await server.waitUntilReady(), "Paging test server did not start")
+  let port = server.port.rawValue
+  try await Task.detached {
+    let manager = BORGVRRemoteDataManager(host: "127.0.0.1", port: port, logger: nil)
+    try manager.connect(timeout: 5)
+    let data = try manager.openDataset(datasetID: metadata.uniqueID, timeout: 5,
+      localCacheFilename: directory.appendingPathComponent("missing/paging.data").path,
+      allowUncachedStreaming: true)
+    defer { data.stop() }
+    let buffer = data.allocateBrickBuffer()
+    defer { buffer.deallocate() }
+    try data.getFirstBrick(outputBuffer: buffer)
+    try expect(buffer[0] == UInt8(truncatingIfNeeded: count - 1), "Wrong overview brick")
+    let start = ContinuousClock.now
+    data.newRequest()
+    var pending = Set<Int>()
+    for index in (count-4001..<count-1).reversed() {
+      do { try data.getBrick(index: index, outputBuffer: buffer) }
+      catch BORGVRDataError.brickNotYetAvailable { pending.insert(index) }
+    }
+    print("4000 initial brick requests: \(start.duration(to: .now)), \(pending.count) pending")
+    try expect(!pending.isEmpty, "Interactive opening waited for all details")
+    while !pending.isEmpty && start.duration(to: .now) < .seconds(5) {
+      try await Task.sleep(for: .milliseconds(10))
+      data.newRequest()
+      for index in pending {
+        do {
+          try data.getBrick(index: index, outputBuffer: buffer)
+          try expect(buffer[0] == UInt8(truncatingIfNeeded: index), "Incorrect streamed brick")
+          pending.remove(index)
+        } catch BORGVRDataError.brickNotYetAvailable {}
+      }
+    }
+    try expect(pending.isEmpty, "Interactive brick requests never completed")
+    let cachingManager = BORGVRRemoteDataManager(host: "127.0.0.1", port: port, logger: nil)
+    try cachingManager.connect(timeout: 5)
+    let cached = try cachingManager.openDataset(datasetID: metadata.uniqueID, timeout: 5,
+      localCacheFilename: directory.appendingPathComponent("paging-cache.data").path,
+      allowUncachedStreaming: true)
+    defer { cached.stop() }
+    buffer[0] = 0
+    try cached.getFirstBrick(outputBuffer: buffer)
+    try expect(cached.sourceType == .cachingRemote && buffer[0] == UInt8(truncatingIfNeeded: count - 1),
+      "Disk caching did not provide the correct overview")
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while cached.localRatio < 1 && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try expect(cached.localRatio == 1, "Overview priority stalled disk prefetch")
+  }.value
+}
+
+@MainActor
 private func testASTCRemoteDownloads(directory: URL) async throws {
   var entries: [DatasetInfo] = []
   var expected: [(metadata: BORGVRMetaData, encoded: [UInt8])] = []
@@ -229,7 +431,7 @@ private func testASTCRemoteDownloads(directory: URL) async throws {
     let remote = try await Task.detached {
       let manager = BORGVRRemoteDataManager(host: origin.address, port: UInt16(origin.port), logger: nil)
       try manager.connect(timeout: 5)
-      return try manager.openDataset(datasetID: test.metadata.uniqueID, timeout: 5)
+      return try manager.openDataset(datasetID: test.metadata.uniqueID, timeout: 5, allowUncachedStreaming: true)
     }.value
     let buffer = remote.allocateBrickBuffer(); defer { buffer.deallocate() }
     let direct = try remote.getASTCBrick(index: 0, outputBuffer: buffer, synchronous: true)
@@ -237,6 +439,17 @@ private func testASTCRemoteDownloads(directory: URL) async throws {
       "Remote ASTC must remove only LZ4 before direct upload")
     try remote.getFirstBrick(outputBuffer: buffer)
     try expect(buffer[0] == 32 && buffer[3] == 192, "Remote voxel reads must decode ASTC")
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while true {
+      do {
+        let streamed = try remote.getASTCBrick(index: 0, outputBuffer: buffer, synchronous: false)
+        try expect(streamed && Array(UnsafeBufferPointer(start: buffer, count: test.encoded.count)) == test.encoded,
+          "Async paging altered ASTC payload")
+        break
+      } catch BORGVRDataError.brickNotYetAvailable where ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+    }
     remote.stop()
     let target = directory.appendingPathComponent("cached-\(test.metadata.uniqueID).data")
     _ = try await RemoteDatasetDownloader.download(datasetID: test.metadata.uniqueID, origin: origin, to: target,

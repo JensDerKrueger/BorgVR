@@ -1,6 +1,105 @@
 import Foundation
 import Compression
 import Network
+import os
+
+/// Distinct from ordinary cache creation errors: after a mapping failure we
+/// must report the failed recovery rather than silently switching to streaming.
+struct RemoteCacheMappingFailure: LocalizedError {
+  let cause: Error
+  var cleanupError: Error? = nil
+
+  var errorDescription: String? {
+    let message = String(localized: "The local dataset cache could not be mapped. To stream without a local copy, turn off local caching in Settings.")
+    let details = [cause.localizedDescription, cleanupError?.localizedDescription].compactMap { $0 }
+    return ([message] + details).joined(separator: "\n\n")
+  }
+}
+
+/// Held from before the first cache read through the final cache-map write,
+/// including when a download is cancelled or initialization fails.
+final class RemoteDatasetCacheFiles {
+  private static let users = OSAllocatedUnfairLock(initialState: [String: Int]())
+  private let name: String
+  private let target: URL
+
+  init(target: URL) {
+    self.target = target
+    name = target.lastPathComponent.lowercased()
+    Self.users.withLock { $0[name, default: 0] += 1 }
+  }
+
+  deinit {
+    Self.users.withLock { counts in
+      counts[name, default: 1] -= 1
+      if counts[name] == 0 { counts[name] = nil }
+    }
+  }
+
+  func withMappingRetry(cacheMap: CacheMap, logger: LoggerBase?,
+                        open: () throws -> MemoryMappedFile) throws -> MemoryMappedFile {
+    func discardPartialCache(after failure: Error) throws {
+      do {
+        try Self.users.withLock { counts in
+          guard counts[name] == 1 else { throw POSIXError(.EBUSY) }
+          for ext in ["cachemap", "incomplete"] {
+            if unlink(target.appendingPathExtension(ext).path) != 0 && errno != ENOENT {
+              throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+          }
+        }
+        cacheMap.clear()
+      } catch {
+        throw RemoteCacheMappingFailure(cause: failure, cleanupError: error)
+      }
+    }
+
+    do {
+      return try open()
+    } catch let error as MemoryMappedFile.Error {
+      guard case .memoryMappingFailed = error else { throw error }
+      try discardPartialCache(after: error)
+      logger?.warning("Retrying with a fresh dataset cache: \(error.localizedDescription)")
+    }
+    do {
+      return try open()
+    } catch {
+      try discardPartialCache(after: error)
+      throw RemoteCacheMappingFailure(cause: error)
+    }
+  }
+
+  static func clearIncomplete(in directory: URL) throws -> Int {
+    let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    var deleted = 0
+    var firstError: Error?
+    for file in files where file.pathExtension == "incomplete" || file.pathExtension == "cachemap" {
+      let target = file.deletingPathExtension()
+      guard target.pathExtension == "data",
+            UUID(uuidString: target.deletingPathExtension().lastPathComponent) != nil else { continue }
+      do {
+        let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { continue }
+        let name = target.lastPathComponent.lowercased()
+        deleted += try users.withLock { counts in
+          guard counts[name] == nil else { return 0 }
+          // Never recursively remove a directory, even if the entry changes during cleanup.
+          guard unlink(file.path) == 0 else {
+            if errno == ENOENT { return 0 }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+          }
+          return 1
+        }
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        continue
+      } catch {
+        if firstError == nil { firstError = error }
+      }
+    }
+    if let firstError { throw firstError }
+    return deleted
+  }
+}
 
 struct BORGVRLocalDatasetCacheCompletion: Sendable {
   static let notification = Notification.Name("borgvrLocalDatasetCacheDidComplete")
@@ -27,6 +126,7 @@ final class CachingRemoteDataSource: DataSource {
 
   /// The target filename for the cached local data.
   let targetFilename: String
+  private let cacheFiles: RemoteDatasetCacheFiles
 
   /// An optional logger for debug and error messages.
   private let logger: LoggerBase?
@@ -89,46 +189,28 @@ final class CachingRemoteDataSource: DataSource {
   /**
    Initializes a new CachingRemoteDataSource.
 
-   This initializer creates a RemoteDataSource for the given connection and dataset ID.
-   It then loads or creates a cache map, sets up the backing memory‐mapped file, and
-   allocates buffers for decompression if needed. Finally, it starts a background worker
-   to fetch uncached bricks.
-
-   - Parameters:
-   - connection: The NWConnection used for remote communication.
-   - datasetID: The identifier of the remote dataset.
-   - filename: The target filename for the local cache.
-   - Throws: An error if the backing file cannot be created or mapped.
+   The caller retains the open server connection if the optional local cache cannot be created.
    */
-  init(connection: NWConnection, datasetID: String, maxBricksPerGetRequest: Int,
-       filename: String,
-       primaryOrigin: DatasetOrigin,
-       connectionTimeout: TimeInterval,
-       originProvider: @escaping DatasetOriginProvider,
-       authSecret: String? = nil, logger: LoggerBase?) throws {
-    self.remoteDataSource = try RemoteDataSource(connection: connection,
-                                                 datasetID: datasetID,
-                                                 primaryOrigin: primaryOrigin,
-                                                 maxBricksPerGetRequest: maxBricksPerGetRequest,
-                                                 connectionTimeout: connectionTimeout,
-                                                 originProvider: originProvider,
-                                                 authSecret: authSecret,
-                                                 logger:logger)
+  init(remoteDataSource: RemoteDataSource, maxBricksPerGetRequest: Int,
+       filename: String, logger: LoggerBase?) throws {
+    self.remoteDataSource = remoteDataSource
     self.targetFilename = filename
     self.logger = logger
-    self.maxBricksPerGetRequest = max(1, maxBricksPerGetRequest)
 
     let metadata = remoteDataSource.getMetadata()
+    self.fullBrickSize = try metadata.fullBrickByteCount()
+    self.maxBricksPerGetRequest = min(max(1, maxBricksPerGetRequest), max(1, (4 << 20) / fullBrickSize))
     guard let lastBrick = metadata.brickMetadata.last else {
       throw BORGVRDataError.networkError(message: "Remote dataset contains no bricks.")
     }
     let payloadSize = lastBrick.offset.addingReportingOverflow(lastBrick.size)
-    guard !payloadSize.overflow, payloadSize.partialValue > 0 else {
+    guard !payloadSize.overflow, payloadSize.partialValue >= MemoryLayout<UInt64>.size else {
       throw BORGVRDataError.networkError(message: "Remote dataset has an invalid payload size.")
     }
     self.cachedPayloadFileSize = Int64(payloadSize.partialValue)
     let fileManager = FileManager.default
     let fullURL = URL(fileURLWithPath: targetFilename)
+    self.cacheFiles = RemoteDatasetCacheFiles(target: fullURL)
 
     // Load or create cache map.
     let cacheMapURL = fullURL.appendingPathExtension("cachemap")
@@ -155,36 +237,34 @@ final class CachingRemoteDataSource: DataSource {
     // Load or create backing file.
     let incompleteFilename = filename + ".incomplete"
     let fileURL = URL(fileURLWithPath: incompleteFilename)
+    // An interrupted creation can leave a zero-byte file, which mmap cannot open.
     if fileManager.fileExists(atPath: fileURL.path) {
-      let existingFile = try MemoryMappedFile(filename: incompleteFilename, readOnly: false)
-      if existingFile.fileSize >= cachedPayloadFileSize {
-        self.dataFile = existingFile
-      } else {
-        try existingFile.close()
+      let attributes = try fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+      if attributes.isRegularFile == true, let size = attributes.fileSize, size < cachedPayloadFileSize {
         try fileManager.removeItem(at: fileURL)
-        self.cacheMap.clear()
-        self.dataFile = try MemoryMappedFile(
-          filename: incompleteFilename,
-          size: cachedPayloadFileSize
-        )
-        let pointer = self.dataFile.mappedMemory.assumingMemoryBound(to: UInt64.self)
-        pointer[0] = UInt64(cachedPayloadFileSize).littleEndian
-        logger?.warning("Discarding an incomplete cache file that is smaller than its metadata.")
+        logger?.warning("Discarding truncated cache: \(size) of \(cachedPayloadFileSize) bytes.")
       }
-    } else {
-      self.cacheMap.clear()
-      self.dataFile = try MemoryMappedFile(
-        filename: incompleteFilename,
-        size: cachedPayloadFileSize
-      )
-
-      // Store the file size at the beginning of the file.
-      let pointer = self.dataFile.mappedMemory.assumingMemoryBound(to: UInt64.self)
-      pointer[0] = UInt64(cachedPayloadFileSize).littleEndian
+    }
+    self.dataFile = try cacheFiles.withMappingRetry(cacheMap: cacheMap, logger: logger) {
+      [cacheMap, cachedPayloadFileSize] in
+      if fileManager.fileExists(atPath: fileURL.path) {
+        let file = try MemoryMappedFile(filename: incompleteFilename, readOnly: false)
+        guard file.fileSize >= cachedPayloadFileSize else {
+          throw MemoryMappedFile.Error.fileSizeRetrievalFailed
+        }
+        return file
+      }
+      // Never reuse a previous bitmap if creation fails after truncating the payload.
+      cacheMap.clear()
+      if fileManager.fileExists(atPath: cacheMapURL.path) {
+        try cacheMap.save(to: cacheMapURL)
+      }
+      let file = try MemoryMappedFile(filename: incompleteFilename, size: cachedPayloadFileSize)
+      file.mappedMemory.storeBytes(of: UInt64(cachedPayloadFileSize).littleEndian, as: UInt64.self)
+      return file
     }
 
     // Decompression setup.
-    self.fullBrickSize = try metadata.fullBrickByteCount()
     self.backgroundBufferSize = try Self.checkedProduct(
       fullBrickSize,
       self.maxBricksPerGetRequest
@@ -358,20 +438,26 @@ final class CachingRemoteDataSource: DataSource {
         continue
       }
 
-      var indicesToProcess =  Set<Int>()
+      // The renderer waits for this single brick. Never make it wait for a
+      // full batch of background data, including after a failed first fetch.
+      let overview = cacheMap.count - 1
+      let needOverview = !cacheMap.isSet(index: overview)
+      var indicesToProcess: Set<Int> = needOverview ? [overview] : []
 
       // First: priority requests from getBrick unless we have already
       //        cached that brick
-      requestQueueLock.sync {
-        requestQueue.removeAll { cacheMap.isSet(index: $0) }
-        let take = min(maxBricksPerGetRequest, requestQueue.count)
-        indicesToProcess = Set(requestQueue.prefix(take))
-        requestQueue.removeFirst(take)
+      if !needOverview {
+        requestQueueLock.sync {
+          requestQueue.removeAll { cacheMap.isSet(index: $0) }
+          let take = min(maxBricksPerGetRequest, requestQueue.count)
+          indicesToProcess = Set(requestQueue.prefix(take))
+          requestQueue.removeFirst(take)
+        }
       }
 
       // Second: background prefetch from cacheMap to compete the dataset
       //         load lower resolutions first
-      if indicesToProcess.count < maxBricksPerGetRequest && !cacheMap.isComplete() {
+      if !needOverview && indicesToProcess.count < maxBricksPerGetRequest && !cacheMap.isComplete() {
         while lastIndex >= 0 && indicesToProcess.count < maxBricksPerGetRequest {
           if !cacheMap.isSet(index: lastIndex) {
             indicesToProcess.insert(lastIndex)

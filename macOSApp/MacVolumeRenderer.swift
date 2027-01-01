@@ -190,9 +190,9 @@ final class MacVolumeRenderer: NSObject, MTKViewDelegate {
           metadata: metadata,
           renderingParameters: renderingParameters
         )
-      case .failed(let key, _):
+      case .failed(let key, let error):
         cancelAllScreenshots(error: AppModelError.rendererUnavailable)
-        appModel.markRenderedDatasetFailed(key: key)
+        appModel.markRenderedDatasetFailed(key: key, error: error)
     }
     if !appModel.renderDisplaySyncEnabled {
       DispatchQueue.main.async { [weak view] in

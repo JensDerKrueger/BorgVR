@@ -23,7 +23,7 @@ public final class MemoryMappedFile {
     /// Failed to retrieve the file size.
     case fileSizeRetrievalFailed
     /// mmap call failed.
-    case memoryMappingFailed
+    case memoryMappingFailed(filename: String, size: Int64, code: Int32)
     /// Failed to set the file size (e.g., via ftruncate).
     case fileSizeSettingFailed
     /// Failed to close the file descriptor.
@@ -39,8 +39,9 @@ public final class MemoryMappedFile {
           return "Failed to open the file: \(filename)."
         case .fileSizeRetrievalFailed:
           return "Failed to retrieve file size."
-        case .memoryMappingFailed:
-          return "Memory mapping failed."
+        case .memoryMappingFailed(let filename, let size, let code):
+          let name = URL(fileURLWithPath: filename).lastPathComponent
+          return "Memory mapping failed for \(name) (\(size) bytes, errno \(code): \(String(cString: strerror(code))))."
         case .fileSizeSettingFailed:
           return "Failed to set file size."
         case .fileCloseFailed:
@@ -99,17 +100,7 @@ public final class MemoryMappedFile {
 
     // Map the file into memory.
     let prot = readOnly ? PROT_READ : (PROT_READ | PROT_WRITE)
-    let mapping = mmap(nil, Int(fileSize), prot, MAP_SHARED, descriptor, 0)
-    guard mapping != MAP_FAILED else {
-      Darwin.close(descriptor)
-      throw Error.memoryMappingFailed
-    }
-    if let mapping = mapping{
-      self.mappedMemory = mapping
-    } else {
-      Darwin.close(descriptor)
-      throw Error.memoryMappingFailed
-    }
+    self.mappedMemory = try Self.map(descriptor, filename: filename, size: fileSize, prot: prot)
   }
 
   /**
@@ -150,18 +141,17 @@ public final class MemoryMappedFile {
     }
 
     // Map the file into memory with read-write permissions.
-    let prot = PROT_READ | PROT_WRITE
-    let mapping = mmap(nil, Int(size), prot, MAP_SHARED, descriptor, 0)
-    guard mapping != MAP_FAILED else {
+    self.mappedMemory = try Self.map(descriptor, filename: filename, size: size, prot: PROT_READ | PROT_WRITE)
+  }
+
+  private static func map(_ descriptor: Int32, filename: String, size: Int64,
+                          prot: Int32) throws -> UnsafeMutableRawPointer {
+    guard let mapping = mmap(nil, Int(size), prot, MAP_SHARED, descriptor, 0), mapping != MAP_FAILED else {
+      let code = errno
       Darwin.close(descriptor)
-      throw Error.memoryMappingFailed
+      throw Error.memoryMappingFailed(filename: filename, size: size, code: code)
     }
-    if let mapping = mapping{
-      self.mappedMemory = mapping
-    } else {
-      Darwin.close(descriptor)
-      throw Error.memoryMappingFailed
-    }
+    return mapping
   }
 
   // MARK: - Methods

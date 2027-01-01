@@ -564,6 +564,7 @@ struct SettingsView: View {
               "settings_toggle_store_local_copy",
               isOn: session.settingsBinding($storedAppModel.makeLocalCopy)
             )
+            IncompleteDatasetCacheButton()
             DatasetMetadataCacheSetting(megabytes: session.settingsBinding($storedAppModel.metadataCacheMB))
           }
 

@@ -13,6 +13,35 @@ enum RemoteDatasetOpenError: LocalizedError {
   }
 }
 
+struct InteractiveRemoteDatasetOpen: @unchecked Sendable {
+  struct Result: @unchecked Sendable { let dataset: BORGVRRemoteData }
+  let origin: DatasetOrigin
+  let datasetID: String
+  let timeout: TimeInterval
+  let cacheFilename: String?
+  let logger: LoggerBase?
+  let originProvider: DatasetOriginProvider
+
+  @MainActor
+  func open(onConnected: @escaping @MainActor @Sendable () -> Void) async throws -> BORGVRRemoteData {
+    let worker = Task.detached(priority: .userInitiated) {
+      let manager = BORGVRRemoteDataManager(host: origin.address, port: UInt16(origin.port),
+        authSecret: origin.password, logger: logger)
+      try Task.checkCancellation()
+      try manager.connect(timeout: timeout)
+      try Task.checkCancellation()
+      await onConnected()
+      try Task.checkCancellation()
+      let dataset = try manager.openDataset(datasetID: datasetID, timeout: timeout,
+        localCacheFilename: cacheFilename, allowUncachedStreaming: true, originProvider: originProvider)
+      return Result(dataset: dataset)
+    }
+    return try await withTaskCancellationHandler {
+      try await worker.value.dataset
+    } onCancel: { worker.cancel() }
+  }
+}
+
 enum RemoteDatasetDownloader {
   static func download(datasetID: String, origin: DatasetOrigin, to target: URL, timeout: TimeInterval,
                        cancellation: RemoteRequestCancellation, originProvider: @escaping DatasetOriginProvider,
@@ -150,6 +179,7 @@ class BORGVRRemoteData: BORGVRDatasetProtocol {
   init(connection: NWConnection, datasetID: String,
        maxBricksPerGetRequest: Int,
        targetFilename: String?,
+       allowUncachedStreaming: Bool = false,
        primaryOrigin: DatasetOrigin,
        connectionTimeout: TimeInterval,
        originProvider: @escaping DatasetOriginProvider,
@@ -158,52 +188,34 @@ class BORGVRRemoteData: BORGVRDatasetProtocol {
 
     self.logger = logger
 
-    if let targetFilename = targetFilename {
-      let fullURL = URL(fileURLWithPath: targetFilename)
-      let fileManager = FileManager.default
-      if fileManager.fileExists(atPath: fullURL.path) {
-        do {
-          logger?.dev("Remote dataset is already locally cached")
-          self.brickDataSource = try LocalDataSource(filename: targetFilename,
-                                                     logger:logger)
-        } catch {
-          logger?.warning("Loading local dataset failed, using remote instead")
-          self.brickDataSource = try CachingRemoteDataSource(
-            connection: connection,
-            datasetID: datasetID,
-            maxBricksPerGetRequest: maxBricksPerGetRequest,
-            filename: targetFilename,
-            primaryOrigin: primaryOrigin,
-            connectionTimeout: connectionTimeout,
-            originProvider: originProvider,
-            authSecret: authSecret,
-            logger:logger
-          )
-        }
-      } else {
-        logger?.dev("Loading remote and caching locally")
+    if let targetFilename, FileManager.default.fileExists(atPath: targetFilename) {
+      do {
+        self.brickDataSource = try LocalDataSource(filename: targetFilename, logger: logger)
+        logger?.dev("Remote dataset is already locally cached")
+        return
+      } catch {
+        logger?.warning("Loading local dataset failed, using remote instead: \(error.localizedDescription)")
+      }
+    }
+
+    let remote = try RemoteDataSource(
+      connection: connection, datasetID: datasetID, primaryOrigin: primaryOrigin,
+      maxBricksPerGetRequest: maxBricksPerGetRequest, connectionTimeout: connectionTimeout,
+      originProvider: originProvider, authSecret: authSecret, logger: logger)
+    if let targetFilename {
+      do {
         self.brickDataSource = try CachingRemoteDataSource(
-          connection: connection,
-          datasetID: datasetID,
-          maxBricksPerGetRequest: maxBricksPerGetRequest,
-          filename: targetFilename,
-          primaryOrigin: primaryOrigin,
-          connectionTimeout: connectionTimeout,
-          originProvider: originProvider,
-          authSecret: authSecret,
-          logger:logger)
+          remoteDataSource: remote, maxBricksPerGetRequest: maxBricksPerGetRequest,
+          filename: targetFilename, logger: logger)
+      } catch where allowUncachedStreaming && (error is MemoryMappedFile.Error || error is CocoaError) {
+        logger?.warning("Local dataset cache unavailable, streaming directly: \(error.localizedDescription)")
+        self.brickDataSource = remote
       }
     } else {
-      logger?.dev("Loading remote dataset directly")
-      self.brickDataSource = try RemoteDataSource(
-        connection: connection,
-        datasetID: datasetID,
-        primaryOrigin: primaryOrigin,
-        maxBricksPerGetRequest: maxBricksPerGetRequest,
-        connectionTimeout: connectionTimeout,
-        originProvider: originProvider,
-        authSecret: authSecret,
-        logger:logger)
+      self.brickDataSource = remote
+    }
+    if allowUncachedStreaming, brickDataSource is RemoteDataSource {
+      remote.enableInteractivePaging()
     }
     logger?.dev("BORGVRRemoteData initialized")
   }
@@ -278,6 +290,7 @@ class BORGVRRemoteData: BORGVRDatasetProtocol {
   }
 
   func newRequest() {
+    (brickDataSource as? RemoteDataSource)?.newRequest()
     if let cachingSource = brickDataSource as? CachingRemoteDataSource {
       cachingSource.newRequest()
     }

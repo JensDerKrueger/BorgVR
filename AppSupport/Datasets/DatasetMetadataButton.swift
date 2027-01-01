@@ -53,6 +53,61 @@ struct DatasetListMetadataProgress: View {
   }
 }
 
+struct IncompleteDatasetCacheButton: View {
+  #if os(macOS)
+  @EnvironmentObject private var storedAppModel: StoredAppModel
+  #endif
+  @State private var confirming = false
+  @State private var deleting = false
+  @State private var deleted: Int?
+  @State private var failure: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Button(role: .destructive) {
+        confirming = true
+      } label: {
+        Label("Delete Incomplete Downloads", systemImage: "trash")
+      }
+      .disabled(deleting)
+      .confirmationDialog("Delete incomplete downloads?", isPresented: $confirming, titleVisibility: .visible) {
+        Button("Delete", role: .destructive) { Task { await clearCache() } }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text("Partial local copies will be deleted. Active downloads and complete datasets will be kept.")
+      }
+      if deleting {
+        ProgressView().controlSize(.small)
+      } else if let failure {
+        Text(verbatim: failure).font(.caption).foregroundStyle(.red)
+      } else if let deleted {
+        Text("Deleted cache files: \(deleted)").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  @MainActor private func clearCache() async {
+    deleting = true
+    failure = nil
+    defer { deleting = false }
+    do {
+      #if os(macOS)
+      let access = storedAppModel.startAccessingDataDirectory()
+      defer { storedAppModel.stopAccessingDataDirectory(access) }
+      let directory = storedAppModel.resolvedDataDirectoryURL()
+      #else
+      let directory = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                   appropriateFor: nil, create: false)
+      #endif
+      deleted = try await Task.detached(priority: .utility) {
+        try RemoteDatasetCacheFiles.clearIncomplete(in: directory)
+      }.value
+    } catch {
+      failure = error.localizedDescription
+    }
+  }
+}
+
 struct DatasetMetadataCacheSetting: View {
   @Binding var megabytes: Int
 

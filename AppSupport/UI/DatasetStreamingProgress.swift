@@ -53,9 +53,12 @@ final class DatasetStreamingProgress: ObservableObject {
   }
 
   var statusText: String {
-    let percent = (fractionCompleted * 100).rounded(.down) / 100
-    return String(format: NSLocalizedString("Streaming... %@ available locally", comment: ""),
-      percent.formatted(.percent.precision(.fractionLength(0))))
+    let belowOnePercent = fractionCompleted < 0.01
+    let format = belowOnePercent
+      ? NSLocalizedString("Streaming... less than %@ available locally", comment: "")
+      : NSLocalizedString("Streaming... %@ available locally", comment: "")
+    let percent = belowOnePercent ? 0.01 : (fractionCompleted * 100).rounded(.down) / 100
+    return String(format: format, percent.formatted(.percent.precision(.fractionLength(0))))
   }
 }
 

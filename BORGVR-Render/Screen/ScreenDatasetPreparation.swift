@@ -19,15 +19,15 @@ struct ScreenDatasetPreparation: @unchecked Sendable {
   let minimumHashTableSizeMB: Int
   let logger: LoggerBase?
 
-  func prepare() async throws -> ScreenDatasetResources {
+  func prepare(progress: VolumeLoadingProgress? = nil) async throws -> ScreenDatasetResources {
     let worker = Task.detached(priority: .userInitiated) {
       try Task.checkCancellation()
       let atlas = try VolumeAtlas(device: device, maxMemory: atlasSizeMB * 1024 * 1024,
         borgData: dataset, transferFunctions: transferFunctions, isoValue: isoValue,
-        astcBlockSize: astcBlockSize, logger: logger)
+        astcBlockSize: astcBlockSize, startup: progress, logger: logger)
       try Task.checkCancellation()
       try? VolumeRenderResources.pageInInitialBricks(atlas: atlas, dataset: dataset,
-        maximumCount: initialBricks)
+        maximumCount: initialBricks, progress: progress)
       try Task.checkCancellation()
       let count = VolumeRenderResources.minimumHashTableElementCount(metadata: dataset.getMetadata(),
         representedMemoryMB: minimumHashTableSizeMB, minimumElementCount: 64)

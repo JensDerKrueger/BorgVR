@@ -102,7 +102,6 @@ struct RenderView: View {
         DatasetBufferingView(datasetDescription: dataset.description, phase: appModel.datasetBufferingPhase)
           .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
           .padding()
-          .allowsHitTesting(false)
       }
     }
   }
@@ -236,6 +235,7 @@ struct RenderView: View {
 
   var body: some View {
     presentedRenderContent
+    .datasetCacheFailureAlert(appModel.datasetCacheFailure, dismiss: appModel.dismissDatasetCacheFailure)
     .alert("Leave SharePlay?", isPresented: $showLeaveSharePlayConfirmation) {
       Button("Cancel", role: .cancel) {}
       Button("Leave SharePlay", role: .destructive) {

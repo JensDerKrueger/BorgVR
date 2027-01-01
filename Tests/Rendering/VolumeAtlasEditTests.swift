@@ -72,6 +72,7 @@ private final class StartupAtlasFixture: EditableAtlasFixture {
   var readIDs: [Int] { readsLock.withLock { reads } }
   var readOnMainThread: Bool { readsLock.withLock { mainThreadRead } }
   var failFirstBrick = false
+  var onRead: ((Int) -> Void)?
 
   override func getFirstBrick(outputBuffer: UnsafeMutablePointer<UInt8>) throws {
     if failFirstBrick { throw AtlasTestFailure(message: "First brick unavailable") }
@@ -84,6 +85,7 @@ private final class StartupAtlasFixture: EditableAtlasFixture {
       mainThreadRead = mainThreadRead || Thread.isMainThread
     }
     try super.getBrick(index: index, outputBuffer: outputBuffer)
+    onRead?(index)
   }
 }
 
@@ -482,6 +484,22 @@ private enum VolumeAtlasEditTests {
         "Startup must complete the first brick and the configured prefetch before returning")
       try expect(!dataset.readOnMainThread, "Startup brick reads must not block the UI thread")
       try expect(resources.hashTable.size >= 64, "Startup must initialize the request table")
+    }
+    for (trigger, expected) in [(2, [2]), (1, [2, 1])] {
+      let dataset = StartupAtlasFixture()
+      let progress = VolumeLoadingProgress()
+      dataset.onRead = { index in
+        if index == trigger { progress.requestOpen() }
+      }
+      let resources = try await ScreenDatasetPreparation(dataset: dataset, device: device,
+        transferFunctions: [TransferFunction1D(copyFrom: tf)], isoValue: 0.5,
+        atlasSizeMB: 1, astcBlockSize: 0, initialBricks: 4000,
+        minimumHashTableSizeMB: 0, logger: nil).prepare(progress: progress)
+      try expect(dataset.readIDs == expected && resources.atlas.pagingStatistics.residentBricks == expected.count,
+        "Early opening must finish the current brick and leave the overview resident")
+      try resources.atlas.pageIn(IDs: [1, 0])
+      try expect(dataset.readIDs == [2, 1, 0] && resources.atlas.pagingStatistics.residentBricks == 3,
+        "Skipping prefetch must not cancel subsequent demand paging")
     }
     let pagingSource = StartupAtlasFixture()
     let atlas = try VolumeAtlas(device: device, maxMemory: 1024 * 1024, borgData: pagingSource,

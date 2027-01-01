@@ -804,6 +804,10 @@
 "Automatically check for updates" = "Automatically check for updates";
 "BorgVR periodically checks the App Store for new versions and displays a notification when an update is available." = "BorgVR periodically checks the App Store for new versions and displays a notification when an update is available.";
 "Dataset origin cache" = "Dataset origin cache";
+"Delete Incomplete Downloads" = "Delete Incomplete Downloads";
+"Delete incomplete downloads?" = "Delete incomplete downloads?";
+"Partial local copies will be deleted. Active downloads and complete datasets will be kept." = "Partial local copies will be deleted. Active downloads and complete datasets will be kept.";
+"Deleted cache files: %lld" = "Deleted cache files: %lld";
 "Clear Dataset Origin Cache" = "Clear Dataset Origin Cache";
 "Clear Dataset Origin Cache?" = "Clear Dataset Origin Cache?";
 "BorgVR will forget all previously discovered dataset sources." = "BorgVR will forget all previously discovered dataset sources.";
@@ -1149,7 +1153,16 @@
 "Show dataset bounding box" = "Show dataset bounding box";
 "Dataset bounding box" = "Dataset bounding box";
 "Buffering..." = "Buffering...";
+"Local cache failed" = "Local cache failed";
+"The local dataset cache could not be mapped. To stream without a local copy, turn off local caching in Settings." = "The local dataset cache could not be mapped. To stream without a local copy, turn off local caching in Settings.";
+"Connecting to dataset server..." = "Connecting to dataset server...";
+"Opening remote dataset..." = "Opening remote dataset...";
+"Allocating volume atlas..." = "Allocating volume atlas...";
+"Loading overview brick..." = "Loading overview brick...";
+"Brick %lld of %lld · %lld uploaded" = "Brick %lld of %lld · %lld uploaded";
+"Open render window now" = "Open render window now";
 "Streaming... %@ available locally" = "Streaming... %@ available locally";
+"Streaming... less than %@ available locally" = "Streaming... less than %@ available locally";
 "Preparing renderer..." = "Preparing renderer...";
 "Rendering first frame..." = "Rendering first frame...";
 "Loading the initial volume data and preparing the atlas." = "Loading the initial volume data and preparing the atlas.";

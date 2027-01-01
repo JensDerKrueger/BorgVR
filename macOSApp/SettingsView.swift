@@ -577,6 +577,7 @@ struct SettingsView: View {
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
       toggleRow("Keep local copy", isOn: session.settingsBinding($appSettings.makeLocalCopy))
+      IncompleteDatasetCacheButton()
       DatasetMetadataCacheSetting(megabytes: session.settingsBinding($appSettings.metadataCacheMB))
       Button(role: .destructive) {
         showClearOriginCacheConfirmation = true

@@ -869,6 +869,10 @@
 "Automatically check for updates" = "Automatisch nach Updates suchen";
 "BorgVR periodically checks the App Store for new versions and displays a notification when an update is available." = "BorgVR sucht regelmäßig im App Store nach neuen Versionen und zeigt einen Hinweis an, wenn ein Update verfügbar ist.";
 "Dataset origin cache" = "Datensatzquellen-Cache";
+"Delete Incomplete Downloads" = "Unvollständige Downloads löschen";
+"Delete incomplete downloads?" = "Unvollständige Downloads löschen?";
+"Partial local copies will be deleted. Active downloads and complete datasets will be kept." = "Angefangene lokale Kopien werden gelöscht. Laufende Downloads und vollständige Datensätze bleiben erhalten.";
+"Deleted cache files: %lld" = "Gelöschte Cache-Dateien: %lld";
 "Clear Dataset Origin Cache" = "Datensatzquellen-Cache leeren";
 "Clear Dataset Origin Cache?" = "Datensatzquellen-Cache leeren?";
 "BorgVR will forget all previously discovered dataset sources." = "BorgVR vergisst alle bisher gefundenen Datensatzquellen.";
@@ -1214,7 +1218,16 @@
 "Show dataset bounding box" = "Datensatzrahmen anzeigen";
 "Dataset bounding box" = "Datensatzrahmen";
 "Buffering..." = "Daten werden gepuffert...";
+"Local cache failed" = "Fehler beim lokalen Zwischenspeichern";
+"The local dataset cache could not be mapped. To stream without a local copy, turn off local caching in Settings." = "Die lokale Cachedatei konnte nicht in den Speicher eingebunden werden. Zum direkten Streamen kannst du in den Einstellungen das Speichern einer lokalen Kopie ausschalten.";
+"Connecting to dataset server..." = "Verbindung zum Datensatzserver wird hergestellt...";
+"Opening remote dataset..." = "Datensatz auf dem Server wird geöffnet...";
+"Allocating volume atlas..." = "Volumenatlas wird angelegt...";
+"Loading overview brick..." = "Übersichts-Brick wird geladen...";
+"Brick %lld of %lld · %lld uploaded" = "Brick %lld von %lld · %lld im Atlas geladen";
+"Open render window now" = "Renderfenster jetzt öffnen";
 "Streaming... %@ available locally" = "Wird gestreamt... %@ lokal verfügbar";
+"Streaming... less than %@ available locally" = "Wird gestreamt... weniger als %@ lokal verfügbar";
 "Preparing renderer..." = "Renderer wird vorbereitet...";
 "Rendering first frame..." = "Erstes Bild wird gerendert...";
 "Loading the initial volume data and preparing the atlas." = "Die ersten Volumendaten werden geladen und der Atlas wird vorbereitet.";

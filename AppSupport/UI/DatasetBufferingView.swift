@@ -1,13 +1,30 @@
 import SwiftUI
 
-enum DatasetBufferingPhase: Sendable {
+extension View {
+  func datasetCacheFailureAlert(_ failure: RemoteCacheMappingFailure?,
+                                dismiss: @escaping () -> Void) -> some View {
+    alert("Local cache failed", isPresented: Binding(
+      get: { failure != nil },
+      set: { if !$0 && failure != nil { dismiss() } }
+    )) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(verbatim: failure?.localizedDescription ?? "")
+    }
+  }
+}
+
+enum DatasetBufferingPhase: Sendable, Equatable {
   case loadingData
+  case connecting
+  case openingRemote
+  case volume(VolumeLoadingProgress)
   case preparingRenderer
   case renderingFirstFrame
 
   var title: LocalizedStringKey {
     switch self {
-      case .loadingData: "Buffering..."
+      case .loadingData, .connecting, .openingRemote, .volume: "Buffering..."
       case .preparingRenderer: "Preparing renderer..."
       case .renderingFirstFrame: "Rendering first frame..."
     }
@@ -15,7 +32,7 @@ enum DatasetBufferingPhase: Sendable {
 
   var explanation: LocalizedStringKey {
     switch self {
-      case .loadingData: "Loading the initial volume data and preparing the atlas."
+      case .loadingData, .connecting, .openingRemote, .volume: "Loading the initial volume data and preparing the atlas."
       case .preparingRenderer: "Preparing rendering resources and shaders."
       case .renderingFirstFrame: "The view will open as soon as the first volume frame is ready."
     }
@@ -38,6 +55,33 @@ struct DatasetBufferingView: View {
         Text(verbatim: datasetDescription)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
+      }
+      switch phase {
+        case .connecting:
+          Text("Connecting to dataset server...")
+        case .openingRemote:
+          Text("Opening remote dataset...")
+        case .volume(let progress):
+          TimelineView(.periodic(from: .now, by: 0.15)) { _ in
+            let state = progress.snapshot
+            VStack(spacing: 12) {
+              switch state.step {
+                case .creatingAtlas: Text("Allocating volume atlas...")
+                case .overview: Text("Loading overview brick...")
+                case .bricks(let current, let total, let uploaded):
+                  Text("Brick \(current) of \(total) · \(uploaded) uploaded")
+                    .monospacedDigit()
+                case .resources: Text("Preparing rendering resources and shaders.")
+              }
+              switch state.step {
+                case .overview, .bricks:
+                  Button("Open render window now") { progress.requestOpen() }
+                    .disabled(state.openNow)
+                default: EmptyView()
+              }
+            }
+          }
+        default: EmptyView()
       }
     }
     .multilineTextAlignment(.center)

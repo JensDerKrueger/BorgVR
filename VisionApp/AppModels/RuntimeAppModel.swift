@@ -368,6 +368,7 @@ class RuntimeAppModel {
     }
   }
   private(set) var datasetBufferingPhase: DatasetBufferingPhase = .loadingData
+  var datasetCacheFailure: RemoteCacheMappingFailure?
   let datasetStreaming = DatasetStreamingProgress()
 
   private let datasetActivity = VisionDatasetActivityGate()
@@ -507,6 +508,7 @@ class RuntimeAppModel {
     sharePlayDatasetSource = nil
     datasetStreaming.track(nil)
     datasetBufferingPhase = .loadingData
+    datasetCacheFailure = nil
     datasetSessionState = .opening(dataset: dataset, requestID: UUID())
     return true
   }

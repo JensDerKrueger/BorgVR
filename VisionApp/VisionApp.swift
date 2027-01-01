@@ -419,8 +419,10 @@ struct VisionApp: App {
           case .cancel: agent?.endPushToTalk(cancelled: true)
           }
         }
-        VisionVolumeRendererBootstrap.run(layerRenderer: layerRenderer, session: session,
-          speechGesture: agent.isAvailable ? handleSpeech : nil)
+        Task { @MainActor in
+          await VisionVolumeRendererBootstrap.run(layerRenderer: layerRenderer, session: session,
+            speechGesture: agent.isAvailable ? handleSpeech : nil)
+        }
       }
       .upperLimbVisibility(storedAppModel.handDisplay.usesSystemHands(
         trackingActive: runtimeAppModel.handTrackingActive) ? .visible : .hidden)
@@ -435,6 +437,10 @@ struct VisionApp: App {
     // its backgrounded parent share the same model, not two presentations.
     let presentsDialogs = isDatasetWindow || !runtimeAppModel.isViewOpen("DatasetControls")
     return ContentView(isDatasetWindow: isDatasetWindow)
+      .datasetCacheFailureAlert(!isDatasetWindow && presentsDialogs && runtimeAppModel.activeDataset == nil
+        ? runtimeAppModel.datasetCacheFailure : nil) {
+          runtimeAppModel.datasetCacheFailure = nil
+        }
       .volumeEditSelectionDialog(model: runtimeAppModel.volumeBrush,
         isPresentationEnabled: presentsDialogs && !runtimeAppModel.isViewOpen("ImportDataset"))
       .alert("Choose your SharePlay name", isPresented: Binding(

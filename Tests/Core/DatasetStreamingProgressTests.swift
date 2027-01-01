@@ -22,6 +22,21 @@ struct DatasetStreamingProgressTests {
       precondition(DatasetStreamingProgress.normalizedFraction(input) == expected)
     }
 
+    let small = ProgressSource(0)
+    progress.trackProgress(of: small)
+    let onePercent = 0.01.formatted(.percent.precision(.fractionLength(0)))
+    for ratio in [0.0, 0.005, 0.01.nextDown] {
+      small.localRatio = ratio
+      progress.refresh()
+      precondition(progress.statusText == String(format: NSLocalizedString(
+        "Streaming... less than %@ available locally", comment: ""), onePercent))
+      precondition(progress.fractionCompleted == ratio)
+    }
+    small.localRatio = 0.01
+    progress.refresh()
+    precondition(progress.statusText == String(format: NSLocalizedString(
+      "Streaming... %@ available locally", comment: ""), onePercent))
+
     let first = ProgressSource(0.25)
     progress.trackProgress(of: first)
     precondition(progress.isStreaming && progress.fractionRemaining == 0.75)

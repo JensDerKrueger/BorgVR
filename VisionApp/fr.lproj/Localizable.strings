@@ -1215,6 +1215,10 @@
 "Automatically check for updates" = "Rechercher automatiquement les mises à jour";
 "BorgVR periodically checks the App Store for new versions and displays a notification when an update is available." = "BorgVR recherche régulièrement de nouvelles versions dans l’App Store et affiche un avis lorsqu’une mise à jour est disponible.";
 "Dataset origin cache" = "Cache des sources de jeux de données";
+"Delete Incomplete Downloads" = "Supprimer les téléchargements incomplets";
+"Delete incomplete downloads?" = "Supprimer les téléchargements incomplets ?";
+"Partial local copies will be deleted. Active downloads and complete datasets will be kept." = "Les copies locales partielles seront supprimées. Les téléchargements en cours et les jeux de données complets seront conservés.";
+"Deleted cache files: %lld" = "Fichiers de cache supprimés : %lld";
 "Clear Dataset Origin Cache" = "Vider le cache des sources";
 "Clear Dataset Origin Cache?" = "Vider le cache des sources ?";
 "BorgVR will forget all previously discovered dataset sources." = "BorgVR oubliera toutes les sources de jeux de données découvertes précédemment.";
@@ -1439,7 +1443,16 @@
 "Invalid panel settings." = "Réglages de panneau non valides.";
 "Show dataset bounding box" = "Afficher la boîte englobante du jeu de données";
 "Buffering..." = "Mise en mémoire tampon...";
+"Local cache failed" = "Échec de la mise en cache locale";
+"The local dataset cache could not be mapped. To stream without a local copy, turn off local caching in Settings." = "Impossible de mapper le cache local du jeu de données en mémoire. Pour lire les données en continu sans copie locale, désactivez la copie locale dans les réglages.";
+"Connecting to dataset server..." = "Connexion au serveur de données...";
+"Opening remote dataset..." = "Ouverture du jeu de données distant...";
+"Allocating volume atlas..." = "Création de l’atlas de volume...";
+"Loading overview brick..." = "Chargement du bloc d’aperçu...";
+"Brick %lld of %lld · %lld uploaded" = "Bloc %lld sur %lld · %lld transférés";
+"Open render window now" = "Ouvrir la fenêtre de rendu maintenant";
 "Streaming... %@ available locally" = "Diffusion en cours... %@ disponible localement";
+"Streaming... less than %@ available locally" = "Diffusion en cours... moins de %@ disponible localement";
 "Preparing renderer..." = "Préparation du rendu...";
 "Rendering first frame..." = "Rendu de la première image...";
 "Loading the initial volume data and preparing the atlas." = "Chargement des premières données du volume et préparation de l’atlas.";

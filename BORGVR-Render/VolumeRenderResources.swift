@@ -1,5 +1,23 @@
 import Metal
 import simd
+import os
+
+/// One opening request owns this state. The UI samples it without scheduling
+/// thousands of main-actor updates from the atlas worker.
+final class VolumeLoadingProgress: Sendable, Equatable {
+  enum Step: Sendable {
+    case creatingAtlas, overview, bricks(current: Int, total: Int, uploaded: Int), resources
+  }
+  struct State: Sendable {
+    var step: Step = .creatingAtlas
+    var openNow = false
+  }
+  private let state = OSAllocatedUnfairLock(initialState: State())
+  static func == (lhs: VolumeLoadingProgress, rhs: VolumeLoadingProgress) -> Bool { lhs === rhs }
+  var snapshot: State { state.withLock { $0 } }
+  func requestOpen() { state.withLock { $0.openNow = true } }
+  func update(_ step: Step) { state.withLock { $0.step = step } }
+}
 
 enum VolumeRenderResources {
   private static func physicalExtent(for metadata: BORGVRMetaData) -> SIMD3<Float> {
@@ -60,13 +78,15 @@ enum VolumeRenderResources {
   static func pageInInitialBricks(
     atlas: VolumeAtlas,
     dataset: BORGVRDatasetProtocol,
-    maximumCount: Int
+    maximumCount: Int,
+    progress: VolumeLoadingProgress? = nil
   ) throws {
+    defer { progress?.update(.resources) }
     let metadata = dataset.getMetadata()
     let start = metadata.brickMetadata.count - 2
     let count = min(maximumCount, metadata.brickMetadata.count - 1)
-    guard start >= 0, count > 0 else { return }
-    try atlas.pageIn(IDs: (0..<count).map { start - $0 })
+    guard start >= 0, count > 0, progress?.snapshot.openNow != true else { return }
+    try atlas.pageIn(IDs: (0..<count).map { start - $0 }, startup: progress)
   }
 }
 

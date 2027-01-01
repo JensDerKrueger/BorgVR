@@ -66,10 +66,7 @@ final class RemoteDataSource: DataSource {
   /// An optional logger for debug and error messages.
   private let logger: LoggerBase?
 
-  /// A scratch buffer used during decompression (allocated only if compression is enabled).
-  private var compressionScratchBuffer: UnsafeMutableRawPointer?
-  /// A temporary buffer used to hold compressed brick data.
-  private var compressedDataBuffer: UnsafeMutablePointer<UInt8>?
+  private var paging: InteractiveBrickStream?
   /// The expected full size in bytes of a brick.
   private var fullBrickSize: Int
 
@@ -120,27 +117,22 @@ final class RemoteDataSource: DataSource {
     // Compute the full brick size based on metadata.
     self.fullBrickSize = try metadata.fullBrickByteCount()
 
-    // Allocate compression buffers if compression is enabled.
-    if metadata.compression {
-      let scratchBufferSize = compression_decode_scratch_buffer_size(COMPRESSION_LZ4)
-      compressionScratchBuffer = UnsafeMutableRawPointer.allocate(
-        byteCount: scratchBufferSize,
-        alignment: MemoryLayout<UInt8>.alignment
-      )
-      compressedDataBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: fullBrickSize)
-    } else {
-      compressionScratchBuffer = nil
-      compressedDataBuffer = nil
-    }
     connectionRegistration = cancellation.register { [weak connection] in connection?.cancel() }
   }
 
-  func stop() { cancellation.cancel() }
+  // Only configured at open time, before publishing the dataset to the renderer.
+  func enableInteractivePaging() {
+    paging = InteractiveBrickStream(brickSize: fullBrickSize, requestLimit: maxBricksPerGetRequest)
+  }
+
+  func newRequest() { paging?.newRequest() }
+
+  func stop() {
+    cancellation.cancel()
+    paging?.newRequest()
+  }
 
   deinit {
-    // Clean up allocated buffers and cancel the connection.
-    compressionScratchBuffer?.deallocate()
-    compressedDataBuffer?.deallocate()
     connection.cancel()
   }
 
@@ -205,10 +197,15 @@ final class RemoteDataSource: DataSource {
    */
   func getFirstBrick(outputBuffer: UnsafeMutablePointer<UInt8>) throws {
     let minResBrick = metadata.brickMetadata.count - 1
-    try getBrick(index: minResBrick, outputBuffer: outputBuffer)
+    try readBrick(index: minResBrick, outputBuffer: outputBuffer, stream: nil)
   }
 
   func getRawBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>) throws -> Int? {
+    if let paging {
+      let bytes = try paging.read(index, from: self)
+      bytes.copyBytes(to: outputBuffer, count: bytes.count)
+      return bytes.count
+    }
     let bricks = try getRawBricks(indices: [index], outputBuffer: outputBuffer, outputBufferSize: fullBrickSize)
     return bricks.first?.size
   }
@@ -225,15 +222,18 @@ final class RemoteDataSource: DataSource {
    - Throws: An error if the brick cannot be loaded or decompressed.
    */
   func getBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>) throws {
-    requestLock.lock()
-    defer { requestLock.unlock() }
+    try readBrick(index: index, outputBuffer: outputBuffer, stream: paging)
+  }
 
+  private func readBrick(index: Int, outputBuffer: UnsafeMutablePointer<UInt8>,
+                         stream: InteractiveBrickStream?) throws {
     guard metadata.brickMetadata.indices.contains(index) else {
       throw BORGVRDataError.networkError(message: "Brick request contains an invalid index.")
     }
     let brickMeta = metadata.brickMetadata[index]
     try metadata.validateStoredBrickByteCount(brickMeta.size, fullBrickByteCount: fullBrickSize)
-    let responseData = try requestBrickData([index])
+    let responseData = try stream?.read(index, from: self)
+      ?? requestLock.withLock { try requestBrickData([index]) }
     guard responseData.count == brickMeta.size else {
       throw BORGVRDataError.networkError(
         message: "Received brick data size does not match the metadata."
@@ -241,19 +241,10 @@ final class RemoteDataSource: DataSource {
     }
 
     if metadata.compression && brickMeta.size < fullBrickSize {
-      guard let compBuffer = compressedDataBuffer, let scratchBuffer = compressionScratchBuffer else {
-        throw BORGVRDataError.compressionBuffersUnavailable
+      let decompressedSize = responseData.withUnsafeBytes { bytes in
+        compression_decode_buffer(outputBuffer, fullBrickSize,
+          bytes.bindMemory(to: UInt8.self).baseAddress!, brickMeta.size, nil, COMPRESSION_LZ4)
       }
-      responseData.copyBytes(to: compBuffer, count: responseData.count)
-
-      let decompressedSize = compression_decode_buffer(
-        outputBuffer,
-        fullBrickSize,
-        compBuffer,
-        brickMeta.size,
-        scratchBuffer,
-        COMPRESSION_LZ4
-      )
       if decompressedSize == 0 {
         throw BORGVRDataError.decompressionFailed
       } else if decompressedSize != fullBrickSize {
@@ -516,6 +507,98 @@ final class RemoteDataSource: DataSource {
     requestLock.lock()
     defer { requestLock.unlock() }
     return "\(currentOrigin.address):\(currentOrigin.port)"
+  }
+}
+
+/// Stages requested bricks in RAM when there is no disk cache. Only the overview
+/// is synchronous. The atlas retries missing pages on subsequent frames.
+private final class InteractiveBrickStream {
+  private let worker = DispatchQueue(label: "BorgVR.InteractiveBrickStream", qos: .userInitiated)
+  private let lock = NSLock()
+  private let brickSize: Int
+  private let batchSize: Int
+  private let capacity: Int
+  private var pending = ArraySlice<Int>()
+  private var queued = Set<Int>()
+  private var inFlight = Set<Int>()
+  private var running = false
+  private var ready = [Int: Data]()
+  private var order = [Int]()
+
+  init(brickSize: Int, requestLimit: Int) {
+    self.brickSize = brickSize
+    batchSize = min(requestLimit, 256, max(1, (4 << 20) / brickSize))
+    capacity = min(8192, max(1, (32 << 20) / brickSize))
+  }
+
+  func newRequest() {
+    // Drop obsolete camera requests, but keep completed and in-flight work.
+    lock.withLock {
+      pending.removeAll(keepingCapacity: true)
+      queued.removeAll(keepingCapacity: true)
+    }
+  }
+
+  func read(_ index: Int, from source: RemoteDataSource) throws -> Data {
+    let metadata = source.getMetadata()
+    guard metadata.brickMetadata.indices.contains(index) else {
+      throw BORGVRDataError.networkError(message: "Brick request contains an invalid index.")
+    }
+    try metadata.validateStoredBrickByteCount(metadata.brickMetadata[index].size, fullBrickByteCount: brickSize)
+    return try lock.withLock {
+      if let data = ready[index] { return data }
+      if !inFlight.contains(index), queued.insert(index).inserted {
+        pending.append(index)
+      }
+      if !running {
+        running = true
+        worker.async(execute: DispatchWorkItem { [weak source] in
+          if let source { self.fetch(from: source) }
+        })
+      }
+      throw BORGVRDataError.brickNotYetAvailable(index: index)
+    }
+  }
+
+  private func fetch(from source: RemoteDataSource) {
+    let size = batchSize * brickSize
+    let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: size)
+    defer { buffer.deallocate() }
+    while true {
+      let indices = lock.withLock {
+        let batch = Array(pending.prefix(batchSize))
+        pending.removeFirst(batch.count)
+        queued.subtract(batch)
+        inFlight = Set(batch)
+        if batch.isEmpty { running = false }
+        return batch
+      }
+      if indices.isEmpty { return }
+      do {
+        let bricks = try source.getRawBricks(indices: indices, outputBuffer: buffer, outputBufferSize: size)
+        var offset = 0
+        let payloads = bricks.map { brick in
+          defer { offset += brick.size }
+          return Data(bytes: buffer.advanced(by: offset), count: brick.size)
+        }
+        lock.withLock {
+          let evict = max(0, order.count + indices.count - capacity)
+          for index in order.prefix(evict) { ready[index] = nil }
+          order.removeFirst(evict)
+          for (index, data) in zip(indices, payloads) { ready[index] = data }
+          order.append(contentsOf: indices)
+          inFlight.removeAll(keepingCapacity: true)
+        }
+      } catch {
+        // The transport performs failover. Retry on demand rather than spinning
+        // through a full frame's requests while the server is unreachable.
+        lock.withLock {
+          inFlight.removeAll()
+          running = false
+        }
+        return
+      }
+    }
   }
 }
 

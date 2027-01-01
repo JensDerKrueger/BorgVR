@@ -252,6 +252,7 @@ final actor VisionVolumeRenderer {
        dataset: BORGVRDatasetProtocol,
        datasetID: String,
        requestID: UUID,
+       progress: VolumeLoadingProgress,
        initialFrameSnapshot: BorgVRFrameSnapshot,
        mixedImmersion: Bool,
        immersiveInteraction: ImmersiveInteraction,
@@ -332,6 +333,7 @@ final actor VisionVolumeRenderer {
         transferFunctions: renderTransferFunctions.activeTransferFunctions,
         isoValue: initialFrameSnapshot.visualization.isoValue,
         astcBlockSize: StoredAppModel.int("atlasCompression"),
+        startup: progress,
         logger: logger
       )
       logger?.dev("VolumeAtlas created successfully.")
@@ -345,7 +347,8 @@ final actor VisionVolumeRenderer {
       try VolumeRenderResources.pageInInitialBricks(
         atlas: volumeAtlas,
         dataset: borgData,
-        maximumCount: maxInitialBricks
+        maximumCount: maxInitialBricks,
+        progress: progress
       )
       logger?.dev("Initial bricks paged in successfully.")
     } catch {
@@ -2467,6 +2470,8 @@ extension VisionVolumeRenderer {
           activeDataset.uniqueId == datasetID else { return }
     let initialFrameSnapshot = session.currentFrameSnapshot()
     let mixedImmersion = runtimeAppModel.mixedImmersionStyle
+    let progress = VolumeLoadingProgress()
+    runtimeAppModel.setDatasetBufferingPhase(.volume(progress), requestID: requestID)
     runtimeAppModel.renderTask?.cancel()
     runtimeAppModel.renderTask = Task(executorPreference: VisionVolumeRendererTaskExecutor.shared) {
       do {
@@ -2478,6 +2483,7 @@ extension VisionVolumeRenderer {
           dataset: dataset,
           datasetID: datasetID,
           requestID: requestID,
+          progress: progress,
           initialFrameSnapshot: initialFrameSnapshot,
           mixedImmersion: mixedImmersion,
           immersiveInteraction: immersiveInteraction,

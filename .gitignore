@@ -37,6 +37,12 @@ BORGVRServerCPP/src/GeneratedWebAssets.h
 *.vsidx
 *.vcxproj.user
 
+# Visual Studio server build output and intermediate files
+/BORGVRServerCPP/ARM64/
+/BORGVRServerCPP/x64/
+/BORGVRServerCPP/BorgVRServer/ARM64/
+/BORGVRServerCPP/BorgVRServer/x64/
+
 # Local coding instructions
 /AGENTS.md
 

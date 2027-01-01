@@ -186,6 +186,7 @@ final class AppModel: ObservableObject {
   @Published private(set) var activeDatasetMetadata: BORGVRMetaData?
   private(set) var automaticallyLoadsDatasetState = true
   @Published private(set) var datasetBufferingPhase = DatasetBufferingPhase.loadingData
+  @Published private(set) var datasetCacheFailure: RemoteCacheMappingFailure?
   let datasetStreaming = DatasetStreamingProgress()
   var isDatasetStreaming: Bool { datasetStreaming.isStreaming }
   private var streamingObservation: AnyCancellable?
@@ -1076,13 +1077,20 @@ final class AppModel: ObservableObject {
     return true
   }
 
-  func markRenderedDatasetFailed(key: String) {
+  func markRenderedDatasetFailed(key: String, error: Error) {
     renderedDatasetKey = ""
     failedRenderedDatasetKey = key
     activeDatasetMetadata = nil
+    datasetCacheFailure = error as? RemoteCacheMappingFailure
+  }
+
+  func dismissDatasetCacheFailure() {
+    guard datasetCacheFailure != nil else { return }
+    closeDataset(destination: groupSessionHost ? .datasetSelection : .sharePlayWaiting(.datasetSource))
   }
 
   private func resetRenderedDatasetState() {
+    datasetCacheFailure = nil
     datasetStreaming.track(nil)
     renderedDatasetKey = ""
     failedRenderedDatasetKey = ""

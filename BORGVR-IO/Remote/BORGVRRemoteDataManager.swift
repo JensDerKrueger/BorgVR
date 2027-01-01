@@ -502,11 +502,13 @@ class BORGVRRemoteDataManager {
    - datasetID: The dataset identifier.
    - timeout: The timeout for establishing the connection.
    - localCacheFilename: An optional local cache file name.
+   - allowUncachedStreaming: For interactive viewing only. Downloads require a working cache.
    - Returns: A BORGVRRemoteData instance representing the open dataset.
    - Throws: An error if the connection fails.
    */
   func openDataset(datasetID: String, timeout: Double,
                    localCacheFilename: String? = nil,
+                   allowUncachedStreaming: Bool = false,
                    originProvider: @escaping DatasetOriginProvider = { [] }) throws -> BORGVRRemoteData  {
     guard !connectionOwnershipTransferred else {
       throw BORGVRRemoteDataManagerError.connectionFailed(
@@ -519,6 +521,7 @@ class BORGVRRemoteDataManager {
       datasetID: datasetID,
       maxBricksPerGetRequest: maxBricksPerGetRequest,
       targetFilename: localCacheFilename,
+      allowUncachedStreaming: allowUncachedStreaming,
       primaryOrigin: DatasetOrigin(
         address: host,
         port: Int(port),

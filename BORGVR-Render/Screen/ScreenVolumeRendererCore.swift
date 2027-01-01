@@ -203,6 +203,8 @@ final class ScreenVolumeRendererCore {
 
   func updateIfNeeded(for view: MTKView) async -> ScreenDatasetUpdate {
     guard !detached else { return .unchanged }
+    // Presenting the cache alert itself can trigger another SwiftUI update.
+    guard appModel.datasetCacheFailure == nil else { return .unchanged }
     guard !updatingDataset else { return .unchanged }
     updatingDataset = true
     defer { updatingDataset = false }
@@ -546,8 +548,14 @@ final class ScreenVolumeRendererCore {
         if let cacheFilename {
           appModel.logger.dev("Remote dataset will be cached at \(cacheFilename)")
         }
-        let remoteDataset = try await ScreenRemoteDatasetOpen(origin: primaryOrigin, datasetID: datasetID,
-          timeout: appSettings.timeout, cacheFilename: cacheFilename, logger: appModel.logger).open()
+        appModel.setDatasetBufferingPhase(.connecting, requestID: requestID)
+        let remoteDataset = try await InteractiveRemoteDatasetOpen(origin: primaryOrigin, datasetID: datasetID,
+          timeout: appSettings.timeout, cacheFilename: cacheFilename, logger: appModel.logger,
+          originProvider: {
+            DatasetOriginCatalog.deduplicated([primaryOrigin] + DatasetOriginCatalog.shared.origins(for: datasetID))
+          }).open { [appModel] in
+            appModel.setDatasetBufferingPhase(.openingRemote, requestID: requestID)
+          }
         guard isCurrentDatasetRequest(requestID) else {
           remoteDataset.stop()
           throw CancellationError()
@@ -566,11 +574,13 @@ final class ScreenVolumeRendererCore {
 
     activeOversampling = Float(appSettings.oversampling)
     configurePerformanceTracking()
+    let progress = VolumeLoadingProgress()
+    appModel.setDatasetBufferingPhase(.volume(progress), requestID: requestID)
     let resources = try await ScreenDatasetPreparation(dataset: editableDataset, device: device,
       transferFunctions: renderingParameters.activeTransferFunctions.map { TransferFunction1D(copyFrom: $0) },
       isoValue: renderingParameters.isoValue, atlasSizeMB: appSettings.atlasSizeMB,
       astcBlockSize: appSettings.atlasCompression, initialBricks: appSettings.initialBricks,
-      minimumHashTableSizeMB: appSettings.minHashTableSize, logger: appModel.logger).prepare()
+      minimumHashTableSizeMB: appSettings.minHashTableSize, logger: appModel.logger).prepare(progress: progress)
     guard isCurrentDatasetRequest(requestID) else { throw CancellationError() }
     volumeAtlas = resources.atlas
     hashTable = resources.hashTable
@@ -1145,33 +1155,6 @@ final class ScreenVolumeRendererCore {
     guard !missingBricks.isEmpty else { return 0 }
     try? volumeAtlas.pageIn(IDs: missingBricks.map(Int.init).sorted(by: >))
     return missingBricks.count
-  }
-}
-
-private struct ScreenRemoteDatasetOpen: @unchecked Sendable {
-  struct Result: @unchecked Sendable { let dataset: BORGVRRemoteData }
-  let origin: DatasetOrigin
-  let datasetID: String
-  let timeout: TimeInterval
-  let cacheFilename: String?
-  let logger: LoggerBase?
-
-  func open() async throws -> BORGVRRemoteData {
-    let worker = Task.detached(priority: .userInitiated) {
-      let manager = BORGVRRemoteDataManager(host: origin.address, port: UInt16(origin.port),
-        authSecret: origin.password, logger: logger)
-      try Task.checkCancellation()
-      try manager.connect(timeout: timeout)
-      try Task.checkCancellation()
-      let dataset = try manager.openDataset(datasetID: datasetID, timeout: timeout,
-        localCacheFilename: cacheFilename, originProvider: {
-          DatasetOriginCatalog.deduplicated([origin] + DatasetOriginCatalog.shared.origins(for: datasetID))
-        })
-      return Result(dataset: dataset)
-    }
-    return try await withTaskCancellationHandler {
-      try await worker.value.dataset
-    } onCancel: { worker.cancel() }
   }
 }
 

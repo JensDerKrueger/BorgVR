@@ -803,6 +803,10 @@
 "Automatically check for updates" = "Buscar actualizaciones automáticamente";
 "BorgVR periodically checks the App Store for new versions and displays a notification when an update is available." = "BorgVR consulta periódicamente el App Store en busca de nuevas versiones y muestra un aviso cuando hay una actualización disponible.";
 "Dataset origin cache" = "Caché de orígenes de conjuntos de datos";
+"Delete Incomplete Downloads" = "Eliminar descargas incompletas";
+"Delete incomplete downloads?" = "¿Eliminar las descargas incompletas?";
+"Partial local copies will be deleted. Active downloads and complete datasets will be kept." = "Se eliminarán las copias locales parciales. Se conservarán las descargas activas y los conjuntos de datos completos.";
+"Deleted cache files: %lld" = "Archivos de caché eliminados: %lld";
 "Clear Dataset Origin Cache" = "Vaciar caché de orígenes";
 "Clear Dataset Origin Cache?" = "¿Vaciar la caché de orígenes?";
 "BorgVR will forget all previously discovered dataset sources." = "BorgVR olvidará todas las fuentes de conjuntos de datos descubiertas anteriormente.";
@@ -1148,7 +1152,16 @@
 "Show dataset bounding box" = "Mostrar el cuadro delimitador del conjunto de datos";
 "Dataset bounding box" = "Cuadro delimitador del conjunto de datos";
 "Buffering..." = "Almacenando en búfer...";
+"Local cache failed" = "Error de caché local";
+"The local dataset cache could not be mapped. To stream without a local copy, turn off local caching in Settings." = "No se pudo asignar la caché local del conjunto de datos a la memoria. Para transmitir sin una copia local, desactiva el almacenamiento de una copia local en Ajustes.";
+"Connecting to dataset server..." = "Conectando al servidor de datos...";
+"Opening remote dataset..." = "Abriendo el conjunto de datos remoto...";
+"Allocating volume atlas..." = "Creando el atlas de volumen...";
+"Loading overview brick..." = "Cargando el bloque de vista general...";
+"Brick %lld of %lld · %lld uploaded" = "Bloque %lld de %lld · %lld subidos";
+"Open render window now" = "Abrir la vista de renderizado ahora";
 "Streaming... %@ available locally" = "Transmitiendo... %@ disponible localmente";
+"Streaming... less than %@ available locally" = "Transmitiendo... menos del %@ disponible localmente";
 "Preparing renderer..." = "Preparando el renderizador...";
 "Rendering first frame..." = "Renderizando la primera imagen...";
 "Loading the initial volume data and preparing the atlas." = "Cargando los datos iniciales del volumen y preparando el atlas.";

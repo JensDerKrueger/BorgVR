@@ -33,7 +33,7 @@ enum VisionVolumeRendererBootstrap {
   @MainActor
   static func run(layerRenderer: LayerRenderer,
                   session: VisionBorgVRSession,
-                  speechGesture: VisionSpeechGesture.Handler?) {
+                  speechGesture: VisionSpeechGesture.Handler?) async {
 
     let runtimeAppModel = session.runtimeState
     let storedAppModel = session.settingsState
@@ -41,9 +41,10 @@ enum VisionVolumeRendererBootstrap {
 
     SpatialControllerEventRouting.install()
 
-    guard let activeDataset = runtimeAppModel.activeDataset else {
-      runtimeAppModel.requestDatasetClose(destination: .datasetSelection)
-      return
+    guard case .opening(let activeDataset, let requestID) = runtimeAppModel.datasetSessionState else { return }
+    func isCurrent() -> Bool {
+      guard case .opening(_, let currentID) = runtimeAppModel.datasetSessionState else { return false }
+      return currentID == requestID && !Task.isCancelled
     }
 
     // Acquire dataset (local vs remote)
@@ -56,50 +57,25 @@ enum VisionVolumeRendererBootstrap {
         case .remote(let address, let port, let password):
           let primaryOrigin = DatasetOrigin(address: address, port: port, password: password)
           let datasetID = activeDataset.identifier
-          let manager = BORGVRRemoteDataManager(
-            host: address,
-            port: UInt16(port),
-            authSecret: password,
-            logger: runtimeAppModel.logger
-          )
-          try manager.connect(timeout: storedAppModel.timeout)
-
-          if let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-
-            // make sure runtimeAppModel.activeDataset is an actual UUID
-            let fileURLString: String?
-            if UUID(uuidString: activeDataset.identifier) != nil {
-              fileURLString = documentsURL.appendingPathComponent("\(activeDataset.identifier).data").path
-            } else {
-              fileURLString = nil
+          let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+          let cache = storedAppModel.makeLocalCopy && UUID(uuidString: datasetID) != nil
+            ? documents?.appendingPathComponent("\(datasetID).data").path : nil
+          runtimeAppModel.setDatasetBufferingPhase(.connecting, requestID: requestID)
+          let remote = try await InteractiveRemoteDatasetOpen(origin: primaryOrigin, datasetID: datasetID,
+            timeout: storedAppModel.timeout, cacheFilename: cache, logger: runtimeAppModel.logger,
+            originProvider: {
+              DatasetOriginCatalog.deduplicated([primaryOrigin] + DatasetOriginCatalog.shared.origins(for: datasetID))
+            }).open {
+              runtimeAppModel.setDatasetBufferingPhase(.openingRemote, requestID: requestID)
             }
-
-            dataset = try manager.openDataset(
-              datasetID: datasetID,
-              timeout: storedAppModel.timeout,
-              localCacheFilename: storedAppModel.makeLocalCopy ? fileURLString : nil,
-              originProvider: {
-                DatasetOriginCatalog.deduplicated(
-                  [primaryOrigin] + DatasetOriginCatalog.shared.origins(for: datasetID)
-                )
-              }
-            )
-
-          } else {
-            dataset = try manager.openDataset(
-              datasetID: datasetID,
-              timeout: storedAppModel.timeout,
-              originProvider: {
-                DatasetOriginCatalog.deduplicated(
-                  [primaryOrigin] + DatasetOriginCatalog.shared.origins(for: datasetID)
-                )
-              }
-            )
-          }
+          guard isCurrent() else { remote.stop(); return }
+          dataset = remote
       }
       try dataset.getMetadata().requireUnsignedProcessing()
     } catch {
+      guard isCurrent() else { return }
       runtimeAppModel.datasetStreaming.track(nil)
+      runtimeAppModel.datasetCacheFailure = error as? RemoteCacheMappingFailure
       runtimeAppModel.logger.error("Failed to load dataset: \(error.localizedDescription)")
       runtimeAppModel.requestDatasetClose(
         destination: runtimeAppModel.groupSessionHost
