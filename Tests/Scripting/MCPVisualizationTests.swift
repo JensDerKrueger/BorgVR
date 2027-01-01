@@ -199,7 +199,7 @@ struct MCPVisualizationTests {
     let suiteName = "BorgVRMCPTests-\(UUID())"
     let isolated = UserDefaults(suiteName: suiteName)!
     defer { isolated.removePersistentDomain(forName: suiteName) }
-    let store = BorgVRSettingsStore(defaultValues: ["oversampling": 2.0, "enableMCPServer": false,
+    let store = BorgVRSettingsStore(defaultValues: ["oversampling": 2.0, "lodBlending": true, "enableMCPServer": false,
       "mcpServerPort": 8765, "mcpAccessToken": ""], defaults: isolated)
     _ = NSApplication.shared
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -797,6 +797,8 @@ struct MCPVisualizationTests {
     savestate "\(root.path)/script.json"
     reset
     loadstate "\(root.path)/script.json"
+    savesettings "\(root.path)/portable"
+    loadsettings "\(root.path)/portable"
     savesettings "\(root.path)/script.borgvrsettings" true
     resetsettings
     loadsettings "\(root.path)/script.borgvrsettings"
@@ -816,6 +818,11 @@ struct MCPVisualizationTests {
       try await Task.sleep(for: .milliseconds(10))
     }
     try expect(runner.lastScriptResult == .finished, "GSC failed: \(runner.scriptLogText)")
+    let portable = try Data(contentsOf: root.appendingPathComponent("portable.borgvrsettings"))
+    let archive = try JSONSerialization.jsonObject(with: portable) as? [String: Any]
+    let exportedSettings = archive?["settings"] as? [String: Any]
+    try expect(archive?["includesCredentials"] as? Bool == false && exportedSettings?["mcpAccessToken"] == nil &&
+               exportedSettings?["lodBlending"] is Bool, "GSC default settings export lost LOD blending or included credentials")
     let scriptedCapture = try Data(contentsOf: root.appendingPathComponent("script-extended.borgvrcapture"))
     try expect(scriptedCapture.prefix(8) == Data("BVRPOS1\n".utf8), "GSC did not save the extended screenshot")
     try expect(try service.windowState().frameSizePixels == [frameWidth, frameHeight] &&

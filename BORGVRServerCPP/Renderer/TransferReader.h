@@ -1,5 +1,6 @@
 #pragma once
 #include "Volume.h"
+#include <cctype>
 #include <cmath>
 #include <set>
 #include <sstream>
@@ -49,8 +50,9 @@ struct Reader {
     do { check(++i<=limit);read(); } while (take(','));
     check(take(']'));
   }
-  template<class F> void fields(F read) {
+  template<class F> void fields(F read, bool allowEmpty=false) {
     check(take('{'));
+    if (allowEmpty && take('}')) return;
     std::set<std::string> seen;
     do {
       auto name=word();
@@ -58,6 +60,33 @@ struct Reader {
       read(name);
     } while (take(','));
     check(take('}'));
+  }
+  // Swift settings may contain unrelated UI, server or platform values.
+  // Consume them without retaining (or later exporting) their contents.
+  void skipValue(unsigned depth=0) {
+    check(depth<32);
+    input>>std::ws;
+    switch (input.peek()) {
+      case '{': fields([&](const std::string&){skipValue(depth+1);},true); break;
+      case '[': list(100000,[&]{skipValue(depth+1);}); break;
+      case '"':
+        input.get();
+        for (;;) {
+          int c=input.get();
+          check(c>=32);
+          if (c=='"') break;
+          if (c=='\\') {
+            c=input.get();
+            if (c=='u') {
+              for (int i=0;i<4;++i) check(std::isxdigit(input.get()));
+            } else check(c>=0 && std::string("\"\\/bfnrt").find(char(c))!=std::string::npos);
+          }
+        }
+        break;
+      case 'n': for (char c:std::string("null")) check(input.get()==c); break;
+      case 't': case 'f': boolean(); break;
+      default: { double n; check(bool(input>>n) && std::isfinite(n)); }
+    }
   }
   template<size_t N> std::array<float,N> vec(float lo=0,float hi=1) {
     std::array<float,N> v;

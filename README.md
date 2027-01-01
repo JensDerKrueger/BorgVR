@@ -468,9 +468,14 @@ Older v5-only clients and servers need updating before they can open v6 files.
 - `save_settings`, `reset_settings` (requires `confirm: true`), and `load_settings` provide a
   backup/reset/restore workflow using UI-compatible `.borgvrsettings` files. Credentials are
   exported only with `include_credentials: true`. Load/reset preserve the running MCP connection's
-  enable, port, authentication and TLS settings. GSC exposes `savesettings filename includeCredentials`,
-  `resetsettings`, and `loadsettings`. MCP save tools refuse existing files unless `overwrite: true`;
-  paths refer to the app device and must be sandbox-accessible.
+  enable, port, authentication and TLS settings. MCP save tools refuse existing files unless
+  `overwrite: true`; paths refer to the app device and must be sandbox-accessible.
+- Both macOS and Vulkan GSC accept `savesettings "preset"` and `loadsettings "preset"`
+  without an open dataset. The default extension is `.borgvrsettings`; saving replaces the file
+  and excludes credentials. macOS also supports `savesettings "preset" true` to include credentials
+  and `resetsettings` to restore defaults. Vulkan reads and writes [renderer preferences](BORGVRServerCPP/Renderer/README.md#swift-file-exchange)
+  only, not a backup of the app's local services or accounts. Use `savestate` / `loadstate`
+  separately for a dataset's camera, clipping, lighting and transfer functions.
 - Opening a dataset through MCP or GSC bypasses automatic loading of transfer functions, view/panel
   state, objects, measurements and the last selected edit state. Automation starts from the original
   volume and default visualization parameters; explicit load commands remain available. Interactive

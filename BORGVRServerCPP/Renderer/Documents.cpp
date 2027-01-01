@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <random>
+#include <type_traits>
 
 namespace server_renderer {
 namespace document {
@@ -48,6 +49,117 @@ static void write(const fs::path& path,const std::string& data) {
     throw;
   }
 }
+
+// One allowlist for import and export. These are session preferences, not
+// dataset state: never touch TFs, pose, edits or a running server's services.
+struct Settings {
+  View& view;
+  bool jitter=view.sampleJitter!=SampleJitter::Off;
+  bool blue=jitter?view.sampleJitter==SampleJitter::BlueNoise:view.blueNoiseWhenOff;
+  int lod=view.lod?int(*view.lod):-1;
+  std::string sampling="static";
+
+  template<class Field> void fields(Field field) {
+    field("screenSpaceError",view.screenSpaceError,.001f,100);
+    field("oversampling",view.oversampling,View::minOversampling,View::maxOversampling);
+    field("oversamplingMode",sampling);
+    field("sampleJitter",jitter);
+    field("blueNoiseJitter",blue);
+    field("alphaEpsilon",view.epsilon);
+    field("subbrickSkipping",view.subbrickSkipping);
+    field("opacityAdaptiveSampling",view.adaptive);
+    field("lodBlending",view.lodBlending);
+    field("parallelProjection",view.parallel);
+    field("screenFieldOfView",view.fov,10,120);
+    field("showDatasetBoundingBox",view.box);
+    field("normalizeIsoSurfaceExport",view.normalizeIsoSurfaceExport);
+    field("renderBackgroundMode",view.backgroundMode);
+    for (unsigned i=0;i<2;++i) {
+      std::string key=i?"renderBackgroundSecondary":"renderBackgroundPrimary";
+      field(key+"Red",view.background[i][0]);
+      field(key+"Green",view.background[i][1]);
+      field(key+"Blue",view.background[i][2]);
+      field(key+"Alpha",view.backgroundAlpha[i]);
+    }
+    // Swift ignores these headless-only fields. Its showBrickVisualization
+    // preference controls button visibility, not the diagnostic render mode.
+    field("vulkanWidth",view.width,1,8192);
+    field("vulkanHeight",view.height,1,8192);
+    field("vulkanBrickLOD",lod,-1,4096);
+    field("vulkanShowBricks",view.bricks);
+    field("vulkanResidentBricks",view.resident);
+    field("vulkanEmptyBricks",view.empty);
+    field("vulkanMissingBricks",view.missing);
+    field("vulkanHideObjects",view.hideMarkers);
+    field("vulkanHideMeasurements",view.hideMeasurements);
+    field("vulkanMeasurementLabels",view.measurementLabels);
+  }
+
+  std::string encode() {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<std::setprecision(9)<<std::boolalpha
+       <<"{\n  \"format\": \"BorgVR Settings\",\n  \"formatVersion\": 1,\n"
+         "  \"includesCredentials\": false,\n  \"settings\": {\n";
+    // Swift's atlasSizeMB has a 128 MiB minimum.
+    out<<"    \""<<(view.cacheMiB<128?"vulkanBrickCacheMiB":"atlasSizeMB")<<"\": "<<view.cacheMiB;
+    fields([&](const std::string& key,const auto& value,float lo=0,float hi=1) {
+      using T=std::decay_t<decltype(value)>;
+      out<<",\n    \""<<key<<"\": ";
+      if constexpr (std::is_same_v<T,std::string>) out<<std::quoted(value);
+      else {
+        if (!(value>=lo && value<=hi)) throw std::runtime_error("setting outside archive range: "+key);
+        out<<value;
+      }
+    });
+    return out.str()+"\n  }\n}\n";
+  }
+
+  void decode(const std::string& bytes) {
+    Reader in(bytes);
+    bool format=false, version=false, settings=false, cache=false;
+    auto integer=[&](float lo,float hi) {
+      auto n=in.number(lo,hi);
+      check(n==std::floor(n));
+      return int(n);
+    };
+    in.fields([&](const std::string& name){
+      if (name=="format") format=in.word()=="BorgVR Settings";
+      else if (name=="formatVersion") version=in.number()==1;
+      else if (name=="includesCredentials") in.boolean();
+      else if (name=="settings") {
+        settings=true;
+        in.fields([&](const std::string& key){
+          if (key=="atlasSizeMB" || key=="vulkanBrickCacheMiB") {
+            check(!cache);
+            cache=true;
+            view.cacheMiB=key=="atlasSizeMB"?std::min(4096,integer(128,1000000)):integer(1,4096);
+            return;
+          }
+          bool found=false;
+          fields([&](const std::string& field,auto& value,float lo=0,float hi=1){
+            if (field!=key) return;
+            found=true;
+            using T=std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T,bool>) value=in.boolean();
+            else if constexpr (std::is_same_v<T,std::string>) value=in.word();
+            else if constexpr (std::is_integral_v<T>) value=integer(lo,hi);
+            else value=in.number(lo,hi);
+          });
+          if (!found) in.skipValue();
+        },true);
+      } else in.skipValue();
+    });
+    in.finish();
+    check(format && version && settings);
+    check(sampling=="static" || sampling=="dynamic");
+    const auto& mode=view.backgroundMode;
+    check(mode=="system" || mode=="solid" || mode=="gradient" || mode=="passthrough");
+    view.sampleJitter=!jitter?SampleJitter::Off:blue?SampleJitter::BlueNoise:SampleJitter::Hash;
+    view.blueNoiseWhenOff=blue;
+    if (lod<0) view.lod.reset(); else view.lod=uint32_t(lod);
+  }
+};
 
 static std::string uuidText(const std::string& bytes) {
   std::ostringstream result;
@@ -750,6 +862,18 @@ void SceneSession::registerDocuments(GSCInterpreter& gsc,View& v,std::ostream& l
       transfer(v,metadata,a,std::string(command).find("save")==0);
     },true);
   }
+  gsc.fileCommand("savesettings",[&v](const Args& a){
+    if (a.size()!=1 && !(a.size()==2 && (a[1]=="false" || a[1]=="0")))
+      throw std::runtime_error("expected savesettings <file> [false]; Vulkan does not export credentials");
+    write(file(a[0],".borgvrsettings"),Settings{v}.encode());
+  });
+  gsc.fileCommand("loadsettings",[&v](const Args& a){
+    check(a.size()==1);
+    auto bytes=read(file(a[0],".borgvrsettings"),24*1024*1024);
+    View next=v;
+    Settings{next}.decode(bytes);
+    v=std::move(next);
+  });
   for (auto command:{"savestate","savevisualizationstate"}) {
     gsc.fileCommand(command,[this,&v,opened](const Args& a){
       opened(); check(a.size()==1);

@@ -203,6 +203,7 @@ loadvisualizationstate(string)
 setviewstate(string)
 # UI-compatible settings archive. Bool explicitly opts into including credentials.
 # Load/reset preserve the current MCP connection settings.
+savesettings(string)
 savesettings(string,bool)
 loadsettings(string)
 resetsettings()

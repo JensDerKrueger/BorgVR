@@ -205,6 +205,12 @@ async function main() {
       }
       check(probe.volumeVariants.size === 16 && ![...probe.volumeVariants.values()].includes(second),
         "Volume pipeline cache is not bounded by recency");
+      probe.blendLOD = true;
+      const blended = select(0);
+      await blended.ready;
+      check(blended !== first && blended.constants.blendLOD === 1, "Missing blended LOD variant");
+      probe.blendLOD = false;
+      check(select(0) === first, "Near view did not reuse the single-level pipeline");
 
       const renderer = new CoordinateCubeRenderer(document.querySelector("canvas"));
       const errors = [];
@@ -741,11 +747,13 @@ async function main() {
     await page.locator("#info-button").click();
     const performancePanel = page.locator('[data-ui-panel="render-performance"]');
     if (!await performancePanel.evaluate(element => element.open)) await performancePanel.locator("summary").click();
-    const toggle = page.locator('[data-render-optimization="subbrickSkipping"]');
-    assert.ok(await toggle.isChecked());
-    await toggle.uncheck();
-    assert.equal(await page.evaluate(() => localStorage.getItem("borgvr.subbrickSkipping")), "0");
-    await toggle.check();
+    for (const setting of ["subbrickSkipping", "lodBlending"]) {
+      const toggle = page.locator(`[data-render-optimization="${setting}"]`);
+      assert.ok(await toggle.isChecked());
+      await toggle.uncheck();
+      assert.equal(await page.evaluate(key => localStorage.getItem("borgvr." + key), setting), "0");
+      await toggle.check();
+    }
     await page.locator("#controls-collapse-button").click();
     await page.locator("#info-button").click();
     await page.locator(".provenance-list").scrollIntoViewIfNeeded();

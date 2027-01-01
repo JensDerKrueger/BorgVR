@@ -592,7 +592,34 @@ struct VulkanContext::Native::Texture {
     // prefetched IDs before collecting another batch from the bitmap.
     for (auto id:ids) bits[id/32]&=~(1u<<(id%32));
     bool ready=!ids.empty();
-    for (uint32_t i=0;i<words && pending.size()<batch;++i) {
+    // Rays need both pages at once. Reserve pairs before filling the usual
+    // FIFO batch, keeping resident partners out of the overwrite interval.
+    size_t limit=batch;
+    if (frame.blendLOD && owners.size()<resident.size() && !ready) {
+      for (uint32_t i=0;i<frame.pairSlots && ids.size()<limit;++i) {
+        const auto* pair=table+frame.settings-3-2*i;
+        if (!pair[0]) continue;
+        const uint32_t a=pair[0]-1, b=pair[1]-1;
+        if (a>=resident.size() || b>=resident.size()) throw std::runtime_error("invalid LOD pair");
+        const auto partner=std::max(table[a],table[b]);
+        if (partner>=2) {
+          size_t slot=partner-2;
+          if (ids.empty() && slot==hand) hand=(hand+1)%owners.size();
+          size_t distance=(slot+owners.size()-hand)%owners.size();
+          if (distance<=ids.size()) continue;
+          limit=std::min(limit,distance);
+        }
+        for (auto id:{a,b}) {
+          auto bit=1u<<(id%32);
+          if ((bits[id/32]&bit) && ids.size()<limit) {
+            ids.push_back(id);
+            bits[id/32]&=~bit;
+          }
+        }
+      }
+    }
+    const bool paired=!ready && !ids.empty();
+    for (uint32_t i=0;i<words && pending.size()<batch && (!paired || ids.size()<limit);++i) {
       if (!bits[i]) continue;
       for (uint32_t j=0;j<32 && pending.size()<batch;++j) {
         if (!(bits[i]&(1u<<j))) continue;
@@ -600,6 +627,7 @@ struct VulkanContext::Native::Texture {
         if (id>=resident.size() || table[id]) throw std::runtime_error("invalid GPU brick request");
         if (!ready && ids.size()<batch) ids.push_back(id);
         else pending.push_back(id);
+        if (paired && ids.size()==limit) break;
       }
     }
     if (ids.empty()) return false;
@@ -755,13 +783,14 @@ struct VulkanContext::Native::Frame {
   VkBuffer imageBuffer() const { return camera && vk.discrete ? deviceImage.buffer : readback.buffer; }
   VkBuffer pageBuffer() const { return vk.discrete ? devicePages.buffer : paging.buffer; }
   Commands work;
-  bool picking=false;
+  bool picking=false, blendLOD=false;
   // Page table and requests use global brick IDs; each ray may visit several LODs.
   uint32_t brickCount = 0, transferOffset = 0;
   std::unique_ptr<MeshPass> meshPass;
   uint32_t meshOffset=0;
   static constexpr uint32_t levelOffset = 41; // raycast.comp: four words per level after 1D TF bounds
   uint32_t partialSlots=0, maskOffset=0, cursors=0;
+  static constexpr uint32_t pairSlots=256; // Hash slots in raycast.comp.
   uint32_t lookupBegin=0, lookupEnd=0;
   bool lookupDirty=true;
   uint32_t settings = 0, accumulator = 0;
@@ -772,7 +801,7 @@ struct VulkanContext::Native::Frame {
   VkShaderModule shader{};
   VkPipelineLayout layout{};
   static constexpr uint32_t diagnosticMode=6;
-  VkPipeline pipeline{}, brushPipeline{}, uploadPipeline{}, lz4Pipeline{}, classification{}, pipelines[6*4*2+1]{};
+  VkPipeline pipeline{}, brushPipeline{}, uploadPipeline{}, lz4Pipeline{}, classification{}, pipelines[6*4*2*2+1]{};
   VkDescriptorSetLayout bindings{};
   VkDescriptorPool pool{};
   VkDescriptorSet descriptors{};
@@ -850,7 +879,9 @@ struct VulkanContext::Native::Frame {
     // Mask addresses stay fixed across resizes and TF changes. Only feedback crosses back per pass.
     const bool skip=camera->subbrickSkipping && atlas.maskStride;
     partialSlots = brickCount + (brickCount+31)/32;
-    settings = partialSlots + (skip ? (stats.capacity+31)/32 : 0) + 1;
+    // Keep offsets stable when switching pipelines for the same atlas.
+    const uint32_t pairWords=stats.capacity<brickCount ? 2*pairSlots : 0;
+    settings = partialSlots + (skip ? (stats.capacity+31)/32 : 0) + pairWords + 1;
     transferOffset = settings + levelOffset + 4*uint32_t(src.levels.size());
     maskOffset=transferOffset;
     if (skip) transferOffset+=stats.capacity*atlas.maskStride;
@@ -923,6 +954,7 @@ struct VulkanContext::Native::Frame {
       pixelAngle*camera->screenSpaceError/(height*voxelSize),
       (View::nearZ-View::cameraDistance)/camera->zoom, (View::farZ-View::cameraDistance)/camera->zoom};
     std::memcpy(config+21,projection,sizeof(projection));
+    blendLOD=stats.capacity>=2 && camera->needsLODBlend(src,projection[1]);
     config[25]=camera->lod.value_or(UINT32_MAX);
     config[26]=uint32_t(src.levels.size()-1);
     // Word 27 accumulates the LODs actually traversed, including empty bricks.
@@ -1127,7 +1159,7 @@ struct VulkanContext::Native::Frame {
     const uint32_t channels=camera?vk.volume->source.channels:1;
     const uint32_t adaptive=camera && mode!=2 && camera->adaptive;
     const bool diagnostic=camera && camera->bricks;
-    auto& cached=pipelines[diagnostic?diagnosticMode*8:(mode*4+channels-1)*2+adaptive];
+    auto& cached=pipelines[diagnostic?diagnosticMode*16:((mode*4+channels-1)*2+adaptive)*2+blendLOD];
     if (cached) { pipeline=cached; return; }
     auto compute = init<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
     compute.layout = layout;
@@ -1137,14 +1169,14 @@ struct VulkanContext::Native::Frame {
     compute.stage.pName = "main";
     // Frame and its pipeline cache are discarded whenever the atlas changes.
     // The offscreen probe has neither a volume nor specialization constants.
-    std::array<uint32_t,9> values{};
+    std::array<uint32_t,10> values{};
     std::array<VkSpecializationMapEntry,values.size()> entries{};
     const VkSpecializationInfo specialization{uint32_t(entries.size()),entries.data(),sizeof(values),values.data()};
     if (camera) {
       const auto& atlas=*vk.volume;
       const auto& src=atlas.source;
       values={diagnostic?diagnosticMode:mode,channels,adaptive,src.side,src.border,
-              atlas.columns,atlas.rows,atlas.layers,src.stride()};
+              atlas.columns,atlas.rows,atlas.layers,src.stride(),uint32_t(blendLOD)};
       for (uint32_t i=0;i<entries.size();++i)
         entries[i]={i,i*uint32_t(sizeof(uint32_t)),sizeof(uint32_t)};
       compute.stage.pSpecializationInfo=&specialization;
@@ -1648,7 +1680,8 @@ void VulkanContext::renderFrame(const View& view, std::vector<Vec3>* positions, 
     throw std::runtime_error("invalid projection");
   if (!view.width || view.width > 8192 || !view.height || view.height > 8192)
     throw std::runtime_error("invalid render dimensions");
-  if (!(view.oversampling>=.25f && view.oversampling<=16)) throw std::runtime_error("invalid oversampling");
+  if (!(view.oversampling>=View::minOversampling && view.oversampling<=View::maxOversampling))
+    throw std::runtime_error("invalid oversampling");
   // Diagnostic rays have no volume hit. An auxiliary volume pass here would
   // change the very residency state the extended screenshot is measuring.
   if (positions && view.bricks) {

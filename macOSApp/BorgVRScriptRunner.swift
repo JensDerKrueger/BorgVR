@@ -611,16 +611,18 @@ final class BorgVRScriptRunner: ObservableObject {
       guard let self, let data = Data(base64Encoded: args.string(0)) else { return .invalidArguments }
       return self.performAutomation { try $0.restoreDatasetViewState(data) }
     }
-    register("savesettings", [.string, .bool]) { [weak self] args in
-      guard let self else { return .callbackError }
-      return self.performAutomation { try $0.saveSettings(
-        to: self.scriptFileURL(filename: args.string(0), defaultExtension: "borgvrsettings"),
-        includeCredentials: args.bool(1), overwrite: true) }
+    for signature: [ArgType] in [[.string], [.string, .bool]] {
+      register("savesettings", signature) { [weak self] args in
+        guard let self else { return .callbackError }
+        return self.performAutomation { try $0.saveSettings(
+          to: self.scriptFileURL(filename: args.string(0), defaultExtension: BorgVRSettingsStore.fileExtension),
+          includeCredentials: signature.count == 2 && args.bool(1), overwrite: true) }
+      }
     }
     register("loadsettings", [.string]) { [weak self] args in
       guard let self else { return .callbackError }
       return self.performAutomation { try $0.loadSettings(
-        from: self.scriptFileURL(filename: args.string(0), defaultExtension: "borgvrsettings")) }
+        from: self.scriptFileURL(filename: args.string(0), defaultExtension: BorgVRSettingsStore.fileExtension)) }
     }
     register("resetsettings", []) { [weak self] _ in
       self?.performAutomation { try $0.resetSettings() } ?? .callbackError

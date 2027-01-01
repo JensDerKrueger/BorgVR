@@ -94,7 +94,7 @@ struct BorgVRSettingsStore {
     "dicomResamplingFilter", "borderMode", "normalizeIsoSurfaceExport", "screenSpaceError", "initialBricks",
     "minHashTableSize", "maxProbingAttempts", "maxBricksPerGetRequest", "atlasSizeMB", "oversampling",
     "oversamplingMode", "dropFPS", "recoveryFPS", "screenFieldOfView", "parallelProjection",
-    "showDatasetBoundingBox", "sampleJitter", "blueNoiseJitter", "alphaEpsilon", "subbrickSkipping", "opacityAdaptiveSampling",
+    "showDatasetBoundingBox", "sampleJitter", "blueNoiseJitter", "lodBlending", "alphaEpsilon", "subbrickSkipping", "opacityAdaptiveSampling",
     "atlasCompression", "requestLowResLOD", "stopOnMiss", "disableFoveation", "foveationSamplingStrength",
     "peripheralFilter", "renderQuality",
     "uiRenderModes", "uiInteractionModes", "uiPanelButtons", "showModeResetButtons", "showPanelButtons",

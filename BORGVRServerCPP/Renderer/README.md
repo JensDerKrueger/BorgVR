@@ -158,6 +158,9 @@ must not submit further work to the same session.
   chosen level. Each missing brick suspends the affected rays, preserving
   sample position and any accumulated linear color and opacity. Check the
   console for passes, empty pages, uploads, evictions and transferred bytes.
+- `setlodblending true|false` (default true) blends adjacent automatic levels
+  over 0.3 LOD steps. Fixed LOD, brick diagnostics and views entirely below
+  the first transition use the single-level shader. Requires two atlas slots.
 - `setsubbrickskipping true|false` (default true) tests min/max ranges
   with a one-voxel interpolation halo. Bricks with overlap, side >16 and
   at least four interior voxels per axis use a 4x4x4 grid. The GPU classifies
@@ -166,7 +169,7 @@ must not submit further work to the same session.
   epsilon steps. Adaptive spans end at cell boundaries on mixed pages.
   ISO requires every independent channel
   to reach the isovalue; TFs use the union of active scalar ranges.
-- `setoversampling 2` (0.25..16), `setsamplejitter false|hash|blue` (legacy `true` selects hash) and
+- `setoversampling 2` (0.1..16), `setsamplejitter false|hash|blue` (legacy `true` selects hash) and
   `setscreenspaceerror 0.25` (positive) set fixed offline sampling parameters.
   Blue noise is the default. Jitter uses a deterministic phase per ray, not a frame counter.
 - `rendersize width height` accepts 1..8192 per side (default 512 square),
@@ -377,7 +380,31 @@ Use `set name command ...` to capture a result.
 
 ### Swift file exchange
 
-Open the dataset before these commands. Paths without an extension use
+`loadsettings "preset"` and `savesettings "preset"` use the Swift settings
+buttons' `.borgvrsettings` JSON format (v1). No dataset is required. Paths
+follow `setdir`, and the extension is optional. Saving replaces the file.
+
+```text
+loadsettings "desktop"
+setlodblending true
+savesettings "server"
+opendataset "head_32.data"
+screenshot "head.png"
+```
+
+The renderer applies the supported fields together, leaving omitted fields
+unchanged. Shared preferences include projection, background, bounding box,
+sampling, jitter, alpha epsilon, LOD, subbrick skipping and ISO export
+normalization. Vulkan uses the configured sampling factor statically. The
+atlas budget applies on the next open (up to 4096 MiB). Budgets below the
+Swift minimum of 128 MiB, render size, fixed brick LOD, diagnostic and
+overlay visibility use Vulkan-only keys ignored by Swift.
+
+Vulkan ignores unrelated app settings and credentials and never writes
+them back. Use a separate output file to preserve the original app backup.
+The optional second argument to `savesettings` may be `false`, never `true`.
+
+Open the dataset before the following commands. Paths without an extension use
 `.json`, `.tf1d`, `.marker` or `.measurement`, respectively.
 
 - `savestate view.json` / `loadstate view.json` (also

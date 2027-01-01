@@ -270,6 +270,7 @@
 
           <details class="control-panel" data-ui-panel="render-performance" open>
             <summary>Rendering</summary>
+            <label class="cache-toggle-row"><span>LOD blending</span><input data-render-optimization="lodBlending" type="checkbox" checked></label>
             <label class="cache-toggle-row"><span>Subbrick skipping</span><input data-render-optimization="subbrickSkipping" type="checkbox" checked></label>
             <label class="cache-toggle-row"><span>Opacity-adaptive sampling</span><input data-render-optimization="opacityAdaptiveSampling" type="checkbox" checked></label>
           </details>
@@ -290,7 +291,7 @@
       </section>
     </main>
 
-    <script type="module" src="./src/app.js?v=volume-pipelines"></script>
+    <script type="module" src="./src/app.js?v=lod-blending"></script>
   </body>
 </html>
 

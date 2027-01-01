@@ -138,6 +138,7 @@ struct Edits {
 
 struct View : Edits {
   uint32_t width = 512, height = 512;
+  uint32_t cacheMiB = 256; // Atlas budget for the next dataset.
   std::optional<uint32_t> lod;
   float iso = 0.1f;
   static constexpr float cameraDistance = 2.4f, nearZ = .05f, farZ = 100.f;
@@ -150,7 +151,10 @@ struct View : Edits {
   bool measurementLabels = true;
   bool normalizeIsoSurfaceExport = false;
   bool adaptive = true, subbrickSkipping = true;
+  bool lodBlending = true;
+  bool blueNoiseWhenOff = true; // Preserve Swift's independent jitter preference.
   SampleJitter sampleJitter = SampleJitter::BlueNoise;
+  static constexpr float minOversampling = .1f, maxOversampling = 16.f;
   float oversampling = 2.f;
   bool bricks = false, resident = true, empty = true, missing = true;
   Lighting light;
@@ -168,6 +172,7 @@ struct View : Edits {
   float visibleHeight() const;
   float projectedScale() const { return zoom / visibleHeight(); }
   float perspective() const { return parallel ? 0.f : visibleHeight() / cameraDistance; }
+  bool needsLODBlend(const Volume&, float depthScale) const;
   float viewAngle(Vec3 direction) const;
 };
 

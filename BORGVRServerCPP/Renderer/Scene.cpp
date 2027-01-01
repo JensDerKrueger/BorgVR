@@ -155,6 +155,23 @@ static Point rotated(Point p, Vec4 q) {
   return p+cross(axis,cross(axis,p)+p*q[3])*2;
 }
 
+bool View::needsLODBlend(const Volume& volume, float depthScale) const {
+  if (!lodBlending || lod || bricks || volume.levels.size()<2) return false;
+  // Match the first 0.3-level transition in raycast.comp, including roundoff.
+  const double limit=std::exp2(0.85)*0.9999;
+  if (parallel) return cameraDistance/zoom*depthScale>=limit;
+  const auto eye=rotated({-translation[0]/zoom,-translation[1]/zoom,cameraDistance/zoom},
+                         {-rotation[0],-rotation[1],-rotation[2],rotation[3]});
+  const auto border=volume.renderingBorder();
+  Point far{};
+  for (int i=0;i<3;++i) {
+    const double a=(low[i]+border[i]-.5)*volume.extent[i];
+    const double b=(high[i]-border[i]-.5)*volume.extent[i];
+    far[i]=std::max(std::abs(a-eye[i]),std::abs(b-eye[i]));
+  }
+  return length(far)*depthScale>=limit;
+}
+
 float View::viewAngle(Vec3 direction) const {
   Point p{direction[0],direction[1],direction[2]};
   double n = length(p);

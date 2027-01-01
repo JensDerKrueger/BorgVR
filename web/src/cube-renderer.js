@@ -37,6 +37,7 @@ struct Uniforms {
 // The generic pipeline reads the same layout from uniforms while the
 // device compiles a variant for the current atlas and render mode.
 override specialized: bool = false;
+override blendLOD: bool = false;
 override atlasAxisCount: f32 = 1.0;
 override brickSide: f32 = 1.0;
 override brickOverlap: f32 = 0.0;
@@ -232,6 +233,34 @@ fn level0VoxelSize() -> vec3<f32> {
     uniforms.level0Size.y,
     uniforms.level0Size.z
   ), vec3<f32>(1.0));
+}
+
+// Split the ray at both edges of each 0.3-level transition. Recompute the
+// interval from absolute depth so a brick face on an edge cannot stall the DDA.
+const LOD_RADIUS = 0.15;
+struct BlendBand {
+  lod: u32,
+  transition: bool,
+  limit: f32,
+}
+fn blendSegment(depths: vec2<f32>, t: f32) -> BlendBand {
+  let last = availableLevelCount() - 1u;
+  var lod = min(last, u32(max(0.0, log2(max(1.0, mix(depths.x, depths.y, t))) - LOD_RADIUS)));
+  let slope = depths.y - depths.x;
+  while (lod < last) {
+    let center = f32(lod + 1u);
+    let lo = exp2(center - LOD_RADIUS);
+    if (slope <= 0.0) { return BlendBand(lod, depths.x >= lo, 1.0); }
+    let end = (exp2(center + LOD_RADIUS) - depths.x) / slope;
+    if (end <= t) { lod += 1u; continue; }
+    let begin = (lo - depths.x) / slope;
+    return BlendBand(lod, t >= begin, min(1.0, select(begin, end, t >= begin)));
+  }
+  return BlendBand(lod, false, 1.0);
+}
+
+fn blendWeight(depths: vec2<f32>, t: f32, lod: u32) -> f32 {
+  return smoothstep(-LOD_RADIUS, LOD_RADIUS, log2(mix(depths.x, depths.y, t)) - f32(lod + 1u));
 }
 
 fn computeLOD(distance: f32) -> u32 {
@@ -450,7 +479,10 @@ fn sampleAtlasComponents(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, poin
 }
 
 fn sampleAtlasBrick(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, point: vec3<f32>) -> f32 {
-  let components = sampleAtlasComponents(brickIndex, brickCoords, lod, point);
+  return scalarValue(sampleAtlasComponents(brickIndex, brickCoords, lod, point));
+}
+
+fn scalarValue(components: vec4<f32>) -> f32 {
   let componentCount = volumeChannelCount();
   var value = components.x;
   if (componentCount >= 2u) { value = min(value, components.y); }
@@ -495,7 +527,7 @@ fn safeNormalize(vector: vec3<f32>) -> vec3<f32> {
   return vector / vectorLength;
 }
 
-fn computeNormalForBrick(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, point: vec3<f32>) -> vec3<f32> {
+fn scalarGradientForBrick(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, point: vec3<f32>) -> vec3<f32> {
   let delta = vec3<f32>(1.0) / levelVoxelSize(lod);
   let xp = sampleAtlasBrick(brickIndex, brickCoords, lod, point + vec3<f32>(delta.x, 0.0, 0.0));
   let xm = sampleAtlasBrick(brickIndex, brickCoords, lod, point - vec3<f32>(delta.x, 0.0, 0.0));
@@ -503,7 +535,7 @@ fn computeNormalForBrick(brickIndex: u32, brickCoords: vec3<u32>, lod: u32, poin
   let ym = sampleAtlasBrick(brickIndex, brickCoords, lod, point - vec3<f32>(0.0, delta.y, 0.0));
   let zp = sampleAtlasBrick(brickIndex, brickCoords, lod, point + vec3<f32>(0.0, 0.0, delta.z));
   let zm = sampleAtlasBrick(brickIndex, brickCoords, lod, point - vec3<f32>(0.0, 0.0, delta.z));
-  return safeNormalize(vec3<f32>(xp - xm, yp - ym, zp - zm));
+  return vec3<f32>(xp - xm, yp - ym, zp - zm);
 }
 
 struct ComponentGradients {
@@ -659,6 +691,16 @@ fn subbrickSampleEnd(grid: ptr<function, SubbrickTraversal>, index: u32, steps: 
   }
 }
 
+fn blendedGradients(brick: BrickLookup, other: BrickLookup, p: vec3<f32>, weight: f32) -> ComponentGradients {
+  let a = computeComponentGradientsForBrick(brick.index, brick.coords, brick.lod, p);
+  if (weight == 0.0) { return a; }
+  // Express derivatives in fine voxels, then restore the interpolated scale for TF2D.
+  let b = computeComponentGradientsForBrick(other.index, other.coords, other.lod, p);
+  return ComponentGradients(mix(a.x, b.x * 0.5, weight) * (1.0 + weight),
+                            mix(a.y, b.y * 0.5, weight) * (1.0 + weight),
+                            mix(a.z, b.z * 0.5, weight) * (1.0 + weight));
+}
+
 @fragment
 fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
   let exitPoint = input.coord;
@@ -681,6 +723,8 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
   let isoValue = uniforms.dataInfo.z;
   let markerDepth = textureLoad(markerDepthTexture, vec2<i32>(input.position.xy), 0);
 
+  let blending = select(uniforms.cameraTexture.w != 0.0, blendLOD, specialized);
+  let depths = vec2<f32>(entryDepth, exitDepth) * (uniforms.lodInfo.y / max(uniforms.lodInfo.z, 0.000001));
   var currentRayT = 0.0;
   var gridLOD = availableLevelCount();
   var coords = vec3<u32>(0);
@@ -691,9 +735,11 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
       break;
     }
     let currentDepth = mix(entryDepth, exitDepth, currentRayT);
-    let requested = clampedLOD(computeLOD(currentDepth));
+    var band = BlendBand(clampedLOD(computeLOD(currentDepth)), false, 1.0);
+    if (blending) { band = blendSegment(depths, currentRayT); }
+    let requested = band.lod;
     if (gridLOD != requested) { coords = brickCoordsAt(currentPos, ray, requested); }
-    let brick = lookupBrick(currentPos, ray, requested, coords);
+    var brick = lookupBrick(currentPos, ray, requested, coords);
     var exits = brickExitTimes(entryPoint, ray, brick.coords, brick.lod);
     var nextRayT = min(1.0, min(exits.x, min(exits.y, exits.z)));
     gridLOD = brick.lod;
@@ -705,6 +751,33 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
       empty = true;
       exits = brickExitTimes(entryPoint, ray, coords, requested);
       nextRayT = min(1.0, min(exits.x, min(exits.y, exits.z)));
+    }
+    var other = brick;
+    var dual = false;
+    var fadeFine = false;
+    var coarseOnly = false;
+    if (blending) {
+      nextRayT = min(nextRayT, band.limit);
+      // A missing page is not transparent: keep the available LOD at full
+      // strength while paging. Only a known empty page fades to transparency.
+      if (band.transition && brick.lod == requested && brick.info != BI_MISSING && nextRayT > currentRayT) {
+        let coarse = requested + 1u;
+        let cell = brickCoordsAt(currentPos, ray, coarse);
+        let index = brickIndexForCoords(cell, coarse);
+        let info = brickInfoFor(index);
+        let faces = brickExitTimes(entryPoint, ray, cell, coarse);
+        let end = min(faces.x, min(faces.y, faces.z));
+        if (info == BI_MISSING) {
+          reportBrickRequest(index);
+        } else if (end > currentRayT) {
+          nextRayT = min(nextRayT, end);
+          other = BrickLookup(coarse, index, info, info <= BI_EMPTY, cell);
+          dual = !empty && !other.empty;
+          fadeFine = !empty && other.empty;
+          coarseOnly = empty && !other.empty;
+          if (coarseOnly) { brick = other; empty = false; }
+        }
+      }
     }
     if (gridLOD == requested) {
       let next = vec3<i32>(coords) + select(vec3<i32>(0), vec3<i32>(sign(ray)), exits == vec3<f32>(nextRayT));
@@ -719,7 +792,9 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
 
     if (!empty && brick.info >= BI_FLAG_COUNT) {
       let segmentVoxelLength = length((ray * (nextRayT - currentRayT)) * levelVoxelSize(brick.lod));
-      let segmentSampleCount = min(max(u32(ceil(segmentVoxelLength * 2.0)), 1u), MAX_RAY_SAMPLE_COUNT);
+      var spacing = 1.0;
+      if (dual) { spacing += blendWeight(depths, (currentRayT + nextRayT) * 0.5, requested); }
+      let segmentSampleCount = min(max(u32(ceil(segmentVoxelLength * 2.0 / spacing)), 1u), MAX_RAY_SAMPLE_COUNT);
       let sampleStep = ray * ((nextRayT - currentRayT) / f32(segmentSampleCount));
       let sampleStepVoxelLength = segmentVoxelLength / f32(segmentSampleCount);
       let lodScale = f32(1u << brick.lod);
@@ -728,7 +803,7 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
       let slot = brick.info - BI_FLAG_COUNT;
       let maskBase = slot * select(u32(uniforms.optimizations.w), maskStride, specialized);
       var visibility = 2u;
-      if (uniforms.optimizations.x != 0.0) { visibility = subbrickMasks.values[maskBase]; }
+      if (!dual && uniforms.optimizations.x != 0.0) { visibility = subbrickMasks.values[maskBase]; }
       var traversal: SubbrickTraversal;
       if (visibility == 1u) {
         traversal = prepareSubbrickTraversal(currentPos, entryPoint + ray * nextRayT, brick);
@@ -763,26 +838,52 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
         if (markerOccludesPoint(samplePoint, markerDepth)) {
           break;
         }
-        let components = sampleAtlasComponents(brick.index, brick.coords, brick.lod, samplePoint);
+        var components = sampleAtlasComponents(brick.index, brick.coords, brick.lod, samplePoint);
+        var weight = 0.0;
+        var coverage = 1.0;
+        if (dual || fadeFine || coarseOnly) {
+          let w = blendWeight(depths, sampleRayT, requested);
+          if (dual) {
+            weight = w;
+            components = mix(components, sampleAtlasComponents(other.index, other.coords, other.lod, samplePoint), w);
+          } else {
+            coverage = select(1.0 - w, w, coarseOnly);
+          }
+        }
         if (colorMode != 0u) {
           let sourceAlpha = select(components.a, 1.0, colorMode == 1u);
-          let alpha = 1.0 - pow(1.0 - sourceAlpha, ocFactor * f32(span));
+          let alpha = (1.0 - pow(1.0 - sourceAlpha, ocFactor * f32(span))) * coverage;
           accumulatedColor += (1.0 - accumulatedAlpha) * components.rgb * alpha;
           accumulatedAlpha += (1.0 - accumulatedAlpha) * alpha;
           if (accumulatedAlpha > 0.99) { break; }
           continue;
         }
         let componentCount = volumeChannelCount();
-        var scalar = components.x;
-        if (componentCount >= 2u) { scalar = min(scalar, components.y); }
-        if (componentCount >= 3u) { scalar = min(scalar, components.z); }
-        if (componentCount >= 4u) { scalar = min(scalar, components.w); }
-
         if (renderMode == RENDER_MODE_ISO) {
-          if (scalar >= isoValue) {
-            let refinedPoint = refineIsosurfaceForBrick(brick.index, brick.coords, brick.lod, samplePoint, sampleStep, isoValue);
-            let normal = computeNormalForBrick(brick.index, brick.coords, brick.lod, refinedPoint);
-            return vec4<f32>(lighting(refinedPoint, normal, vec3<f32>(0.5, 0.5, 0.5)), 1.0);
+          if (scalarValue(components) >= isoValue) {
+            var refinedPoint: vec3<f32>;
+            var normal: vec3<f32>;
+            if (dual) {
+              var lo = max(currentRayT, sampleRayT - (nextRayT - currentRayT) / f32(segmentSampleCount));
+              var hi = sampleRayT;
+              for (var k = 0; k < 5; k++) {
+                let mid = 0.5 * (lo + hi);
+                let p = entryPoint + ray * mid;
+                let values = mix(sampleAtlasComponents(brick.index, brick.coords, brick.lod, p),
+                                 sampleAtlasComponents(other.index, other.coords, other.lod, p),
+                                 blendWeight(depths, mid, requested));
+                if (scalarValue(values) >= isoValue) { hi = mid; } else { lo = mid; }
+              }
+              refinedPoint = entryPoint + ray * hi;
+              normal = mix(scalarGradientForBrick(brick.index, brick.coords, brick.lod, refinedPoint),
+                           scalarGradientForBrick(other.index, other.coords, other.lod, refinedPoint) * 0.5,
+                           blendWeight(depths, hi, requested));
+            } else {
+              refinedPoint = refineIsosurfaceForBrick(brick.index, brick.coords, brick.lod, samplePoint, sampleStep, isoValue);
+              normal = scalarGradientForBrick(brick.index, brick.coords, brick.lod, refinedPoint);
+            }
+            let color = lighting(refinedPoint, safeNormalize(normal), vec3<f32>(0.5));
+            return vec4<f32>(color * coverage, coverage);
           }
           continue;
         }
@@ -794,7 +895,7 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
         var v = vec4<f32>(0.5);
         var componentGradients: ComponentGradients;
         if (is2D) {
-          let g = computeComponentGradientsForBrick(brick.index, brick.coords, brick.lod, samplePoint);
+          let g = blendedGradients(brick, other, samplePoint, weight);
           componentGradients = g;
           let magnitude = sqrt(g.x*g.x + g.y*g.y + g.z*g.z) * (2.0 / sqrt(3.0));
           // Map both axes to texel centers, matching the native 256 x 256 LUT.
@@ -808,15 +909,13 @@ fn fragmentMain(input: VertexOut) -> @location(0) vec4<f32> {
           if (channel >= componentCount) {
             break;
           }
-          let alpha = 1.0 - pow(1.0 - transferSamples.values[channel].a, ocFactor * f32(span));
+          let alpha = (1.0 - pow(1.0 - transferSamples.values[channel].a, ocFactor * f32(span))) * coverage;
           correctedAlphas[channel] = alpha;
           needsLighting = needsLighting || alpha > 0.0;
         }
 
         if (lit && !is2D && needsLighting) {
-          componentGradients = computeComponentGradientsForBrick(
-            brick.index, brick.coords, brick.lod, samplePoint
-          );
+          componentGradients = blendedGradients(brick, other, samplePoint, weight);
         }
         for (var channel = 0u; channel < 4u; channel = channel + 1u) {
           if (channel >= componentCount) {
@@ -995,6 +1094,8 @@ export class CoordinateCubeRenderer {
     this.markerUniformBuffer = null;
     this.markerBindGroup = null;
     this.bindGroup = null;
+    this.lodBlending = true;
+    this.blendLOD = false;
     this.subbrickSkipping = true;
     this.alphaEpsilon = 0;
     this.colorMode = 0;
@@ -1117,8 +1218,9 @@ export class CoordinateCubeRenderer {
     return this.brickAtlas?.persistentCacheConfiguration();
   }
 
-  setRenderOptimizations({ subbrickSkipping = this.subbrickSkipping, opacityAdaptiveSampling = this.opacityAdaptiveSampling,
+  setRenderOptimizations({ lodBlending = this.lodBlending, subbrickSkipping = this.subbrickSkipping, opacityAdaptiveSampling = this.opacityAdaptiveSampling,
     alphaEpsilon = this.alphaEpsilon }) {
+    this.lodBlending = Boolean(lodBlending);
     this.subbrickSkipping = Boolean(subbrickSkipping);
     this.alphaEpsilon = Number.isFinite(alphaEpsilon) ? Math.min(1, Math.max(0, alphaEpsilon)) : 0;
     this.reclassifyCurrentDataset();
@@ -1718,6 +1820,7 @@ export class CoordinateCubeRenderer {
     const atlas = this.brickAtlas;
     const constants = {
       specialized: 1,
+      blendLOD: Number(this.blendLOD),
       atlasAxisCount: atlas.atlasBricksPerAxis,
       brickSide: atlas.brickSize,
       brickOverlap: atlas.manifest.bricking.overlap ?? 0,
@@ -2709,6 +2812,16 @@ export class CoordinateCubeRenderer {
     const clipTranslation = cubeMax.map((value, index) => 0.5 * (value + cubeMin[index] - 1));
     const clipMatrix = scaleTranslation(clipScale[0], clipScale[1], clipScale[2], clipTranslation[0], clipTranslation[1], clipTranslation[2]);
     const lodFactor = 2.0 * Math.tan(0.75 / 2.0) * this.screenSpaceError / Math.max(this.canvas.width, 1);
+    // Specialize away both atlas lookups and band traversal when even the
+    // farthest corner of the clipped volume is below the first blend band.
+    const far = Math.hypot(...cubeMin.map((v, i) => 2 * this.volumeHalfExtent[i] *
+      Math.max(Math.abs(cameraTexture[i] - v), Math.abs(cameraTexture[i] - cubeMax[i]))));
+    const blend = this.lodBlending && this.levelCount > 1 &&
+      far * lodFactor >= 2 ** 0.85 * 0.9999 * Math.max(this.levelZeroWorldSpaceError, 0.000001);
+    if (this.blendLOD !== blend) {
+      this.blendLOD = blend;
+      if (this.hasScene) this.selectVolumePipeline();
+    }
     const textureLightDirection = normalizeVector(rotateVectorByQuaternion(
       this.lightDirection,
       conjugateQuaternion(this.orientation)
@@ -2717,7 +2830,7 @@ export class CoordinateCubeRenderer {
     this.device.queue.writeBuffer(this.uniformBuffer, 0, new Float32Array([
       ...mvp,
       ...clipMatrix,
-      cameraTexture[0], cameraTexture[1], cameraTexture[2], 0,
+      cameraTexture[0], cameraTexture[1], cameraTexture[2], Number(blend),
       this.level0BrickCount[0], this.level0BrickCount[1], this.level0BrickCount[2], 0,
       atlasAxis, brickSize, overlap, textureSize,
       this.level0Size[0], this.level0Size[1], this.level0Size[2], 0,

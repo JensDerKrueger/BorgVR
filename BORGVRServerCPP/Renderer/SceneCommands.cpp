@@ -192,16 +192,21 @@ void SceneSession::registerCommands(GSCInterpreter& gsc,View& v,std::ostream& lo
   toggle("setparallelprojection",v.parallel);
   toggle("setopacityadaptivesampling",v.adaptive);
   toggle("setsubbrickskipping",v.subbrickSkipping);
+  toggle("setlodblending",v.lodBlending);
   gsc.command("setsamplejitter",[&v](const Args& a) {
     require(a.size()==1);
     if (a[0]=="blue") v.sampleJitter=SampleJitter::BlueNoise;
     else if (a[0]=="hash") v.sampleJitter=SampleJitter::Hash;
-    else v.sampleJitter=flag(a)?SampleJitter::Hash:SampleJitter::Off;
+    else if (flag(a)) v.sampleJitter=SampleJitter::Hash;
+    else {
+      if (v.sampleJitter!=SampleJitter::Off) v.blueNoiseWhenOff=v.sampleJitter==SampleJitter::BlueNoise;
+      v.sampleJitter=SampleJitter::Off;
+    }
   });
   gsc.command("setoversampling",[&v](const Args& a) {
     require(a.size()==1);
     float rate=scalar(a,0);
-    require(rate>=.25f && rate<=16,"expected oversampling in 0.25..16");
+    require(rate>=View::minOversampling && rate<=View::maxOversampling,"expected oversampling in 0.1..16");
     v.oversampling=rate;
   });
   gsc.command("setscreenspaceerror",[&v](const Args& a) {

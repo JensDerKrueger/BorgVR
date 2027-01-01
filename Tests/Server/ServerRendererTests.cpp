@@ -189,6 +189,7 @@ static void testCameraAndDocuments() {
     fs::path dir;
     ~Cleanup() {std::error_code ignored;fs::remove_all(dir,ignored);}
   } cleanup{path};
+  gsc.setDirectory(path.u8string());
   auto exec=[&](std::string cmd) {
     std::istringstream input(cmd+"\n");
     gsc.execute(input);
@@ -196,6 +197,36 @@ static void testCameraAndDocuments() {
   auto doc=[&](std::string cmd,std::string ext) {
     exec(cmd+" '"+(path/("saved."+ext)).generic_u8string()+"'");
   };
+  {
+    const View before=v;
+    const auto swift=path/"Swift settings.borgvrsettings";
+    std::ofstream(swift)<<R"({"format":"BorgVR Settings","formatVersion":1,"includesCredentials":true,
+      "settings":{"serverPassword":"never copy","serversData":[{"name":"a\nb","extra":null}],
+      "oversampling":0.1,"oversamplingMode":"dynamic","lodBlending":false,"screenFieldOfView":55,
+      "blueNoiseJitter":false,"sampleJitter":true,"renderBackgroundMode":"gradient",
+      "renderBackgroundPrimaryRed":0.75,"atlasSizeMB":512,"showDatasetBoundingBox":true}})";
+    exec("loadsettings 'Swift settings'");
+    check(v.oversampling==.1f && !v.lodBlending && v.fov==55 && v.sampleJitter==SampleJitter::Hash &&
+          v.backgroundMode=="gradient" && v.background[0][0]==.75f && v.cacheMiB==512 && v.box &&
+          v.rotation==before.rotation && v.translation==before.translation,"Swift settings import");
+    v.cacheMiB=4;
+    v.lod=2;
+    exec("savesettings preset\nsavesettings preset false");
+    std::ifstream saved(path/"preset.borgvrsettings");
+    std::string text((std::istreambuf_iterator<char>(saved)),{});
+    check(text.find("never copy")==std::string::npos && text.find("serversData")==std::string::npos &&
+          text.find("\"includesCredentials\": false")!=std::string::npos,"settings leaked unrelated values");
+    v=View{};
+    exec("loadsettings preset.borgvrsettings");
+    check(v.cacheMiB==4 && v.lod==2 && v.width==101 && v.height==101 && v.fov==55 &&
+          !v.lodBlending && v.sampleJitter==SampleJitter::Hash,"settings roundtrip");
+    std::ofstream(swift)<<R"({"format":"BorgVR Settings","formatVersion":1,
+      "settings":{"screenFieldOfView":40,"lodBlending":true,"alphaEpsilon":2}})";
+    bool rejected=false;
+    try {exec("loadsettings 'Swift settings'");} catch (const std::exception&) {rejected=true;}
+    check(rejected && v.fov==55 && !v.lodBlending,"partial settings import on error");
+    v=before;
+  }
   exec("setmeasurement 00000000-0000-4000-8000-000000000001 length Measure "
        "00000000-0000-4000-8000-000000000002 -.25 0 0 "
        "00000000-0000-4000-8000-000000000003 1 1 0");
@@ -378,6 +409,7 @@ static void testScene() {
     addspheremarker front .5 .5 1 .01 1 0 0
     addstrokemarker line .005 1 0 0 0 0 0 1 1 1
     showboundingbox true
+    setlodblending false
     clip .2 1 0 .4 .1 .9
     neweditstate before
     erasevolume .1 .2 .3 .01
@@ -389,7 +421,7 @@ static void testScene() {
     settransferfunction2d 0 '[{"shape":"rectangle","center":[0.5,0.5],"size":[1,1],"opacity":1},{"shape":"ellipse","subtract":true,"opacity":1}]'
   )gsc");
   gsc.execute(input);
-  check(view.normalizeIsoSurfaceExport && !view.subbrickSkipping && view.sampleJitter==SampleJitter::Hash && view.oversampling==1.5f &&
+  check(view.normalizeIsoSurfaceExport && !view.lodBlending && !view.subbrickSkipping && view.sampleJitter==SampleJitter::Hash && view.oversampling==1.5f &&
         view.screenSpaceError==.4f,"sampling controls");
   check(view.box && view.low[0]==.2f && view.high[1]==.4f && view.markers.size()==2,"scene commands");
   check(view.edits.size()==1 && view.edits[0].erase,"edit snapshots");
@@ -422,10 +454,18 @@ static void testRaycast(VulkanContext& device) {
   auto hit=[&]{return device.render(camera)[(18*73+36)*4+3]==255;};
   check(hit() && device.pagingStats().lod==0 && device.pagingStats().maxLod==1,"perspective LOD transition");
   camera.parallel=true;
+  // Ratio ~2.08: the blended scalar is above .1 but still below .95.
+  check(hit() && device.pagingStats().lod==0 && device.pagingStats().maxLod==1,"missing blended LOD");
+  camera.iso=.95f;
+  check(!hit(),"expected interpolation before ISO classification");
+  camera.lodBlending=false;
   check(hit() && device.pagingStats().lod==1,"orthographic LOD");
+  camera.lodBlending=true;
   camera.fov=60;
+  check(!camera.needsLODBlend(levels,.7f),"near camera selected dual pipeline");
   check(!hit() && device.pagingStats().maxLod==0,"orthographic FOV ignored");
   camera.lod=1;
+  check(!camera.needsLODBlend(levels,1.f),"fixed LOD selected dual pipeline");
   check(hit(),"forced coarse LOD");
   camera.parallel=false;
   camera.lod=0;

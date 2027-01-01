@@ -9,6 +9,7 @@ layout(constant_id = 5) const uint columns = 1u;
 layout(constant_id = 6) const uint rows = 1u;
 layout(constant_id = 7) const uint layers = 1u;
 layout(constant_id = 8) const uint channelBytes = 1u;
+layout(constant_id = 9) const bool blendLOD = false;
 const uvec3 atlasSize = uvec3(columns, rows, layers) * brickSide;
 const bool packedScalar = channelBytes == 4u;
 const bool iso = renderMode==2u;
@@ -45,13 +46,19 @@ vec3 rotate(vec3 v, vec4 q) {
   return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-vec3 pageOrigin, firstVoxel, levelSize;
+struct AtlasPage { vec3 origin, first, size; };
 
-vec4 sampleAt(vec3 p) {
-  vec3 voxel = clamp(p * levelSize, vec3(0.5), levelSize - 0.5);
-  vec3 local = clamp(voxel - firstVoxel + float(borderWidth), vec3(0.5), vec3(float(brickSide) - 0.5));
+AtlasPage atlasPage(uint page, vec3 first, vec3 size) {
+  uint slot=page-2u;
+  uvec3 cell=uvec3(slot % columns, (slot / columns) % rows, slot / (columns * rows));
+  return AtlasPage(vec3(cell*brickSide),first,size);
+}
+
+vec4 sampleAt(AtlasPage a, vec3 p) {
+  vec3 voxel = clamp(p * a.size, vec3(0.5), a.size - 0.5);
+  vec3 local = clamp(voxel - a.first + float(borderWidth), vec3(0.5), vec3(float(brickSide) - 0.5));
   // Clamp to texel centers inside this page before filtering the 3D atlas.
-  vec4 v = textureLod(volume, (pageOrigin + local) / vec3(atlasSize), 0.0);
+  vec4 v = textureLod(volume, (a.origin + local) / vec3(atlasSize), 0.0);
   if (packedScalar) v.r=dot(v,vec4(1,256,65536,16777216))/16843009.0;
   if (iso) {
     if (channels>=2u) v.r=min(v.r,v.g);
@@ -67,20 +74,53 @@ float jitter(vec3 seed) {
   return fract((p.x+p.y)*p.z);
 }
 
-vec3 gradient(vec3 p, vec3 delta, uint c) {
+vec3 gradient(AtlasPage a, vec3 p, uint c) {
+  vec3 delta=1.0/a.size;
   // Keep the clamped path at page and volume edges and for packed/ISO decoding.
-  vec3 voxel=p*levelSize;
-  vec3 local=voxel-firstVoxel+float(borderWidth);
+  vec3 voxel=p*a.size;
+  vec3 local=voxel-a.first+float(borderWidth);
   if (!iso && !packedScalar && all(greaterThanEqual(min(voxel,local),vec3(1.5))) &&
-      all(greaterThanEqual(min(levelSize-voxel,vec3(brickSide)-local),vec3(1.5)))) {
-    vec3 uv=(pageOrigin+local)/vec3(atlasSize);
+      all(greaterThanEqual(min(a.size-voxel,vec3(brickSide)-local),vec3(1.5)))) {
+    vec3 uv=(a.origin+local)/vec3(atlasSize);
     return vec3((textureLodOffset(volume,uv,0.0,ivec3(1,0,0))-textureLodOffset(volume,uv,0.0,ivec3(-1,0,0)))[c],
                 (textureLodOffset(volume,uv,0.0,ivec3(0,1,0))-textureLodOffset(volume,uv,0.0,ivec3(0,-1,0)))[c],
                 (textureLodOffset(volume,uv,0.0,ivec3(0,0,1))-textureLodOffset(volume,uv,0.0,ivec3(0,0,-1)))[c]);
   }
-  return vec3((sampleAt(p + vec3(delta.x,0,0)) - sampleAt(p - vec3(delta.x,0,0)))[c],
-              (sampleAt(p + vec3(0,delta.y,0)) - sampleAt(p - vec3(0,delta.y,0)))[c],
-              (sampleAt(p + vec3(0,0,delta.z)) - sampleAt(p - vec3(0,0,delta.z)))[c]);
+  return vec3((sampleAt(a,p + vec3(delta.x,0,0)) - sampleAt(a,p - vec3(delta.x,0,0)))[c],
+              (sampleAt(a,p + vec3(0,delta.y,0)) - sampleAt(a,p - vec3(0,delta.y,0)))[c],
+              (sampleAt(a,p + vec3(0,0,delta.z)) - sampleAt(a,p - vec3(0,0,delta.z)))[c]);
+}
+
+vec3 sampleGradient(AtlasPage a, AtlasPage b, vec3 p, uint channel, float weight) {
+  vec3 g=gradient(a,p,channel);
+  if (blendLOD && weight>0.0) g=mix(g,0.5*gradient(b,p,channel),weight)*(1.0+weight);
+  return g;
+}
+
+// The same log-distance band as Metal, in absolute ray parameters so a
+// transition can split a brick without advancing the integer DDA.
+const float radius=0.15;
+uint blendSegment(vec2 depths, float t, uint last, out bool transition, out float limit) {
+  uint fine=uint(clamp(log2(max(1.0,mix(depths.x,depths.y,t)))-radius,0.0,float(last)));
+  transition=false;
+  limit=1.0;
+  float slope=depths.y-depths.x;
+  while (fine<last) {
+    float center=float(fine+1u);
+    float lo=exp2(center-radius);
+    if (slope<=0.0) { transition=depths.x>=lo; break; }
+    float end=(exp2(center+radius)-depths.x)/slope;
+    if (end<=t) { ++fine; continue; }
+    float begin=(lo-depths.x)/slope;
+    transition=t>=begin;
+    limit=min(1.0,transition?end:begin);
+    break;
+  }
+  return fine;
+}
+
+float blendWeight(vec2 depths, float t, uint lod) {
+  return smoothstep(-radius,radius,log2(mix(depths.x,depths.y,t))-float(lod+1u));
 }
 
 float setting(uint offset) { return uintBitsToFloat(words[view.settings+offset]); }
@@ -180,7 +220,7 @@ vec4 inspectCells(vec3 from,vec3 delta,uint inner,uint mask,bool missing) {
   return result;
 }
 
-vec3 brickExitDistances(vec3 first, uint inner, vec3 entry, vec3 ray, bvec3 parallel) {
+vec3 brickExitDistances(vec3 first, vec3 levelSize, uint inner, vec3 entry, vec3 ray, bvec3 parallel) {
   vec3 boundary=first+mix(vec3(0),vec3(float(inner)),greaterThan(ray,vec3(0)));
   return mix((boundary/levelSize-entry)/mix(ray,vec3(1),parallel),vec3(1e20),parallel);
 }
@@ -259,6 +299,8 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
   float depth = setting(21u);
   float lodFactor = setting(22u);
   uint fixedLOD = words[view.settings+25u], maxLOD = words[view.settings+26u];
+  vec2 depths=lodFactor*(view.perspective==0.0 ? vec2(depth) : (depth+vec2(start,end))*length(direction));
+  vec3 levelSize;
   uint previousLOD = DONE;
   uvec3 brick, grid;
   uint levelBase;
@@ -276,6 +318,9 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     if (marker.a==1.0 && mix(start,end,t)>=stop) break;
     float dist = view.perspective==0.0 ? depth : (depth+mix(start,end,t))*length(direction);
     uint lod = fixedLOD==DONE ? min(maxLOD, uint(log2(max(1.0, lodFactor*dist)))) : fixedLOD;
+    bool transition=false;
+    float limit=1.0;
+    if (blendLOD) lod=blendSegment(depths,t,maxLOD,transition,limit);
     vec3 p = entry + t * ray;
     // Only re-locate at entry, after paging, or when the LOD changes.
     if (lod!=previousLOD) {
@@ -287,7 +332,18 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
     }
     uint id=levelBase+brick.x+grid.x*(brick.y+grid.y*brick.z);
     uint page = words[id];
-    bool missing=page==0u;
+    uint secondID=0u, secondPage=1u;
+    vec3 secondSize=vec3(1), secondFirst=vec3(0);
+    if (blendLOD && transition) {
+      uvec3 secondBrick;
+      secondID=locate(p,ray,inner,lod+1u,secondSize,secondBrick);
+      secondPage=words[secondID];
+      secondFirst=vec3(secondBrick*inner);
+      atomicOr(words[view.settings+27u],1u<<(lod+1u));
+      float face=segmentExit(brickExitDistances(secondFirst,secondSize,inner,entry,ray,parallel));
+      if (face>t) limit=min(limit,face);
+    }
+    bool missing=page==0u || secondPage==0u;
     uvec3 requestedBrick=brick;
     vec3 requestedSize=levelSize;
     if (diagnostic) {
@@ -308,7 +364,15 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
         page=1u;
       }
     } else if (missing) {
-      atomicOr(words[view.count + id / 32u], 1u << (id % 32u));
+      if (page==0u) atomicOr(words[view.count + id / 32u], 1u << (id % 32u));
+      if (blendLOD && transition) {
+        if (secondPage==0u) atomicOr(words[view.count+secondID/32u],1u<<(secondID%32u));
+        if (columns*rows*layers<view.count) {
+          // Hints only: collisions leave both requests in the regular bitmap.
+          uint pair=view.settings-3u-2u*(id%256u);
+          if (atomicCompSwap(words[pair],0u,id+1u)==0u) words[pair+1u]=secondID+1u;
+        }
+      }
       cursor = floatBitsToUint(t) | (consumed ? 0x80000000u : 0u);
       if (!iso)
         for (uint j=0u;j<4u;++j) words[saved+j]=floatBitsToUint(acc[j]);
@@ -318,8 +382,8 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
       }
       return vec4(0);
     }
-    firstVoxel = vec3(brick * inner);
-    vec3 distance=brickExitDistances(firstVoxel,inner,entry,ray,parallel);
+    vec3 firstVoxel = vec3(brick * inner);
+    vec3 distance=brickExitDistances(firstVoxel,levelSize,inner,entry,ray,parallel);
     float exitT=segmentExit(distance);
     if (diagnostic && lod!=previousLOD && exitT<=t) {
       // Rounding placed the coarser parent behind the ray. Advance on the
@@ -329,10 +393,12 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
       lod=previousLOD;
       page=missing?0u:1u;
       firstVoxel=vec3(brick*inner);
-      distance=brickExitDistances(firstVoxel,inner,entry,ray,parallel);
+      distance=brickExitDistances(firstVoxel,levelSize,inner,entry,ray,parallel);
       exitT=segmentExit(distance);
     }
-    if (lod!=previousLOD) {
+    if (blendLOD && limit<exitT) {
+      exitT=limit;
+    } else if (lod!=previousLOD) {
       previousLOD=DONE;
     } else {
       ivec3 next=ivec3(brick)+directionStep*ivec3(equal(distance,vec3(exitT)));
@@ -340,6 +406,9 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
       brick=uvec3(next);
       if (exitT<=t) continue;
     }
+    bool dual=blendLOD && transition && page>=2u && secondPage>=2u;
+    bool coarseOnly=blendLOD && transition && page==1u && secondPage>=2u;
+    if (coarseOnly) page=secondPage;
     if (page <= 1u) {
       if (diagnostic) acc+=brickColor(page==1u,missing);
       t=exitT;
@@ -348,7 +417,7 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
 
     uint slot = page - 2u;
     uint mask=words[view.settings+29u]+slot*3u;
-    uint visibility=(view.flags&32u)!=0u ? words[mask] : 2u;
+    uint visibility=!dual && (view.flags&32u)!=0u ? words[mask] : 2u;
     if (diagnostic) {
       if (visibility==1u)
         acc+=inspectCells(p*levelSize-firstVoxel,(exitT-t)*ray*levelSize,inner,mask,missing);
@@ -357,14 +426,22 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
       continue;
     }
     if (visibility==0u) { t=exitT; continue; }
-    pageOrigin = vec3(uvec3(slot % columns, (slot / columns) % rows, slot / (columns * rows)) * brickSide);
-    float segmentLength = length((exitT-t)*ray*levelSize/pool);
-    int steps = clamp(int(ceil(segmentLength/stepSize)),1,brickSampleLimit);
-    float opacityScale = exp2(float(lod))*segmentLength/(float(steps)*stepSize*oversampling);
+    AtlasPage primary=atlasPage(page,firstVoxel,levelSize);
+    AtlasPage coarse=primary;
+    if (coarseOnly || dual) coarse=atlasPage(secondPage,secondFirst,secondSize);
+    if (coarseOnly) primary=coarse;
+    float spacing=dual ? 1.0+blendWeight(depths,(t+exitT)*0.5,lod) : 1.0;
+    float segmentLength = length((exitT-t)*ray*primary.size/pool);
+    int steps = clamp(int(ceil(segmentLength/(stepSize*spacing))),1,brickSampleLimit);
+    float opacityScale = exp2(float(lod+uint(coarseOnly)))*segmentLength/(float(steps)*stepSize*oversampling);
     // Keep adaptive spans inside one cell. Crossing a tied or zero-length
     // interval still advances the integer DDA before the next iteration.
     CellWalk walk;
-    if (visibility==1u) walk=startCells(p*levelSize-firstVoxel,(exitT-t)*ray*levelSize,inner,mask);
+    if (visibility==1u) {
+      vec3 cellSize=coarseOnly ? secondSize : levelSize;
+      vec3 origin=coarseOnly ? secondFirst : firstVoxel;
+      walk=startCells(p*cellSize-origin,(exitT-t)*ray*cellSize,inner,mask);
+    }
     int segmentEnd=visibility==2u ? steps : 0;
     for (int i=0; i<steps;) {
       if (i>=segmentEnd) {
@@ -383,20 +460,38 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
         consumed=true;
         stop=1e20;
       }
-      vec4 values=sampleAt(p);
+      float w=blendLOD && transition ? blendWeight(depths,sampleT,lod) : 0.0;
+      float weight=dual ? w : 0.0;
+      float coverage=coarseOnly ? w : (dual ? 1.0 : 1.0-w);
+      vec4 values=sampleAt(primary,p);
+      if (dual) values=mix(values,sampleAt(coarse,p),weight);
       if (iso) {
         if (values.r>=view.threshold) {
-          if (picking) position=p;
-          vec3 halfStep=0.5*voxelStep/levelSize;
-          p-=halfStep;
-          for (int j=0;j<5;++j) {
-            halfStep*=0.5;
-            float v=sampleAt(p).r;
-            p+=v>=view.threshold ? -halfStep : halfStep;
-            if (abs(v-view.threshold)<0.001) break;
+          if (dual) {
+            float left=max(t,sampleT-(exitT-t)/float(steps)), right=sampleT;
+            for (int j=0;j<5;++j) {
+              float mid=(left+right)*0.5;
+              vec3 point=entry+mid*ray;
+              float value=mix(sampleAt(primary,point).r,sampleAt(coarse,point).r,blendWeight(depths,mid,lod));
+              if (value>=view.threshold) right=mid;
+              else left=mid;
+            }
+            p=entry+right*ray;
+            weight=blendWeight(depths,right,lod);
+            if (picking) position=p;
+          } else {
+            if (picking) position=p;
+            vec3 halfStep=0.5*voxelStep/primary.size;
+            p-=halfStep;
+            for (int j=0;j<5;++j) {
+              halfStep*=0.5;
+              float v=sampleAt(primary,p).r;
+              p+=v>=view.threshold ? -halfStep : halfStep;
+              if (abs(v-view.threshold)<0.001) break;
+            }
           }
           if (mix(start,end,sampleT)>=stop) under(acc,marker);
-          under(acc,vec4(lit(vec3(0.5),gradient(p,1.0/levelSize,0u),normalize(-direction)),1));
+          under(acc,vec4(lit(vec3(0.5),sampleGradient(primary,coarse,p,0u,weight),normalize(-direction)),coverage));
           return acc;
         }
         ++i;
@@ -418,17 +513,17 @@ vec4 castRay(vec2 screen, uint pixel, inout uint cursor, inout vec3 position) {
         vec4 color=values;
         vec3 g=vec3(0);
         if (renderMode!=5u) {
-          if (twoD) g=gradient(p,1.0/levelSize,c);
+          if (twoD) g=sampleGradient(primary,coarse,p,c,weight);
           uint count=words[view.settings+17u+c];
           color=lookupTF(offset,count,twoD?values[c]*setting(c):uv[c],length(g)*setting(c)/sqrt(3.0),twoD);
           offset+=count;
         }
         if (color.a<=0.0) continue;
         if (lighting) {
-          if (!twoD) g=gradient(p,1.0/levelSize,c);
+          if (!twoD) g=sampleGradient(primary,coarse,p,c,weight);
           color.rgb=lit(color.rgb,g,normalize(-direction));
         }
-        color.a=1.0-pow(1.0-color.a,opacityScale*float(span));
+        color.a=(1.0-pow(1.0-color.a,opacityScale*float(span)))*coverage;
         if (picking) {
           float contribution=(1.0-acc.a)*color.a;
           if (contribution>strongest) { strongest=contribution; hit=sampleT; }

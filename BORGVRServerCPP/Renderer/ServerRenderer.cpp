@@ -96,6 +96,7 @@ std::string stateValue(const View& v,const Volume& volume,const std::string& fie
   if (field=="renderingOptions.datasetBoundingBoxVisible") return boolean(v.box);
   if (field=="renderingOptions.missingBricksVisible") return boolean(v.missing);
   if (field=="renderingOptions.subbrickSkipping") return boolean(v.subbrickSkipping);
+  if (field=="renderingOptions.lodBlending") return boolean(v.lodBlending);
   if (field=="renderingOptions.opacityAdaptiveSampling") return boolean(v.adaptive);
   const Vec3 scale{v.zoom,v.zoom,v.zoom};
   if (field=="transform")
@@ -153,7 +154,6 @@ struct RendererSession::Impl {
   bool opened = false;
   std::optional<View> pickFrame;
   std::vector<Vec3> pickPositions;
-  uint32_t cacheMiB = 256;
   struct Capture { Preview image; std::string reference; double change=0; };
   std::unordered_map<std::string,Capture> frames;
   unsigned serial=0;
@@ -216,7 +216,7 @@ struct RendererSession::Impl {
     });
     gsc.command("brickcache", [this](const Args& args) {
       if (args.size() != 1) throw std::runtime_error("expected brickcache <MiB>");
-      cacheMiB = dimension(args[0]);
+      view.cacheMiB = dimension(args[0]);
     });
     gsc.command("bricklod", [this](const Args& args) {
       if (args.size() != 1) throw std::runtime_error("expected bricklod auto|<level>");
@@ -253,7 +253,7 @@ struct RendererSession::Impl {
       next.metadata.fileInfo=volume.fileInfo;
       next.metadata.readBrick=volume.readBrick;
       next.metadata.maximaByChannel=volume.maximaByChannel;
-      gpu().open(std::move(volume), cacheMiB);
+      gpu().open(std::move(volume), view.cacheMiB);
       scene=std::move(next);
       pickFrame.reset();
       pickPositions.clear();
@@ -334,7 +334,7 @@ struct RendererSession::Impl {
           view.tf==b.tf && view.tf2d==b.tf2d && view.epsilon==b.epsilon &&
           view.oversampling==b.oversampling && view.screenSpaceError==b.screenSpaceError &&
           view.sampleJitter==b.sampleJitter && view.adaptive==b.adaptive &&
-          view.subbrickSkipping==b.subbrickSkipping;
+          view.subbrickSkipping==b.subbrickSkipping && view.lodBlending==b.lodBlending;
       };
       if (!pickFrame || !sameDepth(*pickFrame)) {
         pickFrame=view;
