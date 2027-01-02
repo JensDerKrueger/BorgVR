@@ -76,9 +76,7 @@ struct OpenDatasetView: View {
         }
       }
       .safeAreaInset(edge: .top, spacing: 0) {
-        DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping, recentOnly: $recentOnly)
-          .onChange(of: recentOnly) { _, _ in workflow.selectedDatasetKey = nil }
-          .frame(maxWidth: .infinity, alignment: .leading)
+        datasetHeader
           .background(.bar)
           .overlay(alignment: .bottom) {
             DatasetListMetadataProgress(request: metadataRequest, metadata: $remoteMetadata)
@@ -92,7 +90,9 @@ struct OpenDatasetView: View {
         }
       }
       .navigationTitle("Open dataset")
+#if os(iOS)
       .toolbar { datasetToolbar }
+#endif
       .alert(
         "Dataset could not be opened",
         isPresented: Binding(
@@ -125,19 +125,33 @@ struct OpenDatasetView: View {
     }
   }
 
+  private var datasetHeader: some View {
+    let controls = DatasetListControls(sort: $listSort, ascending: $listAscending, grouping: $listGrouping, recentOnly: $recentOnly)
+      .onChange(of: recentOnly) { _, _ in workflow.selectedDatasetKey = nil }
+      .frame(maxWidth: .infinity, alignment: .leading)
+#if os(macOS)
+    // Keep navigation in the content area even when macOS hides the full-screen toolbar.
+    return HStack(spacing: 0) {
+      controls
+      HStack(spacing: 8) {
+        Button("Back") { appModel.navigationState = .start }
+          .keyboardShortcut(.cancelAction)
+          .help("dataset_open_back_help")
+        refreshButton.labelStyle(.iconOnly)
+        importButton.labelStyle(.iconOnly)
+        openButton.keyboardShortcut(.defaultAction)
+      }
+      .fixedSize()
+      .padding(.trailing)
+    }
+#else
+    return controls
+#endif
+  }
+
+#if os(iOS)
   @ToolbarContentBuilder
   private var datasetToolbar: some ToolbarContent {
-#if os(macOS)
-    ToolbarItem(placement: .cancellationAction) {
-      Button("Back") { appModel.navigationState = .start }
-        .help("dataset_open_back_help")
-    }
-    ToolbarItemGroup(placement: .primaryAction) {
-      refreshButton
-      importButton
-    }
-    ToolbarItem(placement: .confirmationAction) { openButton }
-#else
     ToolbarItem(placement: .topBarLeading) {
       Button {
         appModel.navigationState = .start
@@ -151,8 +165,8 @@ struct OpenDatasetView: View {
       importButton
     }
     ToolbarItem(placement: .bottomBar) { openButton }
-#endif
   }
+#endif
 
   private var refreshButton: some View {
     Button { Task { await refresh() } } label: {
