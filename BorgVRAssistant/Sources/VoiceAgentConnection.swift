@@ -186,7 +186,7 @@ final class VoiceAgentSettings: ObservableObject {
     self.secrets = secrets
     self.defaults = defaults
     self.tokenAccount = tokenAccount
-    enabled = defaults.bool(forKey: "voiceAgent.enabled")
+    enabled = VoiceAgentController.isOffered && defaults.bool(forKey: "voiceAgent.enabled")
     let stored = Self.loadProfiles(defaults, tokenAccount: tokenAccount, secrets: secrets)
     engine = stored.engine ?? .defaultMode
     profiles = stored.profiles

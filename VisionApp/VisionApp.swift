@@ -227,6 +227,7 @@ struct VisionApp: App {
     .windowResizability(.contentSize)
     .defaultSize(width: 600, height: 580)
     .defaultLaunchBehavior(.suppressed)
+    .restorationBehavior(.disabled)
 
     Window(VoiceKnowledgeWindow.title, id: VoiceKnowledgeWindow.windowID) {
       VoiceKnowledgeWindow(agent: voiceAgent).frame(minWidth: 640, minHeight: 510)
@@ -234,6 +235,7 @@ struct VisionApp: App {
     .windowResizability(.contentMinSize)
     .defaultSize(width: 1280, height: 780)
     .defaultLaunchBehavior(.suppressed)
+    .restorationBehavior(.disabled)
 
     Window("Import", id: "ImportDataset") {
       ConverterView()

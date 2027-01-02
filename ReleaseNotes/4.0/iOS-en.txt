@@ -1,0 +1,16 @@
+BorgVR 4.0 makes it easier to tell structures with similar values apart and highlight the ones you want to explore.
+
+New 2D transfer functions
+You can now use both the value at a point and how sharply it changes nearby. For example, you can highlight the boundaries of a material while keeping its interior transparent. Pick a point in the volume with the eyedropper, then refine your selection in the 2D histogram.
+
+To enable the new 2D modes with or without lighting, go to Settings > User Interface > Visible rendering modes.
+
+New 1D mixer
+Place multiple color bands on the histogram and adjust the width, color and opacity of each band independently. Toggle individual bands to compare their effects without losing your settings. The curve editor is still available.
+
+On iPhone and iPad
+• In Model mode, double-tap a visible detail to center it and zoom in without changing your viewing angle.
+• Drag the anchor point across the histogram in the 2D editor. Preview how the automatically fitted arc affects the volume before you confirm your selection.
+• The Recently opened list shows when you last opened each dataset.
+
+Transitions between levels of detail are smoother as you zoom. Rendering with lighting is faster, and we’ve fixed an issue that could produce a visible grid of blocks in translucent structures.

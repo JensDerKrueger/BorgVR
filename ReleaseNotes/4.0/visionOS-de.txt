@@ -1,0 +1,17 @@
+Mit BorgVR 4.0 können Sie Strukturen mit ähnlichen Messwerten leichter voneinander unterscheiden und gezielt hervorheben.
+
+Neue 2D-Transferfunktionen
+Neben dem Messwert können Sie jetzt auch berücksichtigen, wie stark er sich in der Umgebung ändert. So lassen sich etwa die Grenzflächen eines Materials betonen, während sein Inneres durchsichtig bleibt. Wählen Sie mit der Pipette eine Stelle im Volumen aus und verfeinern Sie die Auswahl im 2D-Histogramm.
+
+Die neuen 2D-Modi mit und ohne Beleuchtung aktivieren Sie unter Einstellungen > Benutzeroberfläche > Sichtbare Rendermodi.
+
+Neuer 1D-Mixer
+Legen Sie mehrere Farbbänder über das Histogramm und passen Sie Breite, Farbe und Deckkraft einzeln an. Blenden Sie einzelne Bänder aus und wieder ein, um ihren Beitrag direkt zu vergleichen. Der Kurveneditor bleibt verfügbar.
+
+Auf Apple Vision Pro
+• Nehmen Sie mit der räumlichen Pipette direkt am Volumen Proben. Die rechte Hand fügt Werte hinzu, die linke entfernt sie. Eine Vorschau an der Fingerspitze zeigt, wo Sie auswählen.
+• Passen Sie die Renderqualität an und reduzieren Sie mit dem Peripheriefilter das Flimmern am Rand des Sichtfelds.
+• Beim Annähern an ein Volumen gehen die Detailstufen fließender ineinander über. Auch die Darstellung mit Beleuchtung wurde beschleunigt.
+• Wenn Sie die Vision Pro abnehmen, pausiert die Darstellung und wird beim Wiederaufsetzen fortgesetzt.
+
+Unter „Zuletzt geöffnet“ finden Sie die Datensätze Ihrer letzten Sitzungen mit Datum und Uhrzeit.

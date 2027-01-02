@@ -1,0 +1,17 @@
+BorgVR 4.0 makes it easier to tell structures with similar values apart and highlight the ones you want to explore.
+
+New 2D transfer functions
+You can now use both the value at a point and how sharply it changes nearby. For example, you can highlight the boundaries of a material while keeping its interior transparent. Pick a point in the volume with the eyedropper, then refine your selection in the 2D histogram.
+
+To enable the new 2D modes with or without lighting, go to Settings > User Interface > Visible rendering modes.
+
+New 1D mixer
+Place multiple color bands on the histogram and adjust the width, color and opacity of each band independently. Toggle individual bands to compare their effects without losing your settings. The curve editor is still available.
+
+On Mac
+• In Model mode, double-click a visible detail to center it and zoom in without changing your viewing angle.
+• Preview an automatically fitted arc in the 2D histogram, adjust its thickness with the scroll wheel and click to apply it.
+• Find datasets under Recently opened, along with the date and time you last opened each one.
+• GSC scripts can now load and save the same settings files as the app, so you can reuse a setup across workflows.
+
+Transitions between levels of detail are smoother as you zoom. Rendering with lighting is faster, and we’ve fixed an issue that could produce a visible grid of blocks in translucent structures.

@@ -33,6 +33,9 @@ private final class DeferredModel: AssistantImageModel, AssistantOrientationMode
 /// UI, speech and human consent. Planning and model context live in the assistant core.
 @MainActor
 public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
+  // Keep the assistant out of 4.0 without deleting existing profiles or preferences.
+  public static let isOffered = false
+
   enum ConnectionState { case disconnected, connecting, ready }
   enum KnowledgeRunState { case idle, running, awaitingReply, completed, stopping, cancelled, failed }
   private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "BorgVR", category: "Assistant")
@@ -196,6 +199,7 @@ public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
   var evidenceVersion: AssistantEvidenceVersion { .init(opening: bridge?.applicationDatasetContext?.openingID, revision: revision) }
 
   public func configure(bridge: any VoiceAgentApplicationBridge) {
+    guard Self.isOffered else { return }
     disconnect()
     subscriptions.removeAll()
     self.bridge = bridge

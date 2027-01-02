@@ -14,7 +14,7 @@ The project is intended for interactive exploration of large volumetric datasets
 native Metal renderers, dataset conversion tools, local and remote dataset servers, SharePlay
 collaboration, and a WebGPU browser frontend served directly by the dataset server.
 
-The current development version is **3.9**. The SharePlay wire protocol is version **3.3**.
+The current development version is **4.0**. The SharePlay wire protocol is version **3.9**.
 
 ## What is included
 
@@ -75,7 +75,9 @@ The current development version is **3.9**. The SharePlay wire protocol is versi
 
 ### AI voice and text assistant
 
-- Opt in under **Settings > AI Assistant** on macOS, iOS and visionOS. Add and select a
+- The assistant is disabled in the 4.0 apps on macOS, iOS and visionOS, including
+  installations with a previously enabled profile. The settings page is hidden.
+- In development builds that offer the assistant, open **Settings > AI Assistant**. Add and select a
   named profile for a vLLM HTTPS endpoint or an OpenAI model. Each profile has its own
   Keychain credential and image-sharing preference. Camera, passthrough and microphone
   audio never go to a model.

@@ -979,7 +979,7 @@ struct SettingsView: View {
   private var settingsSidebar: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
-        ForEach(VisionSettingsPage.allCases) { page in
+        ForEach(VisionSettingsPage.allCases.filter { $0 != .voiceAgent || VoiceAgentController.isOffered }) { page in
           Button {
             selectedSettingsPage = page
           } label: {

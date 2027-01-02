@@ -36,7 +36,7 @@
 #endif
 
 #ifndef BORGVR_SERVER_VERSION
-#define BORGVR_SERVER_VERSION "3.9"
+#define BORGVR_SERVER_VERSION "4.0"
 #endif
 
 struct ServerConfiguration {

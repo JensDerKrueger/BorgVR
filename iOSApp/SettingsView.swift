@@ -220,7 +220,7 @@ struct SettingsView: View {
   private var settingsSidebar: some View {
     List(selection: $selectedSettingsPage) {
       Section {
-        ForEach(SettingsPage.allCases) { page in
+        ForEach(SettingsPage.allCases.filter { $0 != .voiceAgent || VoiceAgentController.isOffered }) { page in
           NavigationLink(value: page) {
             settingsCategoryLabel(page.title, systemImage: page.systemImage)
           }

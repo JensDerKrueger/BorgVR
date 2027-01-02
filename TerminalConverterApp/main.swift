@@ -1,7 +1,7 @@
 import Foundation
 
 enum ConverterInfo {
-  static let version = "3.9"
+  static let version = "4.0"
   static let toolIdentification = "BorgVR Converter \(version)"
 
   static let banner = #"""

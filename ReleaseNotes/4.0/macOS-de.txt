@@ -1,0 +1,17 @@
+Mit BorgVR 4.0 können Sie Strukturen mit ähnlichen Messwerten leichter voneinander unterscheiden und gezielt hervorheben.
+
+Neue 2D-Transferfunktionen
+Neben dem Messwert können Sie jetzt auch berücksichtigen, wie stark er sich in der Umgebung ändert. So lassen sich etwa die Grenzflächen eines Materials betonen, während sein Inneres durchsichtig bleibt. Wählen Sie mit der Pipette eine Stelle im Volumen aus und verfeinern Sie die Auswahl im 2D-Histogramm.
+
+Die neuen 2D-Modi mit und ohne Beleuchtung aktivieren Sie unter Einstellungen > Benutzeroberfläche > Sichtbare Rendermodi.
+
+Neuer 1D-Mixer
+Legen Sie mehrere Farbbänder über das Histogramm und passen Sie Breite, Farbe und Deckkraft einzeln an. Blenden Sie einzelne Bänder aus und wieder ein, um ihren Beitrag direkt zu vergleichen. Der Kurveneditor bleibt verfügbar.
+
+Auf dem Mac
+• Doppelklicken Sie im Modus „Modell“ auf ein sichtbares Detail, um es zu zentrieren und zu vergrößern, ohne die Blickrichtung zu ändern.
+• Im 2D-Histogramm können Sie einen automatisch angepassten Bogen vorab ansehen, seine Breite mit dem Mausrad ändern und ihn mit einem Klick übernehmen.
+• Unter „Zuletzt geöffnet“ finden Sie Datensätze mit Datum und Uhrzeit der letzten Nutzung.
+• Mit GSC-Skripten können Sie jetzt dieselben Einstellungsdateien laden und speichern wie in der App. So können Sie eine Konfiguration in mehreren Arbeitsabläufen wiederverwenden.
+
+Beim Zoomen wechseln die Detailstufen fließender. Die beleuchtete Darstellung ist schneller. Ein Fehler, der bei halbtransparenten Strukturen ein sichtbares Blockmuster verursachen konnte, wurde behoben.

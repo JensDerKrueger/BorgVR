@@ -270,7 +270,7 @@ struct macOSApp: App {
             sharePlay: sharePlay,
             docking: docking,
             commandService: commandService,
-            automation: GSCAssistantCommands(controller: voiceAgent)
+            automation: VoiceAgentController.isOffered ? GSCAssistantCommands(controller: voiceAgent) : nil
           )
           mcpController.configure(commandService: commandService, logger: appModel.logger)
           voiceAgent.configure(service: commandService, visibility: { appSettings.interfaceVisibility }, isReady: {

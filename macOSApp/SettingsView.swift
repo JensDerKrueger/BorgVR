@@ -190,7 +190,7 @@ struct SettingsView: View {
 
   private var settingsSidebar: some View {
     VStack(alignment: .leading, spacing: 4) {
-      ForEach(SettingsPage.allCases) { page in
+      ForEach(SettingsPage.allCases.filter { $0 != .voiceAgent || VoiceAgentController.isOffered }) { page in
         Button {
           selectedSettingsPage = page
         } label: {

@@ -43,7 +43,7 @@ CONFIG    ?= release
 ASAN      ?= 0
 UNIVERSAL ?= 0
 BUILD_TIMESTAMP ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
-BORGVR_SERVER_VERSION ?= 3.9
+BORGVR_SERVER_VERSION ?= 4.0
 
 CXXFLAGS_BASE := -std=c++17 -Wall -Wextra -Wpedantic -I$(INC_DIR) -MMD -MP
 CXXFLAGS_BASE += -pthread

@@ -1,0 +1,17 @@
+BorgVR 4.0 makes it easier to tell structures with similar values apart and highlight the ones you want to explore.
+
+New 2D transfer functions
+You can now use both the value at a point and how sharply it changes nearby. For example, you can highlight the boundaries of a material while keeping its interior transparent. Pick a point in the volume with the eyedropper, then refine your selection in the 2D histogram.
+
+To enable the new 2D modes with or without lighting, go to Settings > User Interface > Visible rendering modes.
+
+New 1D mixer
+Place multiple color bands on the histogram and adjust the width, color and opacity of each band independently. Toggle individual bands to compare their effects without losing your settings. The curve editor is still available.
+
+On Apple Vision Pro
+• Sample the volume directly with the spatial eyedropper. Use your right hand to add samples and your left to remove them. A preview at your fingertip shows where you’re sampling.
+• Adjust render quality and use the peripheral filter to reduce flicker at the edges of your field of view.
+• Detail levels blend more smoothly as you move closer to a volume. Rendering with lighting is faster, too.
+• Rendering pauses when you take off your Vision Pro and resumes when you put it back on.
+
+Find datasets from previous sessions under Recently opened, along with the date and time you last opened each one.
