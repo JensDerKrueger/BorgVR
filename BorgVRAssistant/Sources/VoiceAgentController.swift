@@ -33,8 +33,8 @@ private final class DeferredModel: AssistantImageModel, AssistantOrientationMode
 /// UI, speech and human consent. Planning and model context live in the assistant core.
 @MainActor
 public final class VoiceAgentController: ObservableObject, AssistantWorkspace {
-  // Keep the assistant out of 4.0 without deleting existing profiles or preferences.
-  public static let isOffered = false
+  // Controls availability across all viewer apps, independently of the user's opt-in.
+  public static let isOffered = true
 
   enum ConnectionState { case disconnected, connecting, ready }
   enum KnowledgeRunState { case idle, running, awaitingReply, completed, stopping, cancelled, failed }

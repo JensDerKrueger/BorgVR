@@ -75,9 +75,9 @@ The current development version is **4.0**. The SharePlay wire protocol is versi
 
 ### AI voice and text assistant
 
-- The assistant is disabled in the 4.0 apps on macOS, iOS and visionOS, including
-  installations with a previously enabled profile. The settings page is hidden.
-- In development builds that offer the assistant, open **Settings > AI Assistant**. Add and select a
+- The 4.0 App Store builds hide the assistant. Current development builds offer it
+  on macOS, iOS and visionOS. It is off by default and respects a previous opt-in.
+- To opt in, open **Settings > AI Assistant**. Add and select a
   named profile for a vLLM HTTPS endpoint or an OpenAI model. Each profile has its own
   Keychain credential and image-sharing preference. Camera, passthrough and microphone
   audio never go to a model.
